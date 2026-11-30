@@ -50,8 +50,8 @@ const TAB_TITLES: Record<NavTab, { title: string; subtitle: string }> = {
     subtitle: 'Contratos corporativos, parque de equipamentos com controle de patrimônio e histórico de manutenções'
   },
   despesas: {
-    title: 'Gastos & Despesas da Empresa',
-    subtitle: 'Controle de despesas operacionais, custos por vendedor e impacto no faturamento líquido'
+    title: 'Módulo Financeiro & Despesas',
+    subtitle: 'Controle de contas a pagar, fluxo de caixa, custos operacionais e compromissos futuros'
   },
   relatorios: {
     title: 'Relatório de Faturamento Geral',

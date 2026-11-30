@@ -161,16 +161,52 @@ export interface ExpenseCategoryDef {
   isCustom?: boolean;
 }
 
+export type ExpenseStatus = 'pago' | 'pendente' | 'atrasado' | 'cancelado';
+export type RecurringFrequency = 'mensal' | 'semanal' | 'anual';
+
 export interface Expense {
   id: string;
   description: string;
   amount: number;
   category: ExpenseCategory;
-  date: string;
+  subcategory?: string;
+  date: string; // Data de competência/lançamento (YYYY-MM-DD)
+  dueDate?: string; // Data de vencimento (YYYY-MM-DD)
+  paidDate?: string; // Data efetiva de pagamento (YYYY-MM-DD)
+  status?: ExpenseStatus; // 'pago' | 'pendente' | 'atrasado' | 'cancelado'
   sellerId?: string;
   sellerName?: string;
+  supplierName?: string;
+  costCenter?: string;
   paymentMethod?: string;
+  paidAmount?: number;
+  isRecurring?: boolean;
+  recurringFrequency?: RecurringFrequency;
+  recurringGroupId?: string;
+  isInstallment?: boolean;
+  installmentNumber?: number;
+  totalInstallments?: number;
+  installmentGroupId?: string;
   receiptUrl?: string;
+  notes?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface RecurringExpenseRule {
+  id: string;
+  description: string;
+  amount: number;
+  category: ExpenseCategory;
+  subcategory?: string;
+  supplierName?: string;
+  costCenter?: string;
+  paymentMethod?: string;
+  frequency: RecurringFrequency;
+  dueDay: number; // 1 a 31
+  startDate: string;
+  endDate?: string;
+  active: boolean;
   notes?: string;
   createdAt: string;
   updatedAt?: string;
@@ -410,6 +446,7 @@ export interface StoreSettings {
   osNumberColor?: string;
   actionIconSize?: number;
   expenseCategories?: ExpenseCategoryDef[];
+  recurringExpenses?: RecurringExpenseRule[];
   osDeliveredMessageEnabled?: boolean;
   osDeliveredMessageTemplate?: string;
   osReadyMessageEnabled?: boolean;

@@ -107,11 +107,20 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
     });
   }, [workOrders, sourceFilter, osStatusScope, reportPeriod, periodOptions]);
 
-  // Despesas dentro do período selecionado
+  // Despesas dentro do período selecionado (DRE - Regime de Caixa Realizado)
   const expensesInPeriod = useMemo(() => {
     return (expenses || []).filter((e) => {
-      const dateStr = e.date || e.createdAt;
-      return isDateInPeriod(dateStr, reportPeriod, periodOptions);
+      // 1. Despesas canceladas nunca entram no DRE
+      if (e.status === 'cancelado') return false;
+
+      // 2. Despesas pendentes não entram no DRE realizado (não reduzem o fluxo de caixa)
+      const isPaid = e.status === 'pago';
+      const isLegacy = !e.status; // compatibilidade: despesas antigas sem status são consideradas pagas
+      if (!isPaid && !isLegacy) return false;
+
+      // 3. Referência temporal: para despesas pagas, utiliza paidDate; para legadas, utiliza date ou createdAt
+      const effectiveDateStr = (isPaid && e.paidDate) ? e.paidDate : (e.date || e.createdAt);
+      return isDateInPeriod(effectiveDateStr, reportPeriod, periodOptions);
     });
   }, [expenses, reportPeriod, periodOptions]);
 
@@ -161,7 +170,9 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
     const totalCost = salesCost + osCost;
     const totalRevenue = salesNet + osNet;
     const grossProfit = totalRevenue - totalCost;
-    const totalExpenses = filteredExpenses.reduce((acc, e) => acc + Number(e.amount || 0), 0);
+    // No DRE, deduzir do lucro líquido real apenas despesas efetivamente pagas no período
+    const paidExpensesInPeriod = filteredExpenses.filter((e) => !e.status || e.status === 'pago');
+    const totalExpenses = paidExpensesInPeriod.reduce((acc, e) => acc + Number(e.paidAmount !== undefined ? e.paidAmount : (e.amount || 0)), 0);
     const netProfit = grossProfit - totalExpenses;
     const totalDiscounts = salesDiscounts + osDiscounts;
     const totalCount = salesCount + osCount;

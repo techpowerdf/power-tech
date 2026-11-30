@@ -357,12 +357,37 @@ export const api = {
       headers: buildAdminHeader(adminPassword)
     }),
 
-  // Expenses (Gastos / Despesas da Empresa)
+  // Expenses (Gastos / Módulo Financeiro)
   getExpenses: () => fetchJson<Expense[]>('/expenses'),
   createExpense: (data: Partial<Expense>) =>
     fetchJson<Expense>('/expenses', { method: 'POST', body: JSON.stringify(data) }),
   updateExpense: (id: string, data: Partial<Expense>) =>
     fetchJson<Expense>(`/expenses/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(data) }),
+  payExpense: (id: string, data: { paidDate?: string; paymentMethod?: string; paidAmount?: number; notes?: string }) =>
+    fetchJson<Expense>(`/expenses/${encodeURIComponent(id)}/pay`, { method: 'PUT', body: JSON.stringify(data) }),
+  createInstallmentExpenses: (data: any) =>
+    fetchJson<{ success: boolean; count: number; installmentGroupId: string; expenses: Expense[] }>(
+      '/expenses/installments',
+      { method: 'POST', body: JSON.stringify(data) }
+    ),
+  deleteInstallmentGroup: (groupId: string, adminPassword?: string) =>
+    fetchJson<{ success: boolean; deletedCount: number }>(
+      `/expenses/installments-group/${encodeURIComponent(groupId)}`,
+      {
+        method: 'DELETE',
+        headers: buildAdminHeader(adminPassword)
+      }
+    ),
+  generateRecurringExpenses: (targetMonth?: string) =>
+    fetchJson<{ success: boolean; generatedCount: number; expenses: Expense[] }>(
+      '/expenses/recurring/generate',
+      { method: 'POST', body: JSON.stringify({ targetMonth }) }
+    ),
+  uploadExpenseReceipt: (data: { base64: string; filename?: string }) =>
+    fetchJson<{ success: boolean; receiptUrl: string; filename: string }>('/expenses/upload-receipt', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    }),
   deleteExpense: (id: string, adminPassword?: string) =>
     fetchJson<{ success: boolean }>(`/expenses/${encodeURIComponent(id)}`, {
       method: 'DELETE',

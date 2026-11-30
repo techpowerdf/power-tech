@@ -749,6 +749,8 @@ export const App: React.FC = () => {
               storeSettings={storeSettings || undefined}
               onSaveExpense={handleSaveExpense}
               onDeleteExpense={handleDeleteExpense}
+              onSaveSettings={handleSaveSettings}
+              onReloadData={loadAllData}
               hideRevenue={hideRevenue}
               onToggleHideRevenue={toggleHideRevenue}
               onOpenGeneralReport={() => setCurrentTab('relatorios')}

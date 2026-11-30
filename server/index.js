@@ -24,6 +24,12 @@ const {
 const { generateSecureToken, maskCpf, ensureTokensForExistingRecords, sanitizePublicWorkOrder, sanitizePublicSale } = require('./securityHelper');
 const { syncCustomersAndHistory, findOrCreateCustomer, getCustomerHistory } = require('./customerHistoryService');
 const {
+  saveReceiptFile,
+  getReceiptFile,
+  deleteReceiptFile,
+  setStorageFailureSimulation: setReceiptStorageFailureSimulation
+} = require('./receiptStorageService');
+const {
   savePhotoFile,
   resolvePhotoUrl,
   deletePhotoFile,
@@ -3093,14 +3099,49 @@ app.delete('/api/sellers/:id', requireAuth, requireAdminPassword, async (req, re
 });
 
 // ==========================================
-// GASTOS E DESPESAS DA EMPRESA
+// GASTOS E DESPESAS DA EMPRESA (MÓDULO FINANCEIRO)
 // ==========================================
+
+function normalizeExpense(exp) {
+  if (!exp) return exp;
+  const todayStr = new Date().toISOString().substring(0, 10);
+  const date = exp.date || (exp.createdAt ? exp.createdAt.substring(0, 10) : todayStr);
+  const dueDate = exp.dueDate || date;
+
+  // Resolução de status com retrocompatibilidade:
+  // Registros antigos sem status são considerados 'pago' para preservar o histórico
+  let status = exp.status;
+  if (!status) {
+    status = 'pago';
+  } else if (status === 'pendente') {
+    // Dinamicamente vencido se a data de vencimento for anterior a hoje
+    if (dueDate < todayStr) {
+      status = 'atrasado';
+    }
+  }
+
+  return {
+    ...exp,
+    date,
+    dueDate,
+    paidDate: exp.paidDate || (status === 'pago' ? date : undefined),
+    status,
+    costCenter: exp.costCenter || 'LOJA',
+    supplierName: exp.supplierName || undefined,
+    subcategory: exp.subcategory || undefined,
+    paymentMethod: exp.paymentMethod || 'DINHEIRO',
+    isRecurring: Boolean(exp.isRecurring),
+    isInstallment: Boolean(exp.isInstallment)
+  };
+}
+
 app.get('/api/expenses', requireAuth, (req, res) => {
   const db = getDatabase();
   const list = db.expenses || [];
-  const sorted = [...list].sort((a, b) => {
-    const dateA = new Date(a.date || a.createdAt || 0).getTime();
-    const dateB = new Date(b.date || b.createdAt || 0).getTime();
+  const normalized = list.map(normalizeExpense);
+  const sorted = [...normalized].sort((a, b) => {
+    const dateA = new Date(a.dueDate || a.date || a.createdAt || 0).getTime();
+    const dateB = new Date(b.dueDate || b.date || b.createdAt || 0).getTime();
     return dateB - dateA;
   });
   res.json(sorted);
@@ -3108,7 +3149,32 @@ app.get('/api/expenses', requireAuth, (req, res) => {
 
 app.post('/api/expenses', requireAuth, async (req, res) => {
   const db = getDatabase();
-  const { description, amount, category, date, sellerId, sellerName, paymentMethod, notes, receiptUrl } = req.body || {};
+  const {
+    description,
+    amount,
+    category,
+    subcategory,
+    date,
+    dueDate,
+    paidDate,
+    status: initialStatus,
+    sellerId,
+    sellerName,
+    supplierName,
+    costCenter,
+    paymentMethod,
+    paidAmount,
+    notes,
+    receiptUrl,
+    isRecurring,
+    recurringFrequency,
+    recurringGroupId,
+    isInstallment,
+    installmentNumber,
+    totalInstallments,
+    installmentGroupId
+  } = req.body || {};
+
   const cleanDesc = toUpper(description);
   if (!cleanDesc) {
     return res.status(400).json({ error: 'A descrição do gasto é obrigatória.' });
@@ -3119,6 +3185,10 @@ app.post('/api/expenses', requireAuth, async (req, res) => {
     return res.status(400).json({ error: 'O valor do gasto deve ser maior que zero.' });
   }
 
+  const todayStr = new Date().toISOString().substring(0, 10);
+  const cleanDate = date || todayStr;
+  const cleanDueDate = dueDate || cleanDate;
+
   let resolvedSellerName = '';
   if (sellerId) {
     const sObj = (db.sellers || []).find(s => s.id === sellerId);
@@ -3128,24 +3198,330 @@ app.post('/api/expenses', requireAuth, async (req, res) => {
     resolvedSellerName = toUpper(sellerName);
   }
 
+  let resolvedStatus = initialStatus;
+  if (!resolvedStatus) {
+    resolvedStatus = paidDate ? 'pago' : 'pendente';
+  }
+  if (resolvedStatus === 'pendente' && cleanDueDate < todayStr) {
+    resolvedStatus = 'atrasado';
+  }
+
   if (!db.expenses) db.expenses = [];
   const newExpense = {
-    id: `exp-${Date.now()}`,
+    id: `exp-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
     description: cleanDesc,
     amount: numAmount,
     category: category || 'outros',
-    date: date || new Date().toISOString().substring(0, 10),
+    subcategory: subcategory ? toUpper(subcategory) : undefined,
+    date: cleanDate,
+    dueDate: cleanDueDate,
+    paidDate: resolvedStatus === 'pago' ? (paidDate || cleanDate) : undefined,
+    status: resolvedStatus,
     sellerId: sellerId || undefined,
     sellerName: resolvedSellerName || undefined,
+    supplierName: supplierName ? toUpper(supplierName) : undefined,
+    costCenter: costCenter ? toUpper(costCenter) : 'LOJA',
     paymentMethod: toUpper(paymentMethod, 'DINHEIRO'),
+    paidAmount: paidAmount !== undefined ? Number(paidAmount) : undefined,
     notes: toUpper(notes),
     receiptUrl: receiptUrl || undefined,
+    isRecurring: Boolean(isRecurring),
+    recurringFrequency: recurringFrequency || undefined,
+    recurringGroupId: recurringGroupId || undefined,
+    isInstallment: Boolean(isInstallment),
+    installmentNumber: installmentNumber !== undefined ? Number(installmentNumber) : undefined,
+    totalInstallments: totalInstallments !== undefined ? Number(totalInstallments) : undefined,
+    installmentGroupId: installmentGroupId || undefined,
     createdAt: new Date().toISOString()
   };
 
   db.expenses.unshift(newExpense);
   await saveDatabase(db);
-  res.status(201).json(newExpense);
+  res.status(201).json(normalizeExpense(newExpense));
+});
+
+// Ação Rápida: Dar baixa / Marcar como pago
+app.put('/api/expenses/:id/pay', requireAuth, async (req, res) => {
+  const db = getDatabase();
+  if (!db.expenses) db.expenses = [];
+  const index = db.expenses.findIndex(e => e.id === req.params.id);
+  if (index === -1) {
+    return res.status(404).json({ error: 'Gasto não encontrado.' });
+  }
+
+  const existing = db.expenses[index];
+  if (existing.receiptUrl && req.body && req.body.receiptUrl !== undefined && existing.receiptUrl !== req.body.receiptUrl) {
+    try {
+      const otherExpenses = db.expenses.filter(e => e.id !== existing.id);
+      await deleteReceiptFile(existing.receiptUrl, otherExpenses);
+    } catch (err) {
+      console.error('[Receipt Cleanup Warning]', err.message);
+    }
+  }
+  const { paidDate, paymentMethod, paidAmount, notes } = req.body || {};
+  const todayStr = new Date().toISOString().substring(0, 10);
+
+  const updated = {
+    ...existing,
+    status: 'pago',
+    paidDate: paidDate || todayStr,
+    paymentMethod: paymentMethod ? toUpper(paymentMethod) : (existing.paymentMethod || 'DINHEIRO'),
+    paidAmount: paidAmount !== undefined ? Number(paidAmount) : (existing.paidAmount ?? existing.amount),
+    notes: notes !== undefined ? toUpper(notes) : existing.notes,
+    updatedAt: new Date().toISOString()
+  };
+
+  db.expenses[index] = updated;
+  await saveDatabase(db);
+  res.json(normalizeExpense(updated));
+});
+
+// Cálculo de vencimento preservando o dia e ajustando para o último dia válido em meses mais curtos (ex: 31/01 -> 28/02)
+function computeInstallmentDueDate(baseDateStr, installmentIndex) {
+  if (installmentIndex === 0) return baseDateStr;
+  const parts = baseDateStr.split('-').map(Number);
+  const baseYear = parts[0];
+  const baseMonth = parts[1];
+  const baseDay = parts[2];
+  const totalMonths = baseYear * 12 + (baseMonth - 1) + installmentIndex;
+  const targetYear = Math.floor(totalMonths / 12);
+  const targetMonth = (totalMonths % 12) + 1;
+  const maxDaysInTargetMonth = new Date(targetYear, targetMonth, 0).getDate();
+  const targetDay = Math.min(baseDay, maxDaysInTargetMonth);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${targetYear}-${pad(targetMonth)}-${pad(targetDay)}`;
+}
+
+// Lançamento de Despesa Parcelada (Divide valor com soma exata de centavos)
+app.post('/api/expenses/installments', requireAuth, async (req, res) => {
+  const db = getDatabase();
+  const {
+    description,
+    totalAmount,
+    installmentsCount,
+    firstDueDate,
+    category,
+    subcategory,
+    supplierName,
+    costCenter,
+    paymentMethod,
+    notes,
+    receiptUrl,
+    sellerId,
+    sellerName
+  } = req.body || {};
+
+  const cleanDesc = toUpper(description);
+  if (!cleanDesc) {
+    return res.status(400).json({ error: 'A descrição da despesa parcelada é obrigatória.' });
+  }
+
+  const numTotal = Math.max(0, Number(totalAmount || 0));
+  if (numTotal <= 0) {
+    return res.status(400).json({ error: 'O valor total da despesa deve ser maior que zero.' });
+  }
+
+  const count = parseInt(installmentsCount || (req.body && req.body.totalInstallments), 10);
+  if (!count || count < 2 || count > 60) {
+    return res.status(400).json({ error: 'O número de parcelas deve ser entre 2 e 60.' });
+  }
+
+  const todayStr = new Date().toISOString().substring(0, 10);
+  const baseDateStr = (firstDueDate && typeof firstDueDate === 'string' && firstDueDate.includes('-'))
+    ? firstDueDate.substring(0, 10)
+    : todayStr;
+
+  // Cálculo de rateio exato em centavos para evitar qualquer perda ou ganho de centavo
+  const totalCents = Math.round(numTotal * 100);
+  const baseCents = Math.floor(totalCents / count);
+  const remainderCents = totalCents % count;
+
+  let resolvedSellerName = '';
+  if (sellerId) {
+    const sObj = (db.sellers || []).find(s => s.id === sellerId);
+    if (sObj) resolvedSellerName = sObj.name;
+    else if (sellerName) resolvedSellerName = toUpper(sellerName);
+  } else if (sellerName) {
+    resolvedSellerName = toUpper(sellerName);
+  }
+
+  const installmentGroupId = `inst-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
+  const createdInstallments = [];
+
+  for (let i = 1; i <= count; i++) {
+    const installmentCents = baseCents + (i <= remainderCents ? 1 : 0);
+    const installmentAmount = installmentCents / 100;
+
+    const dueDateStr = computeInstallmentDueDate(baseDateStr, i - 1);
+
+    const isPastDue = dueDateStr < todayStr;
+    const instExpense = {
+      id: `exp-${Date.now()}-${i}-${Math.random().toString(36).substring(2, 5)}`,
+      description: `${cleanDesc} (${i}/${count})`,
+      amount: installmentAmount,
+      category: category || 'compra_mercadoria',
+      subcategory: subcategory ? toUpper(subcategory) : undefined,
+      date: todayStr,
+      dueDate: dueDateStr,
+      paidDate: undefined,
+      status: isPastDue ? 'atrasado' : 'pendente',
+      sellerId: sellerId || undefined,
+      sellerName: resolvedSellerName || undefined,
+      supplierName: supplierName ? toUpper(supplierName) : undefined,
+      costCenter: costCenter ? toUpper(costCenter) : 'LOJA',
+      paymentMethod: toUpper(paymentMethod, 'CARTÃO DE CRÉDITO'),
+      notes: notes ? toUpper(notes) : `PARCELA ${i} DE ${count}`,
+      isInstallment: true,
+      installmentNumber: i,
+      totalInstallments: count,
+      installmentGroupId,
+      receiptUrl: receiptUrl || undefined,
+      createdAt: new Date().toISOString()
+    };
+
+    createdInstallments.push(instExpense);
+  }
+
+  if (!db.expenses) db.expenses = [];
+  db.expenses.unshift(...createdInstallments);
+  await saveDatabase(db);
+
+  res.status(201).json({
+    success: true,
+    count,
+    totalInstallments: count,
+    installmentGroupId,
+    groupId: installmentGroupId,
+    installments: createdInstallments.map(normalizeExpense),
+    expenses: createdInstallments.map(normalizeExpense)
+  });
+});
+
+// Exclusão Controlada de Grupo de Parcelas (Exige senha de administrador)
+app.delete('/api/expenses/installments-group/:groupId', requireAuth, requireAdminPassword, async (req, res) => {
+  const db = getDatabase();
+  const groupId = req.params.groupId;
+  if (!db.expenses) db.expenses = [];
+  const groupExpenses = db.expenses.filter(e => e.installmentGroupId === groupId);
+  const remaining = db.expenses.filter(e => e.installmentGroupId !== groupId);
+
+  for (const exp of groupExpenses) {
+    if (exp.receiptUrl) {
+      try {
+        await deleteReceiptFile(exp.receiptUrl, remaining);
+      } catch (err) {
+        console.error('[Receipt Deletion Warning]', err.message);
+      }
+    }
+  }
+
+  const deletedCount = groupExpenses.length;
+  db.expenses = remaining;
+  await saveDatabase(db);
+  res.json({ success: true, deletedCount });
+});
+
+// Geração Controlada de Despesas Recorrentes (Idempotente)
+app.post('/api/expenses/recurring/generate', requireAuth, async (req, res) => {
+  const db = getDatabase();
+  const settings = db.storeSettings || {};
+  const rules = settings.recurringExpenses || [];
+  const targetMonth = req.body?.targetMonth || new Date().toISOString().substring(0, 7);
+  const todayStr = new Date().toISOString().substring(0, 10);
+
+  if (!db.expenses) db.expenses = [];
+  const generated = [];
+
+  for (const rule of rules) {
+    if (!rule.active) continue;
+
+    const exists = db.expenses.some(
+      e => e.recurringGroupId === rule.id && (e.dueDate || e.date || '').startsWith(targetMonth)
+    );
+
+    if (!exists) {
+      const day = Math.min(Math.max(1, Number(rule.dueDay || 1)), 28);
+      const dayStr = String(day).padStart(2, '0');
+      const dueDateStr = `${targetMonth}-${dayStr}`;
+      const isPast = dueDateStr < todayStr;
+
+      const newExp = {
+        id: `exp-rec-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+        description: toUpper(rule.description),
+        amount: Number(rule.amount || 0),
+        category: rule.category || 'outros',
+        subcategory: rule.subcategory ? toUpper(rule.subcategory) : undefined,
+        date: todayStr,
+        dueDate: dueDateStr,
+        paidDate: undefined,
+        status: isPast ? 'atrasado' : 'pendente',
+        supplierName: rule.supplierName ? toUpper(rule.supplierName) : undefined,
+        costCenter: rule.costCenter ? toUpper(rule.costCenter) : 'LOJA',
+        paymentMethod: toUpper(rule.paymentMethod, 'BOLETO'),
+        notes: rule.notes ? toUpper(rule.notes) : `DESPESA FIXA RECORRENTE (${targetMonth})`,
+        isRecurring: true,
+        recurringGroupId: rule.id,
+        createdAt: new Date().toISOString()
+      };
+
+      generated.push(newExp);
+    }
+  }
+
+  if (generated.length > 0) {
+    db.expenses.unshift(...generated);
+    await saveDatabase(db);
+  }
+
+  res.json({
+    success: true,
+    targetMonth,
+    generatedCount: generated.length,
+    expenses: generated.map(normalizeExpense)
+  });
+});
+
+// Upload Seguro de Comprovante de Despesa (Local e Supabase Storage)
+app.post('/api/expenses/upload-receipt', requireAuth, async (req, res) => {
+  try {
+    const { base64, dataUrl, filename, originalName } = req.body || {};
+    const filePayload = base64 || dataUrl;
+    if (!filePayload) {
+      return res.status(400).json({ error: 'Nenhum arquivo enviado.' });
+    }
+
+    const matches = filePayload.match(/^data:([A-Za-z-+\/]+);base64,(.+)$/);
+    const dataBuffer = matches ? Buffer.from(matches[2], 'base64') : Buffer.from(filePayload, 'base64');
+    const inputName = filename || originalName || 'comprovante.jpg';
+    const mimeType = matches ? matches[1] : undefined;
+
+    const result = await saveReceiptFile({
+      buffer: dataBuffer,
+      originalName: inputName,
+      mimeType,
+      username: req.user?.username
+    });
+
+    res.status(201).json(result);
+  } catch (err) {
+    console.error('[Receipt Upload Error]', err.message);
+    res.status(400).json({ error: err.message || 'Falha ao salvar comprovante da despesa.' });
+  }
+});
+
+// Servir Comprovante de Despesa Protegido por Autenticação (Local e Supabase Storage)
+app.get('/api/expenses/receipts/:filename', requireAuth, async (req, res) => {
+  try {
+    const filename = req.params.filename;
+    const fileData = await getReceiptFile(filename);
+
+    res.setHeader('Content-Type', fileData.mimeType);
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    res.setHeader('Content-Length', fileData.size);
+    res.send(fileData.buffer);
+  } catch (err) {
+    res.status(404).json({ error: 'Comprovante não encontrado.' });
+  }
 });
 
 app.put('/api/expenses/:id', requireAuth, async (req, res) => {
@@ -3157,7 +3533,31 @@ app.put('/api/expenses/:id', requireAuth, async (req, res) => {
   }
 
   const existing = db.expenses[index];
-  const { description, amount, category, date, sellerId, sellerName, paymentMethod, notes, receiptUrl } = req.body || {};
+  const {
+    description,
+    amount,
+    category,
+    subcategory,
+    date,
+    dueDate,
+    paidDate,
+    status,
+    sellerId,
+    sellerName,
+    supplierName,
+    costCenter,
+    paymentMethod,
+    paidAmount,
+    notes,
+    receiptUrl,
+    isRecurring,
+    recurringFrequency,
+    recurringGroupId,
+    isInstallment,
+    installmentNumber,
+    totalInstallments,
+    installmentGroupId
+  } = req.body || {};
 
   const cleanDesc = description !== undefined ? toUpper(description) : existing.description;
   if (!cleanDesc) {
@@ -3177,29 +3577,60 @@ app.put('/api/expenses/:id', requireAuth, async (req, res) => {
     }
   }
 
+  const cleanDate = date !== undefined ? date : existing.date;
+  const cleanDueDate = dueDate !== undefined ? dueDate : (existing.dueDate || cleanDate);
+
+  let nextStatus = status !== undefined ? status : existing.status;
+  if (!nextStatus) nextStatus = 'pago';
+
   const updated = {
     ...existing,
     description: cleanDesc,
     amount: numAmount,
     category: category !== undefined ? category : existing.category,
-    date: date !== undefined ? date : existing.date,
+    subcategory: subcategory !== undefined ? (subcategory ? toUpper(subcategory) : undefined) : existing.subcategory,
+    date: cleanDate,
+    dueDate: cleanDueDate,
+    paidDate: paidDate !== undefined ? paidDate : existing.paidDate,
+    status: nextStatus,
     sellerId: nextSellerId,
     sellerName: resolvedSellerName,
+    supplierName: supplierName !== undefined ? (supplierName ? toUpper(supplierName) : undefined) : existing.supplierName,
+    costCenter: costCenter !== undefined ? toUpper(costCenter) : (existing.costCenter || 'LOJA'),
     paymentMethod: paymentMethod !== undefined ? toUpper(paymentMethod) : existing.paymentMethod,
+    paidAmount: paidAmount !== undefined ? Number(paidAmount) : existing.paidAmount,
     notes: notes !== undefined ? toUpper(notes) : existing.notes,
     receiptUrl: receiptUrl !== undefined ? receiptUrl : existing.receiptUrl,
+    isRecurring: isRecurring !== undefined ? Boolean(isRecurring) : existing.isRecurring,
+    recurringFrequency: recurringFrequency !== undefined ? recurringFrequency : existing.recurringFrequency,
+    recurringGroupId: recurringGroupId !== undefined ? recurringGroupId : existing.recurringGroupId,
+    isInstallment: isInstallment !== undefined ? Boolean(isInstallment) : existing.isInstallment,
+    installmentNumber: installmentNumber !== undefined ? Number(installmentNumber) : existing.installmentNumber,
+    totalInstallments: totalInstallments !== undefined ? Number(totalInstallments) : existing.totalInstallments,
+    installmentGroupId: installmentGroupId !== undefined ? installmentGroupId : existing.installmentGroupId,
     updatedAt: new Date().toISOString()
   };
 
   db.expenses[index] = updated;
   await saveDatabase(db);
-  res.json(updated);
+  res.json(normalizeExpense(updated));
 });
 
 app.delete('/api/expenses/:id', requireAuth, requireAdminPassword, async (req, res) => {
   const db = getDatabase();
   if (!db.expenses) db.expenses = [];
-  db.expenses = db.expenses.filter(e => e.id !== req.params.id);
+  const existing = db.expenses.find(e => e.id === req.params.id);
+  const remaining = db.expenses.filter(e => e.id !== req.params.id);
+
+  if (existing && existing.receiptUrl) {
+    try {
+      await deleteReceiptFile(existing.receiptUrl, remaining);
+    } catch (err) {
+      console.error('[Receipt Deletion Warning]', err.message);
+    }
+  }
+
+  db.expenses = remaining;
   await saveDatabase(db);
   res.json({ success: true });
 });

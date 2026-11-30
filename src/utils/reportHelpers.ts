@@ -357,7 +357,9 @@ export function buildSellerBreakdown(
   });
 
   (expenses || []).forEach((e) => {
-    const val = Number(e.amount || 0);
+    // No DRE gerencial, deduzir apenas despesas efetivamente pagas (ou registros legados sem status)
+    if (e.status && e.status !== 'pago') return;
+    const val = Number(e.paidAmount !== undefined ? e.paidAmount : (e.amount || 0));
     if (val <= 0) return;
     const resolved = resolveRecordSeller(e, sellers);
     const row = ensureRow(resolved);
