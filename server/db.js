@@ -386,7 +386,10 @@ const INITIAL_DATA = {
     }
   ],
   sellers: [],
-  expenses: []
+  expenses: [],
+  crmOpportunities: [],
+  companyContracts: [],
+  receivables: []
 };
 
 // Ensure directory exists
@@ -479,6 +482,9 @@ function loadLocalDatabase() {
     }
     if (!data.companyEquipments) data.companyEquipments = [];
     if (!data.companyMaintenances) data.companyMaintenances = [];
+    if (!Array.isArray(data.crmOpportunities)) data.crmOpportunities = [];
+    if (!Array.isArray(data.companyContracts)) data.companyContracts = [];
+    if (!Array.isArray(data.receivables)) data.receivables = [];
     if (!data.pendingPhotoDeletions) data.pendingPhotoDeletions = [];
     return data;
   } catch (error) {
@@ -508,6 +514,15 @@ async function ensureDatabaseLoaded() {
       const cloudResult = await initSupabase(fallback);
       if (cloudResult && cloudResult.data) {
         inMemoryDb = cloudResult.data;
+        if (!Array.isArray(inMemoryDb.crmOpportunities)) {
+          inMemoryDb.crmOpportunities = [];
+        }
+        if (!Array.isArray(inMemoryDb.companyContracts)) {
+          inMemoryDb.companyContracts = [];
+        }
+        if (!Array.isArray(inMemoryDb.receivables)) {
+          inMemoryDb.receivables = [];
+        }
         currentDbVersion = Number(cloudResult.version || 1);
         isLoadedFromCloud = true;
         try {
@@ -549,13 +564,29 @@ function getCurrentDbVersion() {
 }
 
 // Atomic save assíncrono com mutex de processo e controle de concorrência otimista (OCC)
-async function saveDatabase(data) {
+async function saveDatabase(data, expectedVersionOverride) {
   return new Promise((resolve, reject) => {
     const runSave = async () => {
       try {
+        if (
+          expectedVersionOverride !== undefined &&
+          Number(expectedVersionOverride) !== Number(currentDbVersion)
+        ) {
+          const conflictErr = new Error(
+            `CONFLITO_CONCORRENCIA: Os dados foram alterados por outra requisição simultânea (versão esperada: ${expectedVersionOverride}, versão atual em memória: ${currentDbVersion}).`
+          );
+          conflictErr.code = 'OCC_CONFLICT';
+          conflictErr.currentDbVersion = Number(currentDbVersion);
+          throw conflictErr;
+        }
+
         // Se o Supabase estiver configurado, persiste na nuvem com controle otimista de versão
         if (isSupabaseConfigured()) {
-          const result = await saveToSupabase(data, currentDbVersion);
+          const expVersion =
+            expectedVersionOverride !== undefined
+              ? Number(expectedVersionOverride)
+              : currentDbVersion;
+          const result = await saveToSupabase(data, expVersion);
           if (result && result.version) {
             currentDbVersion = Number(result.version);
           }
@@ -590,11 +621,46 @@ async function saveDatabase(data) {
   });
 }
 
+// Trava FIFO intra-processo que serializa leitura, validação e persistência como operação atômica lógica
+let transactionQueue = Promise.resolve();
+
+async function acquireTransactionLock() {
+  let releaseLock;
+  const gate = new Promise((resolve) => {
+    releaseLock = resolve;
+  });
+  const previous = transactionQueue;
+  transactionQueue = transactionQueue.catch(() => {}).then(() => gate);
+  await previous.catch(() => {});
+  return releaseLock;
+}
+
+async function runDatabaseTransaction(fn) {
+  const release = await acquireTransactionLock();
+  try {
+    await ensureDatabaseLoaded();
+    return await fn({
+      getDatabase,
+      getCurrentDbVersion,
+      saveDatabase: (data, expectedVersion) => saveDatabase(data, expectedVersion)
+    });
+  } finally {
+    release();
+  }
+}
+
+function invalidateDatabaseCache() {
+  inMemoryDb = null;
+  isLoadedFromCloud = false;
+}
+
 module.exports = {
   getDatabase,
   saveDatabase,
   ensureDatabaseLoaded,
   getCurrentDbVersion,
+  runDatabaseTransaction,
+  invalidateDatabaseCache,
   DB_FILE,
   DATA_DIR
 };

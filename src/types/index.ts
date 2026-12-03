@@ -540,6 +540,10 @@ export interface Company {
   tradeName?: string;
   stateRegistration?: string;
   municipalRegistration?: string;
+  cnae?: string;
+  porte?: string;
+  legalNature?: string;
+  openingDate?: string;
   contactName: string;
   contactRole?: string;
   contactPhone?: string;
@@ -561,6 +565,9 @@ export interface Company {
   contractEndDate?: string;
   notes?: string;
   customerId?: string;
+  active?: boolean;
+  inactivatedAt?: string;
+  inactivationReason?: string;
   createdAt: string;
   updatedAt?: string;
 }
@@ -581,6 +588,9 @@ export interface CompanyEquipment {
   responsibleUser?: string;
   specifications?: string;
   status: EquipmentStatus;
+  active?: boolean;
+  deactivatedAt?: string;
+  deactivationReason?: string;
   acquisitionDate?: string;
   warrantyUntil?: string;
   notes?: string;
@@ -629,6 +639,148 @@ export interface CompanyEquipmentMaintenance {
   updatedAt?: string;
 }
 
+export type CrmStage =
+  | 'prospeccao'
+  | 'contato_inicial'
+  | 'levantamento_tecnico'
+  | 'proposta_enviada'
+  | 'negociacao'
+  | 'fechado_ganho'
+  | 'fechado_perdido';
+
+export type CrmSegment = 'escritorio' | 'contabilidade' | 'imobiliaria' | 'outro';
+
+export type CrmLeadSource =
+  | 'indicacao'
+  | 'visita_presencial'
+  | 'telefone'
+  | 'whatsapp'
+  | 'site'
+  | 'instagram'
+  | 'outro';
+
+export type CrmPriority = 'baixa' | 'media' | 'alta';
+
+export type CrmActivityType =
+  | 'ligacao'
+  | 'whatsapp'
+  | 'email'
+  | 'visita'
+  | 'reuniao'
+  | 'proposta'
+  | 'observacao';
+
+export type CrmNextActionType =
+  | 'ligacao'
+  | 'whatsapp'
+  | 'visita'
+  | 'reuniao'
+  | 'enviar_proposta'
+  | 'outro';
+
+export interface CrmActivity {
+  id: string;
+  opportunityId: string;
+  type: CrmActivityType;
+  date: string;
+  summary: string;
+  outcome?: string;
+  nextActionScheduled?: string;
+  nextActionDateScheduled?: string;
+  nextActionTypeScheduled?: CrmNextActionType;
+  createdBy?: string;
+  clientRequestId?: string;
+  createdAt: string;
+}
+
+export interface CrmCreateActivityPayload {
+  type: CrmActivityType;
+  date?: string;
+  summary: string;
+  outcome?: string;
+  updateNextAction?: boolean;
+  nextActionScheduled?: string;
+  nextActionDateScheduled?: string;
+  nextActionTypeScheduled?: CrmNextActionType;
+  clientRequestId?: string;
+}
+
+export interface CrmOpportunity {
+  id: string;
+  code?: string;
+  originType: 'prospecto' | 'empresa_existente';
+  companyId?: string;
+  convertedCompanyId?: string;
+  convertedCustomerId?: string;
+  convertedBy?: string;
+  conversionRequestId?: string;
+  companyName: string;
+  corporateName?: string;
+  cnpj?: string;
+  segment: CrmSegment;
+  cnae?: string;
+  porte?: string;
+  city?: string;
+  state?: string;
+  contactName: string;
+  contactRole?: string;
+  contactPhone?: string;
+  contactWhatsapp?: string;
+  contactEmail?: string;
+  leadSource?: CrmLeadSource;
+  stage: CrmStage;
+  priority: CrmPriority;
+  estimatedEquipmentsCount?: number;
+  interestedPlanId?: string;
+  interestedPlanName?: string;
+  estimatedMonthlyValue: number;
+  estimatedOneTimeValue?: number;
+  probability?: number;
+  ownerName?: string;
+  nextAction?: string;
+  nextActionDate?: string;
+  nextActionType?: CrmNextActionType;
+  lastContactAt?: string;
+  lastContactSummary?: string;
+  activities: CrmActivity[];
+  notes?: string;
+  lostReason?: string;
+  quoteId?: string;
+  closedAt?: string;
+  convertedAt?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export type CrmConversionMode = 'create_new' | 'link_existing';
+
+export interface CrmConvertOpportunityPayload {
+  mode?: CrmConversionMode;
+  companyId?: string;
+  customerId?: string;
+  conversionRequestId?: string;
+  corporateName?: string;
+  tradeName?: string;
+  cnpj?: string;
+  cnae?: string;
+  porte?: string;
+  city?: string;
+  state?: string;
+  contactName?: string;
+  contactRole?: string;
+  contactPhone?: string;
+  contactWhatsapp?: string;
+  contactEmail?: string;
+  notes?: string;
+}
+
+export interface CrmConvertOpportunityResponse {
+  opportunity: CrmOpportunity;
+  company: Company;
+  customer?: Customer | null;
+  alreadyConverted: boolean;
+}
+
 export interface SystemUser {
   id: string;
   username: string;
@@ -646,4 +798,425 @@ export interface AuthUser {
   name: string;
   role: 'admin' | 'operador' | 'tecnico' | 'atendente';
   permissions?: UserPermissions;
+}
+
+// === CONTRATOS DE EMPRESAS (FASE 3 - BLOCO 3.2) ===
+
+export type ContractStatus =
+  | 'em_negociacao'
+  | 'ativo'
+  | 'suspenso'
+  | 'cancelado'
+  | 'encerrado';
+
+export type ContractBillingCycle =
+  | 'mensal'
+  | 'trimestral'
+  | 'semestral'
+  | 'anual'
+  | 'personalizado';
+
+export interface ContractServiceItem {
+  id: string;
+  name: string;
+  description?: string;
+  quantity: number;
+  unitPrice?: number;
+  includedInBase?: boolean;
+}
+
+export type ContractHistoryEventType =
+  | 'criacao'
+  | 'atualizacao'
+  | 'reajuste'
+  | 'mudanca_status'
+  | 'renovacao'
+  | 'cancelamento';
+
+export interface ContractHistoryEvent {
+  id: string;
+  type: ContractHistoryEventType;
+  timestamp: string;
+  changedBy: string;
+  reason?: string;
+  effectiveDate?: string;
+  clientRequestId?: string;
+  previousStatus?: ContractStatus;
+  newStatus?: ContractStatus;
+  previousBillingAmount?: number;
+  newBillingAmount?: number;
+  previousBillingCycle?: ContractBillingCycle;
+  newBillingCycle?: ContractBillingCycle;
+  previousCustomCycleMonths?: number | null;
+  newCustomCycleMonths?: number | null;
+  notes?: string;
+}
+
+export interface CompanyContract {
+  id: string;
+  code: string;
+  companyId: string;
+  companyNameSnapshot: string;
+  planId?: string;
+  planNameSnapshot?: string;
+  title: string;
+  description?: string;
+  status: ContractStatus;
+  billingCycle: ContractBillingCycle;
+  customCycleMonths?: number;
+  billingAmount: number;
+  billingDay: number;
+  startDate: string;
+  endDate?: string;
+  activatedAt?: string;
+  suspendedAt?: string;
+  canceledAt?: string;
+  endedAt?: string;
+  lastBilledPeriodKey?: string;
+  nextDueDate?: string;
+  autoRenew?: boolean;
+  includedServicesSnapshot: ContractServiceItem[];
+  notes?: string;
+  clientRequestId?: string;
+  createdBy?: string;
+  createdAt: string;
+  updatedAt: string;
+  history: ContractHistoryEvent[];
+  // Campos calculados / somente exibição anexados pelo backend na leitura
+  currentCompanyName?: string;
+  isOrphanCompany?: boolean;
+  isOrphanPlan?: boolean;
+  monthlyEquivalentValue?: number;
+  canDeletePhysically?: boolean;
+}
+
+export interface CreateCompanyContractPayload {
+  companyId: string;
+  planId?: string;
+  title: string;
+  description?: string;
+  status?: 'em_negociacao' | 'ativo';
+  billingCycle: ContractBillingCycle;
+  customCycleMonths?: number;
+  billingAmount: number;
+  billingDay: number;
+  startDate: string;
+  endDate?: string;
+  autoRenew?: boolean;
+  includedServicesSnapshot?: ContractServiceItem[];
+  notes?: string;
+  clientRequestId?: string;
+}
+
+export interface UpdateCompanyContractPayload {
+  title?: string;
+  description?: string;
+  billingDay?: number;
+  startDate?: string;
+  endDate?: string | null;
+  autoRenew?: boolean;
+  includedServicesSnapshot?: ContractServiceItem[];
+  notes?: string;
+  planId?: string | null;
+}
+
+export interface AdjustCompanyContractPayload {
+  billingAmount: number;
+  billingCycle?: ContractBillingCycle;
+  customCycleMonths?: number;
+  effectiveDate?: string;
+  reason: string;
+  notes?: string;
+  clientRequestId?: string;
+}
+
+export interface TransitionCompanyContractStatusPayload {
+  status: ContractStatus;
+  reason?: string;
+  effectiveDate?: string;
+  notes?: string;
+  clientRequestId?: string;
+}
+
+// === CONTAS A RECEBER & MOTOR DE COBRANÇA (FASE 3 - BLOCO 3.4) ===
+
+export type ReceivableStatus =
+  | 'em_aberto'
+  | 'vencido'
+  | 'pago_parcial'
+  | 'pago'
+  | 'cancelado';
+
+export type ReceivablePaymentMethod =
+  | 'pix'
+  | 'boleto'
+  | 'transferencia'
+  | 'dinheiro'
+  | 'debito'
+  | 'credito'
+  | 'outro';
+
+export interface ReceivablePayment {
+  id: string;
+  receivableId: string;
+  amount: number;
+  paymentDate: string;
+  paymentMethod: ReceivablePaymentMethod;
+  status: 'confirmado' | 'estornado';
+  referenceCode?: string;
+  notes?: string;
+  recordedBy: string;
+  recordedAt: string;
+  clientRequestId?: string;
+  reversedAt?: string;
+  reversalDate?: string;
+  reversedBy?: string;
+  reversalReason?: string;
+  reversalClientRequestId?: string;
+}
+
+export type ReceivableFinancialEventType = 'recebimento' | 'estorno';
+
+export interface ReceivableFinancialEvent {
+  id: string;
+  receivableId: string;
+  paymentId: string;
+  type: ReceivableFinancialEventType;
+  effectiveDate: string;
+  amount: number; // positivo no recebimento, negativo no estorno
+  paymentMethod: ReceivablePaymentMethod;
+  actor: string;
+  reason?: string;
+  timestamp: string;
+  clientRequestId?: string;
+}
+
+export type ReceivableHistoryEventType =
+  | 'emissao'
+  | 'pagamento_parcial'
+  | 'quitacao'
+  | 'estorno_pagamento'
+  | 'cancelamento'
+  | 'atualizacao';
+
+export interface ReceivableHistoryEvent {
+  id: string;
+  type: ReceivableHistoryEventType;
+  timestamp: string;
+  actor: string;
+  reason?: string;
+  paymentId?: string;
+  amountDelta?: number;
+  previousStatus?: ReceivableStatus;
+  newStatus?: ReceivableStatus;
+  previousPaidAmount?: number;
+  newPaidAmount?: number;
+  effectiveDate?: string;
+  clientRequestId?: string;
+  notes?: string;
+}
+
+export interface Receivable {
+  id: string;
+  code: string;
+  contractId: string;
+  companyId: string;
+  contractCodeSnapshot: string;
+  contractTitleSnapshot: string;
+  companyNameSnapshot: string;
+  planIdSnapshot?: string;
+  planNameSnapshot?: string;
+  billingPeriodKey: string;
+  referenceMonth: string;
+  billingCycleSnapshot: ContractBillingCycle;
+  customCycleMonthsSnapshot?: number;
+  description?: string;
+  originalAmount: number;
+  paidAmount: number;
+  remainingBalance: number;
+  dueDate: string;
+  issueDate: string;
+  status: ReceivableStatus;
+  lastPaymentDate?: string;
+  paidAt?: string;
+  canceledAt?: string;
+  canceledBy?: string;
+  cancellationReason?: string;
+  generationBatchId?: string;
+  reissuedFromReceivableId?: string;
+  clientRequestId?: string;
+  notes?: string;
+  payments: ReceivablePayment[];
+  financialEvents: ReceivableFinancialEvent[];
+  history: ReceivableHistoryEvent[];
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  // Campos calculados apenas em leitura pelo backend
+  isOverdue?: boolean;
+  effectiveStatus?: ReceivableStatus;
+  isOrphanContract?: boolean;
+  isOrphanCompany?: boolean;
+  currentCompanyName?: string;
+  currentContractStatus?: ContractStatus;
+}
+
+export interface ReceivablePreviewRequest {
+  targetMonth: string;
+  companyId?: string;
+  contractIds?: string[];
+}
+
+export interface ReceivablePreviewEligibleItem {
+  contractId: string;
+  contractCode: string;
+  companyId: string;
+  companyName: string;
+  planId?: string;
+  planNameSnapshot?: string;
+  contractTitle: string;
+  billingPeriodKey: string;
+  referenceMonth: string;
+  billingCycle: ContractBillingCycle;
+  customCycleMonths?: number;
+  billingDay: number;
+  dueDate: string;
+  amount: number;
+  isReissueAfterCancel: boolean;
+  previousCanceledReceivableId?: string;
+}
+
+export interface ReceivablePreviewSkippedItem {
+  contractId: string;
+  contractCode: string;
+  companyId: string;
+  companyName: string;
+  contractStatus: ContractStatus;
+  reasonCode: string;
+  reason: string;
+}
+
+export interface ReceivablePreviewResponse {
+  targetMonth: string;
+  issueDate: string;
+  summary: {
+    totalEvaluated: number;
+    eligibleCount: number;
+    skippedCount: number;
+    totalAmount: number;
+  };
+  eligibleItems: ReceivablePreviewEligibleItem[];
+  skippedItems: ReceivablePreviewSkippedItem[];
+}
+
+export interface GenerateReceivablesPayload {
+  targetMonth: string;
+  contractId?: string;
+  items?: Array<{
+    contractId: string;
+    billingPeriodKey?: string;
+  }>;
+  issueDate?: string;
+  notes?: string;
+  allowPartial?: boolean;
+  clientRequestId?: string;
+}
+
+export interface GenerateReceivablesResponse {
+  targetMonth: string;
+  issueDate: string;
+  generationBatchId?: string;
+  deduplicated?: boolean;
+  createdCount: number;
+  receivables: Receivable[];
+  skipped?: ReceivablePreviewSkippedItem[];
+}
+
+export interface RecordReceivablePaymentPayload {
+  amount: number;
+  paymentDate?: string;
+  paymentMethod: ReceivablePaymentMethod;
+  referenceCode?: string;
+  notes?: string;
+  clientRequestId?: string;
+}
+
+export interface ReverseReceivablePaymentPayload {
+  reason: string;
+  reversalDate?: string;
+  notes?: string;
+  clientRequestId?: string;
+}
+
+export interface CancelReceivablePayload {
+  reason: string;
+  notes?: string;
+  clientRequestId?: string;
+}
+
+// === INTEGRAÇÃO CONTAS A RECEBER × DRE × DASHBOARD (FASE 3 - BLOCO 3.5.2) ===
+
+export interface DashboardContractsAccess {
+  canViewRealized: boolean;
+  canViewReceivablesStatus: boolean;
+}
+
+export interface DashboardMetrics {
+  todaySalesCount: number;
+  todaySalesTotal: number;
+  monthRevenueTotal: number;
+  openOSCount: number;
+  readyOSCount: number;
+  deliveredMonthOSCount: number;
+  lowStockCount: number;
+  contractsRealizedTodayTotal?: number | null;
+  contractsRealizedTodayCount?: number | null;
+  contractsRealizedMonthTotal?: number | null;
+  contractsRealizedMonthReceiptsTotal?: number | null;
+  contractsRealizedMonthReversalsTotal?: number | null;
+  contractsRealizedMonthEventsCount?: number | null;
+  contractsOpenTotal?: number | null;
+  contractsOpenCount?: number | null;
+  contractsOverdueTotal?: number | null;
+  contractsOverdueCount?: number | null;
+  contractsAccess?: DashboardContractsAccess;
+}
+
+export interface DreContractFinancialEvent {
+  eventId: string;
+  paymentId: string;
+  receivableId: string;
+  receivableCode: string;
+  companyId: string;
+  companyName: string;
+  companyNameSnapshot: string;
+  contractId: string;
+  contractCode: string;
+  contractTitle: string;
+  planNameSnapshot?: string;
+  referenceMonth: string;
+  receivableStatus: ReceivableStatus;
+  effectiveDate: string;
+  eventType: ReceivableFinancialEventType;
+  amount: number;
+  paymentMethod: ReceivablePaymentMethod;
+  actor: string;
+  reason?: string;
+  timestamp: string;
+}
+
+export interface DreContractReceivablesSummary {
+  receiptsCount: number;
+  receiptsTotal: number;
+  reversalsCount: number;
+  reversalsTotal: number;
+  netRealizedTotal: number;
+  eventsCount: number;
+}
+
+export interface DreContractReceivablesResponse {
+  generatedAt: string;
+  dateBasis: 'effectiveDate';
+  summary: DreContractReceivablesSummary;
+  events: DreContractFinancialEvent[];
 }

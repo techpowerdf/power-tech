@@ -16,6 +16,7 @@ import {
 import { Expense, StoreSettings } from '../../types';
 import { DEFAULT_EXPENSE_CATEGORIES } from '../../views/ExpensesView';
 import { COST_CENTERS } from './ExpenseModal';
+import { getTodayIsoDateLocal } from '../../utils/receivableHelpers';
 
 interface FinancialReportsViewProps {
   expenses: Expense[];
@@ -29,13 +30,13 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
   hideValues = false
 }) => {
   const now = useMemo(() => new Date(), []);
-  const todayStr = useMemo(() => now.toISOString().substring(0, 10), [now]);
-  const currentMonthStr = useMemo(() => now.toISOString().substring(0, 7), [now]);
+  const todayStr = useMemo(() => getTodayIsoDateLocal(now), [now]);
+  const currentMonthStr = useMemo(() => todayStr.substring(0, 7), [todayStr]);
 
   // Filters State
   const [periodType, setPeriodType] = useState<'mes' | 'ano' | 'personalizado'>('mes');
   const [selectedMonth, setSelectedMonth] = useState<string>(currentMonthStr);
-  const [selectedYear, setSelectedYear] = useState<string>(String(now.getFullYear()));
+  const [selectedYear, setSelectedYear] = useState<string>(() => todayStr.substring(0, 4));
   const [startDate, setStartDate] = useState<string>(() => `${currentMonthStr}-01`);
   const [endDate, setEndDate] = useState<string>(todayStr);
 

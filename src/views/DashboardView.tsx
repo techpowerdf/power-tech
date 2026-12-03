@@ -17,22 +17,24 @@ import {
   Eye,
   EyeOff,
   BarChart3,
-  TrendingDown
+  TrendingDown,
+  FileCheck2,
+  Clock
 } from 'lucide-react';
-import { WorkOrder, Sale, Product, BackupSettings, StoreSettings } from '../types';
+import {
+  WorkOrder,
+  Sale,
+  Product,
+  BackupSettings,
+  StoreSettings,
+  DashboardMetrics
+} from '../types';
 import { NavTab } from '../components/Sidebar';
 import { getStatusBadgeStyle, STATUS_LABELS } from '../utils/themeCustomizer';
+import { formatCurrencyBrl, formatIsoDateBr } from '../utils/receivableHelpers';
 
 interface DashboardViewProps {
-  metrics: {
-    todaySalesCount: number;
-    todaySalesTotal: number;
-    monthRevenueTotal: number;
-    openOSCount: number;
-    readyOSCount: number;
-    deliveredMonthOSCount: number;
-    lowStockCount: number;
-  };
+  metrics: DashboardMetrics;
   recentWorkOrders: WorkOrder[];
   recentSales: Sale[];
   lowStockProducts: Product[];
@@ -42,6 +44,8 @@ interface DashboardViewProps {
   onNewSale: () => void;
   onNewQuote: () => void;
   onNewExpense?: () => void;
+  canViewExpenses?: boolean;
+  canViewReports?: boolean;
   onQuickBackup: () => void;
   onPrintOS: (os: WorkOrder) => void;
   onPrintSale: (sale: Sale) => void;
@@ -62,6 +66,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onNewSale,
   onNewQuote,
   onNewExpense,
+  canViewExpenses = true,
+  canViewReports = true,
   onQuickBackup,
   onPrintOS,
   onPrintSale,
@@ -157,7 +163,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </button>
 
-        {onNewExpense && (
+        {onNewExpense && canViewExpenses && (
           <button
             onClick={onNewExpense}
             className="flex items-center gap-2.5 sm:gap-3 p-2.5 sm:p-3.5 rounded-xl bg-rose-600/15 border border-rose-500/30 hover:bg-rose-600/25 transition text-left group cursor-pointer active:scale-[0.98]"
@@ -192,15 +198,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           Visão Geral & Indicadores
         </h3>
         <div className="flex items-center gap-2 flex-wrap">
-          <button
-            type="button"
-            onClick={() => onNavigate('relatorios')}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 transition shrink-0"
-            title="Abrir Relatório de Faturamento Geral (Vendas + Serviços) por vendedor"
-          >
-            <BarChart3 className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">Relatório Geral</span>
-          </button>
+          {canViewReports && (
+            <button
+              type="button"
+              onClick={() => onNavigate('relatorios')}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 transition shrink-0"
+              title="Abrir Relatório de Faturamento Geral (Vendas + Serviços) por vendedor"
+            >
+              <BarChart3 className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Relatório Geral</span>
+            </button>
+          )}
           {onToggleHideRevenue && (
             <button
               type="button"
@@ -300,6 +308,128 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </div>
 
+      {/* Seção dedicada Contratos & Contas a Receber (separada do faturamento legado Vendas + OS) */}
+      {(metrics.contractsAccess?.canViewRealized || metrics.contractsAccess?.canViewReceivablesStatus) && (
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+              Contratos & Contas a Receber
+            </h3>
+            {metrics.contractsAccess?.canViewReceivablesStatus && (
+              <button
+                type="button"
+                onClick={() => onNavigate('despesas')}
+                className="text-[11px] font-semibold text-cyan-400 hover:text-cyan-300 flex items-center gap-1 transition"
+              >
+                <span>Gerenciar Contas a Receber</span>
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+            {metrics.contractsAccess?.canViewRealized && metrics.contractsRealizedMonthTotal != null && (
+              <div className="bg-slate-900 border border-cyan-500/30 p-4 rounded-xl relative overflow-hidden">
+                <div className="flex justify-between items-start gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs text-slate-400 font-medium">
+                      Contratos — Recebido no Mês (Realizado)
+                    </p>
+                    <h3
+                      className={`text-2xl font-black mt-1 ${
+                        metrics.contractsRealizedMonthTotal < 0 ? 'text-rose-400' : 'text-cyan-300'
+                      }`}
+                    >
+                      {formatCurrencyBrl(metrics.contractsRealizedMonthTotal, hideRevenue)}
+                    </h3>
+                    <p className="text-[11px] text-slate-400 mt-1">
+                      Hoje:{' '}
+                      <span className="font-semibold text-slate-200">
+                        {formatCurrencyBrl(metrics.contractsRealizedTodayTotal ?? 0, hideRevenue)}
+                      </span>
+                      {(metrics.contractsRealizedMonthReversalsTotal ?? 0) > 0 && !hideRevenue
+                        ? ` • Estornos: - R$ ${(metrics.contractsRealizedMonthReversalsTotal ?? 0).toFixed(2)}`
+                        : ''}
+                    </p>
+                    <p className="text-[10px] text-cyan-400/80 mt-0.5">
+                      Somente pagamentos confirmados (exclui em aberto)
+                    </p>
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 shrink-0">
+                    <FileCheck2 className="w-5 h-5" />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {metrics.contractsAccess?.canViewReceivablesStatus && metrics.contractsOpenTotal != null && (
+              <div
+                onClick={() => onNavigate('despesas')}
+                className="bg-slate-900 border border-slate-800 hover:border-blue-500/40 p-4 rounded-xl relative overflow-hidden cursor-pointer transition"
+              >
+                <div className="flex justify-between items-start gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs text-slate-400 font-medium">
+                      Cobranças em Aberto (Contratos)
+                    </p>
+                    <h3 className="text-2xl font-black text-white mt-1">
+                      {formatCurrencyBrl(metrics.contractsOpenTotal, hideRevenue)}
+                    </h3>
+                    <p className="text-[11px] text-slate-400 mt-1">
+                      {metrics.contractsOpenCount ?? 0} cobrança(s) com saldo pendente
+                    </p>
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-blue-500/10 text-blue-400 border border-blue-500/20 shrink-0">
+                    <Clock className="w-5 h-5" />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {metrics.contractsAccess?.canViewReceivablesStatus && metrics.contractsOverdueTotal != null && (
+              <div
+                onClick={() => onNavigate('despesas')}
+                className={`bg-slate-900 border p-4 rounded-xl relative overflow-hidden cursor-pointer transition ${
+                  (metrics.contractsOverdueCount ?? 0) > 0
+                    ? 'border-rose-500/40 hover:border-rose-500/70'
+                    : 'border-slate-800 hover:border-slate-700'
+                }`}
+              >
+                <div className="flex justify-between items-start gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs text-slate-400 font-medium">
+                      Cobranças Vencidas (Contratos)
+                    </p>
+                    <h3
+                      className={`text-2xl font-black mt-1 ${
+                        (metrics.contractsOverdueCount ?? 0) > 0 ? 'text-rose-400' : 'text-slate-300'
+                      }`}
+                    >
+                      {formatCurrencyBrl(metrics.contractsOverdueTotal, hideRevenue)}
+                    </h3>
+                    <p className="text-[11px] text-slate-400 mt-1">
+                      {metrics.contractsOverdueCount ?? 0}{' '}
+                      {(metrics.contractsOverdueCount ?? 0) === 1
+                        ? 'cobrança vencida em aberto'
+                        : 'cobranças vencidas em aberto'}
+                    </p>
+                  </div>
+                  <div
+                    className={`p-2.5 rounded-lg border shrink-0 ${
+                      (metrics.contractsOverdueCount ?? 0) > 0
+                        ? 'bg-rose-500/10 text-rose-400 border-rose-500/20'
+                        : 'bg-slate-800 text-slate-400 border-slate-700'
+                    }`}
+                  >
+                    <AlertTriangle className="w-5 h-5" />
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Alerta de Estoque Baixo se houver */}
       {lowStockProducts.length > 0 && (
         <div className="bg-rose-950/40 border border-rose-800/60 rounded-xl p-4 flex items-center justify-between">
@@ -392,7 +522,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     {getStatusBadge(os.status)}
                     {os.status === 'entregue' && os.deliveredDate && (
                       <span className="text-[9px] sm:text-[10px] text-emerald-400 font-semibold mt-1 hidden sm:block">
-                        📅 {new Date(os.deliveredDate).toLocaleDateString('pt-BR')}
+                        📅 {formatIsoDateBr(os.deliveredDate)}
                       </span>
                     )}
                   </div>

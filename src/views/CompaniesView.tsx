@@ -34,23 +34,63 @@ import {
   Filter,
   Layers,
   ArrowRight,
-  Briefcase
+  Briefcase,
+  Power
 } from 'lucide-react';
 import {
   Company,
+  CompanyContract,
   CompanyPlan,
   CompanyEquipment,
   CompanyEquipmentMaintenance,
+  CrmConvertOpportunityResponse,
+  CrmOpportunity,
+  Customer,
   EquipmentStatus,
   MaintenanceType,
   WorkOrderStatus,
-  WorkOrderItem,
   StoreSettings
 } from '../types';
 import { api } from '../services/api';
-import { lookupCNPJ, formatCNPJ, cleanDigits } from '../services/cnpj';
+import { formatCNPJ } from '../services/cnpj';
 import { DEFAULT_STATUS_COLORS, STATUS_LABELS, getStatusBadgeStyle } from '../utils/themeCustomizer';
 import { AdminPasswordModal, useAdminPasswordModal } from '../components/AdminPasswordModal';
+import { CompaniesHeader } from '../components/companies/CompaniesHeader';
+import { CompaniesMetricsCards } from '../components/companies/CompaniesMetricsCards';
+import { CompaniesFilterBar } from '../components/companies/CompaniesFilterBar';
+import { PlanFormModal } from '../components/companies/PlanFormModal';
+import { CompanyFormModal } from '../components/companies/CompanyFormModal';
+import { EquipmentFormModal } from '../components/companies/EquipmentFormModal';
+import { MaintenanceFormModal } from '../components/companies/MaintenanceFormModal';
+import { CrmPipelineSection } from '../components/companies/CrmPipelineSection';
+import { CrmOpportunityModal } from '../components/companies/CrmOpportunityModal';
+import { CrmOpportunityDetailModal } from '../components/companies/CrmOpportunityDetailModal';
+import { CrmConvertCompanyModal } from '../components/companies/CrmConvertCompanyModal';
+import { ContractsSection } from '../components/companies/ContractsSection';
+import { ContractFormModal } from '../components/companies/ContractFormModal';
+import { ContractDetailModal } from '../components/companies/ContractDetailModal';
+import { ContractAdjustModal } from '../components/companies/ContractAdjustModal';
+import { ContractStatusModal } from '../components/companies/ContractStatusModal';
+import {
+  ContractFilters,
+  createDefaultContractFilters,
+  formatApiErrorMessage
+} from '../utils/contractHelpers';
+import {
+  CompanyFiltersByTab,
+  CompanyFilterTabId,
+  CompanyTabFilters,
+  CompanyTabId,
+  calculateCompaniesMetrics,
+  createDefaultTabFilters,
+  createInitialFiltersByTab,
+  filterCompanies,
+  filterEquipments,
+  filterMaintenances,
+  filterPlans,
+  isCompanyActive,
+  isCompanyContractActive
+} from '../utils/companyHelpers';
 
 interface CompaniesViewProps {
   storeSettings?: StoreSettings;
@@ -65,24 +105,98 @@ export const CompaniesView: React.FC<CompaniesViewProps> = ({
   const { requestConfirmation: requestAdminConfirmation, modalProps: adminModalProps } = useAdminPasswordModal();
 
   // Abas principais do módulo
-  const [activeTab, setActiveTab] = useState<'empresas' | 'equipamentos' | 'manutencoes' | 'planos'>('empresas');
+  const [activeTab, setActiveTab] = useState<CompanyTabId>('empresas');
 
   // Estados principais de dados
   const [companies, setCompanies] = useState<Company[]>([]);
   const [plans, setPlans] = useState<CompanyPlan[]>([]);
+  const [contracts, setContracts] = useState<CompanyContract[]>([]);
+  const [contractsLoadError, setContractsLoadError] = useState<string | null>(null);
   const [equipments, setEquipments] = useState<CompanyEquipment[]>([]);
   const [maintenances, setMaintenances] = useState<CompanyEquipmentMaintenance[]>([]);
+  const [crmOpportunities, setCrmOpportunities] = useState<CrmOpportunity[]>([]);
+  const [customers, setCustomers] = useState<Customer[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
 
-  // Filtros e buscas
-  const [searchTerm, setSearchTerm] = useState<string>('');
-  const [planFilter, setPlanFilter] = useState<string>('todos');
-  const [statusFilter, setStatusFilter] = useState<string>('todos');
-  const [companyFilter, setCompanyFilter] = useState<string>('todos');
+  // Filtros e buscas independentes por aba
+  const [filtersByTab, setFiltersByTab] = useState<CompanyFiltersByTab>(() => createInitialFiltersByTab());
+  const [contractFilters, setContractFilters] = useState<ContractFilters>(() =>
+    createDefaultContractFilters()
+  );
 
-  // Seleção e visualização
-  const [selectedCompany, setSelectedCompany] = useState<Company | null>(null);
-  const [selectedEquipmentForHistory, setSelectedEquipmentForHistory] = useState<CompanyEquipment | null>(null);
+  const updateContractFilters = (patch: Partial<ContractFilters>) => {
+    setContractFilters(prev => ({
+      ...prev,
+      ...patch
+    }));
+  };
+
+  const resetContractFilters = () => {
+    setContractFilters(createDefaultContractFilters());
+  };
+
+  const updateTabFilters = (tab: CompanyFilterTabId, patch: Partial<CompanyTabFilters>) => {
+    setFiltersByTab(prev => ({
+      ...prev,
+      [tab]: {
+        ...prev[tab],
+        ...patch
+      }
+    }));
+  };
+
+  const resetTabFilters = (tab: CompanyFilterTabId) => {
+    setFiltersByTab(prev => ({
+      ...prev,
+      [tab]: createDefaultTabFilters()
+    }));
+  };
+
+  const handleSelectTab = (tab: CompanyTabId) => {
+    setActiveTab(tab);
+    if (tab === 'empresas') setSelectedEquipmentForHistoryId(null);
+    if (tab === 'equipamentos') setSelectedCompanyId(null);
+    if (tab !== 'crm') setSelectedCrmOpportunityId(null);
+    if (tab !== 'contratos') setSelectedContractId(null);
+  };
+
+  // Seleção e visualização derivadas da lista principal (evita cópias desatualizadas entre modais)
+  const [selectedCompanyId, setSelectedCompanyId] = useState<string | null>(null);
+  const [selectedEquipmentForHistoryId, setSelectedEquipmentForHistoryId] = useState<string | null>(null);
+  const [selectedCrmOpportunityId, setSelectedCrmOpportunityId] = useState<string | null>(null);
+  const [selectedContractId, setSelectedContractId] = useState<string | null>(null);
+  const [adjustingContractId, setAdjustingContractId] = useState<string | null>(null);
+  const [statusChangingContractId, setStatusChangingContractId] = useState<string | null>(null);
+
+  const selectedContract = useMemo(
+    () => (selectedContractId ? contracts.find(c => c.id === selectedContractId) || null : null),
+    [contracts, selectedContractId]
+  );
+
+  const adjustingContract = useMemo(
+    () => (adjustingContractId ? contracts.find(c => c.id === adjustingContractId) || null : null),
+    [contracts, adjustingContractId]
+  );
+
+  const statusChangingContract = useMemo(
+    () => (statusChangingContractId ? contracts.find(c => c.id === statusChangingContractId) || null : null),
+    [contracts, statusChangingContractId]
+  );
+
+  const selectedCompany = useMemo(
+    () => (selectedCompanyId ? companies.find(c => c.id === selectedCompanyId) || null : null),
+    [companies, selectedCompanyId]
+  );
+
+  const selectedEquipmentForHistory = useMemo(
+    () => (selectedEquipmentForHistoryId ? equipments.find(e => e.id === selectedEquipmentForHistoryId) || null : null),
+    [equipments, selectedEquipmentForHistoryId]
+  );
+
+  const selectedCrmOpportunity = useMemo(
+    () => (selectedCrmOpportunityId ? crmOpportunities.find(o => o.id === selectedCrmOpportunityId) || null : null),
+    [crmOpportunities, selectedCrmOpportunityId]
+  );
 
   // Modais
   const [isCompanyModalOpen, setIsCompanyModalOpen] = useState<boolean>(false);
@@ -93,9 +207,21 @@ export const CompaniesView: React.FC<CompaniesViewProps> = ({
 
   const [isEquipmentModalOpen, setIsEquipmentModalOpen] = useState<boolean>(false);
   const [editingEquipment, setEditingEquipment] = useState<CompanyEquipment | null>(null);
+  const [equipmentDefaultCompanyId, setEquipmentDefaultCompanyId] = useState<string | undefined>(undefined);
 
   const [isMaintenanceModalOpen, setIsMaintenanceModalOpen] = useState<boolean>(false);
   const [editingMaintenance, setEditingMaintenance] = useState<CompanyEquipmentMaintenance | null>(null);
+  const [maintenanceDefaultEquipment, setMaintenanceDefaultEquipment] = useState<CompanyEquipment | null>(null);
+
+  const [isCrmModalOpen, setIsCrmModalOpen] = useState<boolean>(false);
+  const [editingCrmOpportunity, setEditingCrmOpportunity] = useState<CrmOpportunity | null>(null);
+
+  const [isCrmConvertModalOpen, setIsCrmConvertModalOpen] = useState<boolean>(false);
+  const [convertingCrmOpportunity, setConvertingCrmOpportunity] = useState<CrmOpportunity | null>(null);
+
+  const [isContractModalOpen, setIsContractModalOpen] = useState<boolean>(false);
+  const [editingContract, setEditingContract] = useState<CompanyContract | null>(null);
+  const [contractDefaultCompanyId, setContractDefaultCompanyId] = useState<string | undefined>(undefined);
 
   const [isPrintModalOpen, setIsPrintModalOpen] = useState<boolean>(false);
   const [printDocument, setPrintDocument] = useState<{
@@ -105,100 +231,63 @@ export const CompaniesView: React.FC<CompaniesViewProps> = ({
     maintenance?: CompanyEquipmentMaintenance;
   } | null>(null);
 
-  // Formulário de Empresa
-  const [compCnpj, setCompCnpj] = useState<string>('');
-  const [compCorporateName, setCompCorporateName] = useState<string>('');
-  const [compTradeName, setCompTradeName] = useState<string>('');
-  const [compIe, setCompIe] = useState<string>('');
-  const [compIm, setCompIm] = useState<string>('');
-  const [compContactName, setCompContactName] = useState<string>('');
-  const [compContactRole, setCompContactRole] = useState<string>('');
-  const [compPhone, setCompPhone] = useState<string>('');
-  const [compWhatsapp, setCompWhatsapp] = useState<string>('');
-  const [compEmail, setCompEmail] = useState<string>('');
-  const [compStreet, setCompStreet] = useState<string>('');
-  const [compNumber, setCompNumber] = useState<string>('');
-  const [compComplement, setCompComplement] = useState<string>('');
-  const [compNeighborhood, setCompNeighborhood] = useState<string>('');
-  const [compCity, setCompCity] = useState<string>('São Paulo');
-  const [compState, setCompState] = useState<string>('SP');
-  const [compCep, setCompCep] = useState<string>('');
-  const [compPlanId, setCompPlanId] = useState<string>('');
-  const [compPlanStatus, setCompPlanStatus] = useState<'ativo' | 'suspenso' | 'cancelado' | 'em_negociacao'>('ativo');
-  const [compPlanValue, setCompPlanValue] = useState<number>(0);
-  const [compBillingDay, setCompBillingDay] = useState<number>(10);
-  const [compContractStartDate, setCompContractStartDate] = useState<string>('');
-  const [compContractEndDate, setCompContractEndDate] = useState<string>('');
-  const [compNotes, setCompNotes] = useState<string>('');
-  const [isSearchingCnpj, setIsSearchingCnpj] = useState<boolean>(false);
-  const [cnpjFeedback, setCnpjFeedback] = useState<{ type: 'success' | 'error' | 'info'; message: string } | null>(null);
+  // Inativação / Reativação de Empresa (separada da exclusão definitiva)
+  const [pendingStatusToggleCompany, setPendingStatusToggleCompany] = useState<{
+    company: Company;
+    nextActive: boolean;
+  } | null>(null);
+  const [isTogglingCompanyStatus, setIsTogglingCompanyStatus] = useState<boolean>(false);
+  const [companyStatusFeedback, setCompanyStatusFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
 
-  // Formulário de Plano
-  const [planName, setPlanName] = useState<string>('');
-  const [planCode, setPlanCode] = useState<string>('');
-  const [planDesc, setPlanDesc] = useState<string>('');
-  const [planMonthlyFee, setPlanMonthlyFee] = useState<number>(0);
-  const [planBillingCycle, setPlanBillingCycle] = useState<'mensal' | 'trimestral' | 'semestral' | 'anual'>('mensal');
-  const [planSlaHours, setPlanSlaHours] = useState<number>(24);
-  const [planEquipmentLimit, setPlanEquipmentLimit] = useState<number>(0);
-  const [planPreventiveVisits, setPlanPreventiveVisits] = useState<number>(1);
-  const [planIncludesRemote, setPlanIncludesRemote] = useState<boolean>(true);
-  const [planIncludesParts, setPlanIncludesParts] = useState<boolean>(false);
-  const [planCoverageDetails, setPlanCoverageDetails] = useState<string>('');
-
-  // Formulário de Equipamento (Patrimônio)
-  const [eqCompanyId, setEqCompanyId] = useState<string>('');
-  const [eqPatrimonio, setEqPatrimonio] = useState<string>('');
-  const [eqType, setEqType] = useState<string>('Computador');
-  const [eqBrand, setEqBrand] = useState<string>('');
-  const [eqModel, setEqModel] = useState<string>('');
-  const [eqSerial, setEqSerial] = useState<string>('');
-  const [eqSector, setEqSector] = useState<string>('Administrativo');
-  const [eqLocation, setEqLocation] = useState<string>('');
-  const [eqUser, setEqUser] = useState<string>('');
-  const [eqSpecs, setEqSpecs] = useState<string>('');
-  const [eqStatus, setEqStatus] = useState<EquipmentStatus>('operacional');
-  const [eqAcquisitionDate, setEqAcquisitionDate] = useState<string>('');
-  const [eqWarrantyUntil, setEqWarrantyUntil] = useState<string>('');
-  const [eqNotes, setEqNotes] = useState<string>('');
-
-  // Formulário de Manutenção (Mesma dinâmica da OS)
-  const [maintCompanyId, setMaintCompanyId] = useState<string>('');
-  const [maintEquipmentId, setMaintEquipmentId] = useState<string>('');
-  const [maintPatrimonio, setMaintPatrimonio] = useState<string>('');
-  const [maintType, setMaintType] = useState<MaintenanceType>('preventiva');
-  const [maintStatus, setMaintStatus] = useState<WorkOrderStatus>('aberta');
-  const [maintReportedIssue, setMaintReportedIssue] = useState<string>('');
-  const [maintTechnicalReport, setMaintTechnicalReport] = useState<string>('');
-  const [maintActionsTaken, setMaintActionsTaken] = useState<string>('');
-  const [maintCoveredByPlan, setMaintCoveredByPlan] = useState<boolean>(true);
-  const [maintTechnicianName, setMaintTechnicianName] = useState<string>('');
-  const [maintWarrantyDays, setMaintWarrantyDays] = useState<number>(90);
-  const [maintEntryDate, setMaintEntryDate] = useState<string>('');
-  const [maintCompletionDate, setMaintCompletionDate] = useState<string>('');
-  const [maintItems, setMaintItems] = useState<WorkOrderItem[]>([]);
-  const [maintNotes, setMaintNotes] = useState<string>('');
-
-  // Item de manutenção temporário
-  const [newItemDesc, setNewItemDesc] = useState<string>('');
-  const [newItemType, setNewItemType] = useState<'peca' | 'servico'>('servico');
-  const [newItemQty, setNewItemQty] = useState<number>(1);
-  const [newItemPrice, setNewItemPrice] = useState<number>(0);
+  const refreshContracts = async () => {
+    try {
+      const list = await api.getCompanyContracts();
+      setContracts(list || []);
+      setContractsLoadError(null);
+    } catch (err: any) {
+      setContractsLoadError(
+        formatApiErrorMessage(err, 'Não foi possível carregar os contratos corporativos.')
+      );
+    }
+  };
 
   // Carrega dados iniciais da API
   const loadAllData = async () => {
     setIsLoading(true);
+    setContractsLoadError(null);
     try {
-      const [comps, pls, eqs, maints] = await Promise.all([
+      const [comps, pls, eqs, maints, crmOpps, custs, ctrsResult] = await Promise.all([
         api.getCompanies().catch(() => []),
         api.getCompanyPlans().catch(() => []),
         api.getCompanyEquipments().catch(() => []),
-        api.getCompanyMaintenances().catch(() => [])
+        api.getCompanyMaintenances().catch(() => []),
+        api.getCrmOpportunities().catch(() => []),
+        api.getCustomers().catch(() => []),
+        api.getCompanyContracts().then(
+          (data) => ({ ok: true as const, data }),
+          (err) => ({ ok: false as const, err })
+        )
       ]);
       setCompanies(comps || []);
       setPlans(pls || []);
       setEquipments(eqs || []);
       setMaintenances(maints || []);
+      setCrmOpportunities(crmOpps || []);
+      setCustomers(custs || []);
+      if (ctrsResult.ok) {
+        setContracts(ctrsResult.data || []);
+      } else {
+        setContracts([]);
+        setContractsLoadError(
+          formatApiErrorMessage(
+            ctrsResult.err,
+            'Não foi possível carregar os contratos corporativos.'
+          )
+        );
+      }
     } catch (err) {
       console.error('Erro ao carregar dados do módulo de empresas:', err);
     } finally {
@@ -210,180 +299,269 @@ export const CompaniesView: React.FC<CompaniesViewProps> = ({
     loadAllData();
   }, []);
 
-  // Fechar modais ao pressionar tecla ESC
+  // Fechar modais ao pressionar tecla ESC (somente o modal do nível superior, ignorando quando AdminPasswordModal está ativo)
   useEffect(() => {
+    const hasOpenModal =
+      Boolean(pendingStatusToggleCompany) ||
+      Boolean(adjustingContract) ||
+      Boolean(statusChangingContract) ||
+      isContractModalOpen ||
+      isPrintModalOpen ||
+      isMaintenanceModalOpen ||
+      isEquipmentModalOpen ||
+      isPlanModalOpen ||
+      isCompanyModalOpen ||
+      isCrmConvertModalOpen ||
+      isCrmModalOpen ||
+      Boolean(selectedContract) ||
+      Boolean(selectedCrmOpportunity) ||
+      Boolean(selectedEquipmentForHistory) ||
+      Boolean(selectedCompany);
+
+    if (!hasOpenModal || adminModalProps.isOpen) return;
+
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (isPrintModalOpen) setIsPrintModalOpen(false);
-        else if (isMaintenanceModalOpen) setIsMaintenanceModalOpen(false);
-        else if (isEquipmentModalOpen) setIsEquipmentModalOpen(false);
-        else if (isPlanModalOpen) setIsPlanModalOpen(false);
-        else if (isCompanyModalOpen) setIsCompanyModalOpen(false);
-        else if (selectedEquipmentForHistory) setSelectedEquipmentForHistory(null);
-        else if (selectedCompany) setSelectedCompany(null);
-      }
+      if (e.key !== 'Escape' || adminModalProps.isOpen) return;
+
+      e.stopPropagation();
+      if (pendingStatusToggleCompany && !isTogglingCompanyStatus) setPendingStatusToggleCompany(null);
+      else if (adjustingContract) setAdjustingContractId(null);
+      else if (statusChangingContract) setStatusChangingContractId(null);
+      else if (isContractModalOpen) setIsContractModalOpen(false);
+      else if (isPrintModalOpen) setIsPrintModalOpen(false);
+      else if (isMaintenanceModalOpen) setIsMaintenanceModalOpen(false);
+      else if (isEquipmentModalOpen) setIsEquipmentModalOpen(false);
+      else if (isPlanModalOpen) setIsPlanModalOpen(false);
+      else if (isCompanyModalOpen) setIsCompanyModalOpen(false);
+      else if (isCrmConvertModalOpen) setIsCrmConvertModalOpen(false);
+      else if (isCrmModalOpen) setIsCrmModalOpen(false);
+      else if (selectedContract) setSelectedContractId(null);
+      else if (selectedCrmOpportunity) setSelectedCrmOpportunityId(null);
+      else if (selectedEquipmentForHistory) setSelectedEquipmentForHistoryId(null);
+      else if (selectedCompany) setSelectedCompanyId(null);
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [
+    adminModalProps.isOpen,
+    pendingStatusToggleCompany,
+    isTogglingCompanyStatus,
+    adjustingContract,
+    statusChangingContract,
+    isContractModalOpen,
     isPrintModalOpen,
     isMaintenanceModalOpen,
     isEquipmentModalOpen,
     isPlanModalOpen,
     isCompanyModalOpen,
+    isCrmConvertModalOpen,
+    isCrmModalOpen,
+    selectedContract,
+    selectedCrmOpportunity,
     selectedEquipmentForHistory,
     selectedCompany
   ]);
 
-  // Consulta CNPJ automática
-  const handleCnpjLookup = async (cnpjValue: string) => {
-    const clean = cleanDigits(cnpjValue);
-    if (clean.length !== 14) return;
+  const handleOpenContractModal = (contract?: CompanyContract, defaultCompId?: string) => {
+    setEditingContract(contract || null);
+    setContractDefaultCompanyId(defaultCompId);
+    setIsContractModalOpen(true);
+  };
 
-    setIsSearchingCnpj(true);
-    setCnpjFeedback({ type: 'info', message: 'Consultando Receita Federal...' });
+  const handleContractSaved = async (savedContract: CompanyContract, isEdit: boolean) => {
+    setContracts(prev => {
+      if (isEdit) {
+        return prev.map(c => (c.id === savedContract.id ? savedContract : c));
+      }
+      return [savedContract, ...prev];
+    });
+    setCompanyStatusFeedback({
+      type: 'success',
+      message: isEdit
+        ? `Contrato "${savedContract.code}" atualizado com sucesso.`
+        : `Contrato "${savedContract.code}" cadastrado com sucesso.`
+    });
+    await refreshContracts();
+  };
+
+  const handleContractUpdatedFromAction = async (
+    updatedContract: CompanyContract,
+    actionLabel: string
+  ) => {
+    setContracts(prev =>
+      prev.map(c => (c.id === updatedContract.id ? updatedContract : c))
+    );
+    setCompanyStatusFeedback({
+      type: 'success',
+      message: `${actionLabel} (${updatedContract.code}) registrado no histórico do contrato.`
+    });
+    await refreshContracts();
+  };
+
+  const handleDeleteContract = (contract: CompanyContract) => {
+    requestAdminConfirmation({
+      title: 'Excluir Rascunho de Contrato',
+      itemDescription: `Contrato "${contract.code} — ${contract.title}"`,
+      actionType: 'delete',
+      onConfirm: async (adminPassword) => {
+        try {
+          await api.deleteCompanyContract(contract.id, adminPassword);
+          setContracts(prev => prev.filter(c => c.id !== contract.id));
+          if (selectedContractId === contract.id) {
+            setSelectedContractId(null);
+          }
+          setCompanyStatusFeedback({
+            type: 'success',
+            message: `Rascunho "${contract.code}" excluído com sucesso.`
+          });
+        } catch (err: any) {
+          const msg = formatApiErrorMessage(err, 'Não foi possível excluir o contrato.');
+          setCompanyStatusFeedback({
+            type: 'error',
+            message: msg
+          });
+          throw err;
+        }
+      }
+    });
+  };
+
+  const handleOpenConvertModal = (opp: CrmOpportunity) => {
+    setConvertingCrmOpportunity(opp);
+    setIsCrmConvertModalOpen(true);
+  };
+
+  const handleCrmOpportunityConverted = async (response: CrmConvertOpportunityResponse) => {
+    setCrmOpportunities(prev =>
+      prev.map(item => (item.id === response.opportunity.id ? response.opportunity : item))
+    );
+    setCompanies(prev => {
+      const exists = prev.some(c => c.id === response.company.id);
+      return exists
+        ? prev.map(c => (c.id === response.company.id ? response.company : c))
+        : [response.company, ...prev];
+    });
 
     try {
-      const data = await lookupCNPJ(clean);
-      if (data && (data.name || data.razaoSocial)) {
-        const razao = data.razaoSocial || data.name || '';
-        const fantasia = data.nomeFantasia || razao;
-        setCompCorporateName(razao);
-        setCompTradeName(fantasia);
-        setCompIe(data.stateRegistration || 'ISENTO');
-        if (data.phone) setCompPhone(data.phone);
-        if (data.whatsapp || data.phone) setCompWhatsapp(data.whatsapp || data.phone);
-        if (data.email) setCompEmail(data.email);
-        if (data.street) setCompStreet(data.street);
-        if (data.number) setCompNumber(data.number);
-        if (data.complement) setCompComplement(data.complement);
-        if (data.neighborhood) setCompNeighborhood(data.neighborhood);
-        if (data.city) setCompCity(data.city);
-        if (data.state) setCompState(data.state);
-        if (data.cep) setCompCep(data.cep);
-        setCnpjFeedback({ type: 'success', message: 'Dados da empresa importados com sucesso!' });
-      } else {
-        setCnpjFeedback({ type: 'error', message: 'Empresa não encontrada para este CNPJ.' });
+      const [refreshedCompanies, refreshedOpportunities] = await Promise.all([
+        api.getCompanies().catch(() => null),
+        api.getCrmOpportunities().catch(() => null)
+      ]);
+      if (refreshedCompanies) setCompanies(refreshedCompanies);
+      if (refreshedOpportunities) setCrmOpportunities(refreshedOpportunities);
+    } catch (err) {
+      console.error('Erro ao atualizar listas após conversão CRM:', err);
+    }
+  };
+
+  const handleViewConvertedCompany = (companyId: string) => {
+    setSelectedCrmOpportunityId(null);
+    resetTabFilters('empresas');
+    setActiveTab('empresas');
+    setSelectedCompanyId(companyId);
+  };
+
+  // Atualiza pipeline após registro de nova atividade append-only
+  const handleCrmActivityUpdated = async (updatedOpp: CrmOpportunity) => {
+    setCrmOpportunities(prev =>
+      prev.map(item => (item.id === updatedOpp.id ? updatedOpp : item))
+    );
+    try {
+      const refreshed = await api.getCrmOpportunities();
+      setCrmOpportunities(refreshed || []);
+    } catch (err) {
+      console.error('Erro ao atualizar pipeline CRM após atividade:', err);
+    }
+  };
+
+  // Abrir modal de oportunidade CRM (nova ou edição)
+  const handleOpenCrmModal = (opp?: CrmOpportunity) => {
+    setEditingCrmOpportunity(opp || null);
+    setIsCrmModalOpen(true);
+  };
+
+  // Atualiza lista e indicadores do CRM após salvar mantendo histórico preservado
+  const handleCrmOpportunitySaved = async (savedOpp: CrmOpportunity, isEdit: boolean) => {
+    setCrmOpportunities(prev => {
+      if (isEdit) {
+        return prev.map(item =>
+          item.id === savedOpp.id
+            ? {
+                ...savedOpp,
+                activities: Array.isArray(savedOpp.activities)
+                  ? savedOpp.activities
+                  : item.activities || []
+              }
+            : item
+        );
       }
-    } catch (e: any) {
-      setCnpjFeedback({ type: 'error', message: e.message || 'Erro ao consultar CNPJ.' });
-    } finally {
-      setIsSearchingCnpj(false);
+      return [savedOpp, ...prev];
+    });
+
+    try {
+      const refreshed = await api.getCrmOpportunities();
+      setCrmOpportunities(refreshed || []);
+    } catch (err) {
+      console.error('Erro ao atualizar pipeline CRM:', err);
     }
   };
 
   // Abrir modal de empresa (nova ou edição)
   const handleOpenCompanyModal = (comp?: Company) => {
-    if (comp) {
-      setEditingCompany(comp);
-      setCompCnpj(comp.cnpj || '');
-      setCompCorporateName(comp.corporateName || '');
-      setCompTradeName(comp.tradeName || '');
-      setCompIe(comp.stateRegistration || '');
-      setCompIm(comp.municipalRegistration || '');
-      setCompContactName(comp.contactName || '');
-      setCompContactRole(comp.contactRole || '');
-      setCompPhone(comp.contactPhone || '');
-      setCompWhatsapp(comp.contactWhatsapp || '');
-      setCompEmail(comp.contactEmail || '');
-      setCompStreet(comp.street || '');
-      setCompNumber(comp.number || '');
-      setCompComplement(comp.complement || '');
-      setCompNeighborhood(comp.neighborhood || '');
-      setCompCity(comp.city || 'São Paulo');
-      setCompState(comp.state || 'SP');
-      setCompCep(comp.cep || '');
-      setCompPlanId(comp.planId || '');
-      setCompPlanStatus(comp.planStatus || 'ativo');
-      setCompPlanValue(comp.planValue || 0);
-      setCompBillingDay(comp.billingDay || 10);
-      setCompContractStartDate(comp.contractStartDate || '');
-      setCompContractEndDate(comp.contractEndDate || '');
-      setCompNotes(comp.notes || '');
-    } else {
-      setEditingCompany(null);
-      setCompCnpj('');
-      setCompCorporateName('');
-      setCompTradeName('');
-      setCompIe('');
-      setCompIm('');
-      setCompContactName('');
-      setCompContactRole('');
-      setCompPhone('');
-      setCompWhatsapp('');
-      setCompEmail('');
-      setCompStreet('');
-      setCompNumber('');
-      setCompComplement('');
-      setCompNeighborhood('');
-      setCompCity('São Paulo');
-      setCompState('SP');
-      setCompCep('');
-      setCompPlanId(plans[0]?.id || '');
-      setCompPlanStatus('ativo');
-      setCompPlanValue(plans[0]?.monthlyFee || 0);
-      setCompBillingDay(10);
-      setCompContractStartDate(new Date().toISOString().substring(0, 10));
-      setCompContractEndDate('');
-      setCompNotes('');
-    }
-    setCnpjFeedback(null);
+    setEditingCompany(comp || null);
     setIsCompanyModalOpen(true);
   };
 
-  // Salvar Empresa
-  const handleSaveCompany = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!compCorporateName.trim()) {
-      alert('Por favor, informe a Razão Social da empresa.');
-      return;
+  // Atualiza lista local de empresas e propaga nome atual para equipamentos vinculados sem alterar snapshots históricos de contratos
+  const handleCompanySaved = (savedCompany: Company, isEdit: boolean) => {
+    if (isEdit) {
+      const nextCompanyName = savedCompany.tradeName || savedCompany.corporateName;
+      setCompanies(prev => prev.map(c => c.id === savedCompany.id ? savedCompany : c));
+      setEquipments(prev =>
+        prev.map(e => (e.companyId === savedCompany.id ? { ...e, companyName: nextCompanyName } : e))
+      );
+      void refreshContracts();
+    } else {
+      setCompanies(prev => [savedCompany, ...prev]);
     }
+  };
 
-    const selectedPl = plans.find(p => p.id === compPlanId);
-    const planNameVal = selectedPl ? selectedPl.name : '';
+  // Solicita confirmação e executa Inativação / Reativação de empresa preservando vínculos e histórico
+  const handleRequestToggleCompanyActive = (company: Company) => {
+    const currentlyActive = isCompanyActive(company);
+    setCompanyStatusFeedback(null);
+    setPendingStatusToggleCompany({
+      company,
+      nextActive: !currentlyActive
+    });
+  };
 
-    const payload: Partial<Company> = {
-      cnpj: compCnpj,
-      corporateName: compCorporateName,
-      tradeName: compTradeName || compCorporateName,
-      stateRegistration: compIe,
-      municipalRegistration: compIm,
-      contactName: compContactName || 'Responsável',
-      contactRole: compContactRole,
-      contactPhone: compPhone,
-      contactWhatsapp: compWhatsapp,
-      contactEmail: compEmail,
-      street: compStreet,
-      number: compNumber,
-      complement: compComplement,
-      neighborhood: compNeighborhood,
-      city: compCity,
-      state: compState,
-      cep: compCep,
-      planId: compPlanId || undefined,
-      planName: planNameVal,
-      planStatus: compPlanStatus,
-      planValue: Number(compPlanValue || 0),
-      billingDay: Number(compBillingDay || 10),
-      contractStartDate: compContractStartDate,
-      contractEndDate: compContractEndDate,
-      notes: compNotes
-    };
+  const handleConfirmToggleCompanyActive = async () => {
+    if (!pendingStatusToggleCompany || isTogglingCompanyStatus) return;
+    const { company, nextActive } = pendingStatusToggleCompany;
+    const displayName = company.tradeName || company.corporateName;
 
+    setIsTogglingCompanyStatus(true);
+    setCompanyStatusFeedback(null);
     try {
-      if (editingCompany) {
-        const updated = await api.updateCompany(editingCompany.id, payload);
-        setCompanies(prev => prev.map(c => c.id === updated.id ? updated : c));
-        if (selectedCompany?.id === updated.id) {
-          setSelectedCompany(updated);
-        }
-      } else {
-        const created = await api.createCompany(payload);
-        setCompanies(prev => [created, ...prev]);
-      }
-      setIsCompanyModalOpen(false);
+      const updated = await api.updateCompany(company.id, { active: nextActive });
+      setCompanies(prev => prev.map(c => (c.id === updated.id ? updated : c)));
+      setPendingStatusToggleCompany(null);
+      setCompanyStatusFeedback({
+        type: 'success',
+        message: nextActive
+          ? `Empresa "${displayName}" reativada com sucesso. Todos os dados e vínculos foram preservados.`
+          : `Empresa "${displayName}" inativada com sucesso. Contratos, clientes, equipamentos, manutenções e oportunidades do CRM permanecem preservados.`
+      });
+      void refreshContracts();
     } catch (err: any) {
-      alert(`Erro ao salvar empresa: ${err.message || 'Falha na requisição'}`);
+      setPendingStatusToggleCompany(null);
+      setCompanyStatusFeedback({
+        type: 'error',
+        message: `Erro ao ${nextActive ? 'reativar' : 'inativar'} empresa: ${err?.message || 'Falha na requisição'}`
+      });
+    } finally {
+      setIsTogglingCompanyStatus(false);
     }
   };
 
@@ -402,7 +580,7 @@ export const CompaniesView: React.FC<CompaniesViewProps> = ({
         try {
           await api.deleteCompany(id, adminPassword);
           setCompanies(prev => prev.filter(c => c.id !== id));
-          if (selectedCompany?.id === id) setSelectedCompany(null);
+          if (selectedCompanyId === id) setSelectedCompanyId(null);
         } catch (err: any) {
           alert(`Erro ao excluir empresa: ${err.message}`);
         }
@@ -412,70 +590,16 @@ export const CompaniesView: React.FC<CompaniesViewProps> = ({
 
   // Abrir modal de plano (novo ou edição)
   const handleOpenPlanModal = (pl?: CompanyPlan) => {
-    if (pl) {
-      setEditingPlan(pl);
-      setPlanName(pl.name);
-      setPlanCode(pl.code || '');
-      setPlanDesc(pl.description || '');
-      setPlanMonthlyFee(pl.monthlyFee || 0);
-      setPlanBillingCycle(pl.billingCycle || 'mensal');
-      setPlanSlaHours(pl.slaHours || 24);
-      setPlanEquipmentLimit(pl.equipmentLimit || 0);
-      setPlanPreventiveVisits(pl.preventiveVisitsPerMonth || 1);
-      setPlanIncludesRemote(pl.includesRemoteSupport !== false);
-      setPlanIncludesParts(Boolean(pl.includesParts));
-      setPlanCoverageDetails(pl.coverageDetails || '');
-    } else {
-      setEditingPlan(null);
-      setPlanName('');
-      setPlanCode('');
-      setPlanDesc('');
-      setPlanMonthlyFee(500);
-      setPlanBillingCycle('mensal');
-      setPlanSlaHours(24);
-      setPlanEquipmentLimit(10);
-      setPlanPreventiveVisits(1);
-      setPlanIncludesRemote(true);
-      setPlanIncludesParts(false);
-      setPlanCoverageDetails('');
-    }
+    setEditingPlan(pl || null);
     setIsPlanModalOpen(true);
   };
 
-  // Salvar Plano
-  const handleSavePlan = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!planName.trim()) {
-      alert('Informe o nome do plano de manutenção.');
-      return;
-    }
-
-    const payload: Partial<CompanyPlan> = {
-      name: planName,
-      code: planCode,
-      description: planDesc,
-      monthlyFee: Number(planMonthlyFee || 0),
-      billingCycle: planBillingCycle,
-      slaHours: Number(planSlaHours || 24),
-      equipmentLimit: Number(planEquipmentLimit || 0),
-      preventiveVisitsPerMonth: Number(planPreventiveVisits || 1),
-      includesRemoteSupport: planIncludesRemote,
-      includesParts: planIncludesParts,
-      coverageDetails: planCoverageDetails,
-      active: true
-    };
-
-    try {
-      if (editingPlan) {
-        const updated = await api.updateCompanyPlan(editingPlan.id, payload);
-        setPlans(prev => prev.map(p => p.id === updated.id ? updated : p));
-      } else {
-        const created = await api.createCompanyPlan(payload);
-        setPlans(prev => [...prev, created]);
-      }
-      setIsPlanModalOpen(false);
-    } catch (err: any) {
-      alert(`Erro ao salvar plano: ${err.message}`);
+  // Atualiza lista local após salvar plano no modal independente
+  const handlePlanSaved = (savedPlan: CompanyPlan, isEdit: boolean) => {
+    if (isEdit) {
+      setPlans(prev => prev.map(p => p.id === savedPlan.id ? savedPlan : p));
+    } else {
+      setPlans(prev => [...prev, savedPlan]);
     }
   };
 
@@ -498,87 +622,17 @@ export const CompaniesView: React.FC<CompaniesViewProps> = ({
 
   // Abrir modal de equipamento (novo ou edição)
   const handleOpenEquipmentModal = (eq?: CompanyEquipment, defaultCompanyId?: string) => {
-    if (eq) {
-      setEditingEquipment(eq);
-      setEqCompanyId(eq.companyId);
-      setEqPatrimonio(eq.patrimonio);
-      setEqType(eq.type || 'Computador');
-      setEqBrand(eq.brand || '');
-      setEqModel(eq.model || '');
-      setEqSerial(eq.serialNumber || '');
-      setEqSector(eq.sector || 'Geral');
-      setEqLocation(eq.location || '');
-      setEqUser(eq.responsibleUser || '');
-      setEqSpecs(eq.specifications || '');
-      setEqStatus(eq.status || 'operacional');
-      setEqAcquisitionDate(eq.acquisitionDate || '');
-      setEqWarrantyUntil(eq.warrantyUntil || '');
-      setEqNotes(eq.notes || '');
-    } else {
-      setEditingEquipment(null);
-      setEqCompanyId(defaultCompanyId || selectedCompany?.id || (companies[0]?.id || ''));
-      // Sugere número de patrimônio baseado na contagem
-      const nextPatNum = String(equipments.length + 1).padStart(4, '0');
-      setEqPatrimonio(`PAT-${nextPatNum}`);
-      setEqType('Computador');
-      setEqBrand('Dell');
-      setEqModel('OptiPlex 7090');
-      setEqSerial('');
-      setEqSector('Administrativo');
-      setEqLocation('Sala 01');
-      setEqUser('');
-      setEqSpecs('Intel Core i5, 16GB RAM, SSD 512GB, Windows 11 Pro');
-      setEqStatus('operacional');
-      setEqAcquisitionDate(new Date().toISOString().substring(0, 10));
-      setEqWarrantyUntil('');
-      setEqNotes('');
-    }
+    setEditingEquipment(eq || null);
+    setEquipmentDefaultCompanyId(defaultCompanyId || selectedCompany?.id || undefined);
     setIsEquipmentModalOpen(true);
   };
 
-  // Salvar Equipamento
-  const handleSaveEquipment = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!eqPatrimonio.trim()) {
-      alert('O número de patrimônio do equipamento é obrigatório.');
-      return;
-    }
-    if (!eqCompanyId) {
-      alert('Selecione a empresa proprietária do equipamento.');
-      return;
-    }
-
-    const payload: Partial<CompanyEquipment> = {
-      companyId: eqCompanyId,
-      patrimonio: eqPatrimonio.trim(),
-      type: eqType,
-      brand: eqBrand,
-      model: eqModel,
-      serialNumber: eqSerial,
-      sector: eqSector,
-      location: eqLocation,
-      responsibleUser: eqUser,
-      specifications: eqSpecs,
-      status: eqStatus,
-      acquisitionDate: eqAcquisitionDate,
-      warrantyUntil: eqWarrantyUntil,
-      notes: eqNotes
-    };
-
-    try {
-      if (editingEquipment) {
-        const updated = await api.updateCompanyEquipment(editingEquipment.id, payload);
-        setEquipments(prev => prev.map(e => e.id === updated.id ? updated : e));
-        if (selectedEquipmentForHistory?.id === updated.id) {
-          setSelectedEquipmentForHistory(updated);
-        }
-      } else {
-        const created = await api.createCompanyEquipment(payload);
-        setEquipments(prev => [...prev, created]);
-      }
-      setIsEquipmentModalOpen(false);
-    } catch (err: any) {
-      alert(`Erro ao salvar equipamento: ${err.message}`);
+  // Atualiza lista local após salvar equipamento no modal independente (seleção de histórico deriva de equipments)
+  const handleEquipmentSaved = (savedEquipment: CompanyEquipment, isEdit: boolean) => {
+    if (isEdit) {
+      setEquipments(prev => prev.map(e => e.id === savedEquipment.id ? savedEquipment : e));
+    } else {
+      setEquipments(prev => [...prev, savedEquipment]);
     }
   };
 
@@ -592,8 +646,8 @@ export const CompaniesView: React.FC<CompaniesViewProps> = ({
         try {
           await api.deleteCompanyEquipment(id, adminPassword);
           setEquipments(prev => prev.filter(e => e.id !== id));
-          if (selectedEquipmentForHistory?.id === id) {
-            setSelectedEquipmentForHistory(null);
+          if (selectedEquipmentForHistoryId === id) {
+            setSelectedEquipmentForHistoryId(null);
           }
         } catch (err: any) {
           alert(`Erro ao excluir equipamento: ${err.message}`);
@@ -607,136 +661,39 @@ export const CompaniesView: React.FC<CompaniesViewProps> = ({
     maint?: CompanyEquipmentMaintenance,
     targetEquipment?: CompanyEquipment
   ) => {
-    const eq = targetEquipment || (maint ? equipments.find(e => e.id === maint.equipmentId) : selectedEquipmentForHistory);
-    const comp = eq ? companies.find(c => c.id === eq.companyId) : selectedCompany;
+    setEditingMaintenance(maint || null);
+    setMaintenanceTargetOrDefault(maint, targetEquipment);
+  };
 
-    if (maint) {
-      setEditingMaintenance(maint);
-      setMaintCompanyId(maint.companyId);
-      setMaintEquipmentId(maint.equipmentId);
-      setMaintPatrimonio(maint.patrimonio);
-      setMaintType(maint.type);
-      setMaintStatus(maint.status);
-      setMaintReportedIssue(maint.reportedIssue || '');
-      setMaintTechnicalReport(maint.technicalReport || '');
-      setMaintActionsTaken(maint.actionsTaken || '');
-      setMaintCoveredByPlan(maint.coveredByPlan);
-      setMaintTechnicianName(maint.technicianName || storeSettings?.storeName || 'Técnico');
-      setMaintWarrantyDays(maint.warrantyDays || 90);
-      setMaintEntryDate(maint.entryDate || new Date().toISOString().substring(0, 10));
-      setMaintCompletionDate(maint.completionDate || '');
-      setMaintItems(maint.items || []);
-      setMaintNotes(maint.notes || '');
-    } else {
-      setEditingMaintenance(null);
-      setMaintCompanyId(comp?.id || eq?.companyId || '');
-      setMaintEquipmentId(eq?.id || '');
-      setMaintPatrimonio(eq?.patrimonio || '');
-      setMaintType('preventiva');
-      setMaintStatus('aberta');
-      setMaintReportedIssue('Revisão preventiva periódica de hardware, limpeza técnica interna e otimização do sistema.');
-      setMaintTechnicalReport('');
-      setMaintActionsTaken('');
-      setMaintCoveredByPlan(Boolean(comp?.planId));
-      setMaintTechnicianName(storeSettings?.storeName || 'Técnico Responsável');
-      setMaintWarrantyDays(90);
-      setMaintEntryDate(new Date().toISOString().substring(0, 10));
-      setMaintCompletionDate('');
-      setMaintItems([]);
-      setMaintNotes('');
-    }
-    setNewItemDesc('');
-    setNewItemPrice(0);
-    setNewItemQty(1);
+  const setMaintenanceTargetOrDefault = (
+    maint?: CompanyEquipmentMaintenance,
+    targetEquipment?: CompanyEquipment
+  ) => {
+    setMaintenanceDefaultEquipment(targetEquipment || (!maint ? selectedEquipmentForHistory : null));
     setIsMaintenanceModalOpen(true);
   };
 
-  // Adicionar item na manutenção
-  const handleAddMaintItem = () => {
-    if (!newItemDesc.trim()) {
-      alert('Informe a descrição da peça ou serviço.');
-      return;
-    }
-    const item: WorkOrderItem = {
-      id: `it-${Date.now()}`,
-      description: newItemDesc.trim(),
-      type: newItemType,
-      quantity: Math.max(1, Number(newItemQty)),
-      unitPrice: Math.max(0, Number(newItemPrice)),
-      total: Math.max(1, Number(newItemQty)) * Math.max(0, Number(newItemPrice))
-    };
-    setMaintItems(prev => [...prev, item]);
-    setNewItemDesc('');
-    setNewItemPrice(0);
-    setNewItemQty(1);
-  };
-
-  const handleRemoveMaintItem = (itemId: string) => {
-    setMaintItems(prev => prev.filter(it => it.id !== itemId));
-  };
-
-  // Salvar Manutenção
-  const handleSaveMaintenance = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!maintEquipmentId) {
-      alert('Selecione o equipamento e patrimônio correspondente.');
-      return;
+  // Atualiza lista local de manutenções e status do equipamento após salvar no modal independente
+  const handleMaintenanceSaved = (
+    savedMaintenance: CompanyEquipmentMaintenance,
+    isEdit: boolean,
+    submittedStatus: WorkOrderStatus
+  ) => {
+    if (isEdit) {
+      setMaintenances(prev => prev.map(m => m.id === savedMaintenance.id ? savedMaintenance : m));
+    } else {
+      setMaintenances(prev => [savedMaintenance, ...prev]);
     }
 
-    const eq = equipments.find(e => e.id === maintEquipmentId);
-    const comp = companies.find(c => c.id === (eq?.companyId || maintCompanyId));
-
-    const partsTot = maintItems.filter(i => i.type === 'peca').reduce((sum, i) => sum + i.total, 0);
-    const servTot = maintItems.filter(i => i.type === 'servico').reduce((sum, i) => sum + i.total, 0);
-    const subtotal = partsTot + servTot;
-    const finalTotal = maintCoveredByPlan ? 0 : subtotal;
-
-    const payload: Partial<CompanyEquipmentMaintenance> = {
-      companyId: comp?.id || maintCompanyId,
-      companyName: comp?.tradeName || comp?.corporateName || 'Empresa',
-      equipmentId: maintEquipmentId,
-      patrimonio: eq?.patrimonio || maintPatrimonio,
-      equipmentDescription: eq ? `${eq.brand} ${eq.model} (${eq.type})` : 'Equipamento',
-      sector: eq?.sector || '',
-      responsibleUser: eq?.responsibleUser || '',
-      type: maintType,
-      status: maintStatus,
-      reportedIssue: maintReportedIssue,
-      technicalReport: maintTechnicalReport,
-      actionsTaken: maintActionsTaken,
-      coveredByPlan: maintCoveredByPlan,
-      items: maintItems,
-      partsTotal: partsTot,
-      servicesTotal: servTot,
-      discount: 0,
-      total: finalTotal,
-      warrantyDays: maintWarrantyDays,
-      entryDate: maintEntryDate,
-      completionDate: maintCompletionDate || (maintStatus === 'concluida' || maintStatus === 'entregue' ? new Date().toISOString().substring(0, 10) : undefined),
-      deliveredDate: maintStatus === 'entregue' ? new Date().toISOString().substring(0, 10) : undefined,
-      technicianName: maintTechnicianName,
-      notes: maintNotes
-    };
-
-    try {
-      if (editingMaintenance) {
-        const updated = await api.updateCompanyMaintenance(editingMaintenance.id, payload);
-        setMaintenances(prev => prev.map(m => m.id === updated.id ? updated : m));
-      } else {
-        const created = await api.createCompanyMaintenance(payload);
-        setMaintenances(prev => [created, ...prev]);
-      }
-
-      // Atualiza status local do equipamento
-      if (['concluida', 'entregue'].includes(maintStatus)) {
-        setEquipments(prev => prev.map(e => e.id === maintEquipmentId ? { ...e, status: 'operacional' } : e));
-      } else if (['aberta', 'analise', 'orcamento', 'aprovada', 'manutencao', 'aguardando_peca'].includes(maintStatus)) {
-        setEquipments(prev => prev.map(e => e.id === maintEquipmentId ? { ...e, status: 'em_manutencao' } : e));
-      }
-
-      setIsMaintenanceModalOpen(false);
-    } catch (err: any) {
-      alert(`Erro ao salvar ordem de manutenção: ${err.message}`);
+    // Atualiza status local do equipamento
+    if (['concluida', 'entregue'].includes(submittedStatus)) {
+      setEquipments(prev =>
+        prev.map(e => (e.id === savedMaintenance.equipmentId ? { ...e, status: 'operacional' } : e))
+      );
+    } else if (['aberta', 'analise', 'orcamento', 'aprovada', 'manutencao', 'aguardando_peca'].includes(submittedStatus)) {
+      setEquipments(prev =>
+        prev.map(e => (e.id === savedMaintenance.equipmentId ? { ...e, status: 'em_manutencao' } : e))
+      );
     }
   };
 
@@ -788,82 +745,35 @@ export const CompaniesView: React.FC<CompaniesViewProps> = ({
     setIsPrintModalOpen(true);
   };
 
-  // Métricas de topo
-  const metrics = useMemo(() => {
-    const totalCompanies = companies.length;
-    const activeCompanies = companies.filter(c => c.planStatus === 'ativo').length;
-    const totalEquipments = equipments.length;
-    const inMaintenanceEquipments = equipments.filter(e => e.status === 'em_manutencao').length;
-    const monthlyRevenue = companies
-      .filter(c => c.planStatus === 'ativo')
-      .reduce((sum, c) => sum + (c.planValue || 0), 0);
-    const openMaintenances = maintenances.filter(m =>
-      !['concluida', 'entregue', 'cancelada'].includes(m.status)
-    ).length;
+  // Métricas de topo (MRR considera apenas empresas ativas com contrato ativo)
+  const metrics = useMemo(
+    () => calculateCompaniesMetrics(companies, equipments, maintenances),
+    [companies, equipments, maintenances]
+  );
 
-    return {
-      totalCompanies,
-      activeCompanies,
-      totalEquipments,
-      inMaintenanceEquipments,
-      monthlyRevenue,
-      openMaintenances
-    };
-  }, [companies, equipments, maintenances]);
+  // Filtragem de Empresas (aba Empresas)
+  const filteredCompanies = useMemo(
+    () => filterCompanies(companies, filtersByTab.empresas),
+    [companies, filtersByTab.empresas]
+  );
 
-  // Filtragem de Empresas
-  const filteredCompanies = useMemo(() => {
-    return companies.filter(comp => {
-      const matchesSearch =
-        comp.corporateName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (comp.tradeName || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-        comp.cnpj.includes(searchTerm) ||
-        (comp.contactName || '').toLowerCase().includes(searchTerm.toLowerCase());
+  // Filtragem de Equipamentos (aba Equipamentos)
+  const filteredEquipments = useMemo(
+    () => filterEquipments(equipments, companies, filtersByTab.equipamentos),
+    [equipments, companies, filtersByTab.equipamentos]
+  );
 
-      const matchesPlan = planFilter === 'todos' || comp.planId === planFilter;
-      const matchesStatus = statusFilter === 'todos' || comp.planStatus === statusFilter;
+  // Filtragem de Manutenções (aba Manutenções)
+  const filteredMaintenances = useMemo(
+    () => filterMaintenances(maintenances, filtersByTab.manutencoes),
+    [maintenances, filtersByTab.manutencoes]
+  );
 
-      return matchesSearch && matchesPlan && matchesStatus;
-    });
-  }, [companies, searchTerm, planFilter, statusFilter]);
-
-  // Filtragem de Equipamentos
-  const filteredEquipments = useMemo(() => {
-    return equipments.filter(eq => {
-      const comp = companies.find(c => c.id === eq.companyId);
-      const matchesCompany = companyFilter === 'todos' || eq.companyId === companyFilter;
-      const matchesSearch =
-        eq.patrimonio.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        eq.model.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        eq.brand.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (eq.sector || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (eq.responsibleUser || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (eq.serialNumber || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (comp?.tradeName || comp?.corporateName || '').toLowerCase().includes(searchTerm.toLowerCase());
-
-      const matchesStatus = statusFilter === 'todos' || eq.status === statusFilter;
-
-      return matchesCompany && matchesSearch && matchesStatus;
-    });
-  }, [equipments, companies, companyFilter, searchTerm, statusFilter]);
-
-  // Filtragem de Manutenções
-  const filteredMaintenances = useMemo(() => {
-    return maintenances.filter(m => {
-      const matchesCompany = companyFilter === 'todos' || m.companyId === companyFilter;
-      const matchesSearch =
-        m.patrimonio.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        String(m.orderNumber).includes(searchTerm) ||
-        m.companyName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (m.reportedIssue || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (m.technicalReport || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (m.technicianName || '').toLowerCase().includes(searchTerm.toLowerCase());
-
-      const matchesStatus = statusFilter === 'todos' || m.status === statusFilter;
-
-      return matchesCompany && matchesSearch && matchesStatus;
-    });
-  }, [maintenances, companyFilter, searchTerm, statusFilter]);
+  // Filtragem de Planos (aba Planos)
+  const filteredPlans = useMemo(
+    () => filterPlans(plans, filtersByTab.planos),
+    [plans, filtersByTab.planos]
+  );
 
   // Equipamentos da empresa selecionada no painel de detalhes
   const selectedCompanyEquipments = useMemo(() => {
@@ -984,284 +894,61 @@ export const CompaniesView: React.FC<CompaniesViewProps> = ({
 
   return (
     <div className="flex-1 bg-slate-900 overflow-y-auto p-4 md:p-6 space-y-6">
-      {/* Cabeçalho do Módulo */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-800 pb-4">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <div className="p-2.5 rounded-xl bg-blue-600/20 text-blue-400 border border-blue-500/30">
-              <Building2 className="w-6 h-6" />
-            </div>
-            <div>
-              <h1 className="text-xl md:text-2xl font-black text-white tracking-tight flex items-center gap-2">
-                <span>Gestão de Empresas & Planos Corporativos</span>
-                <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-400 border border-blue-500/30">
-                  B2B
-                </span>
-              </h1>
-              <p className="text-xs text-slate-400 mt-0.5">
-                Contratos corporativos, parque de equipamentos com controle de patrimônio e histórico de manutenções.
-              </p>
-            </div>
-          </div>
-        </div>
+      <CompaniesHeader
+        activeTab={activeTab}
+        onSelectTab={handleSelectTab}
+        companiesCount={companies.length}
+        contractsCount={contracts.length}
+        equipmentsCount={equipments.length}
+        maintenancesCount={maintenances.length}
+        plansCount={plans.length}
+        crmOpportunitiesCount={crmOpportunities.length}
+        onOpenPlanModal={() => handleOpenPlanModal()}
+        onOpenEquipmentModal={() => handleOpenEquipmentModal()}
+        onOpenCompanyModal={() => handleOpenCompanyModal()}
+      />
 
-        {/* Botões de Ação Global */}
-        <div className="flex items-center gap-2 flex-wrap">
+      <CompaniesMetricsCards metrics={metrics} />
+
+      {companyStatusFeedback && (
+        <div
+          data-testid="company-status-feedback"
+          role="status"
+          className={`p-3 rounded-xl border text-xs flex items-center justify-between gap-3 ${
+            companyStatusFeedback.type === 'success'
+              ? 'bg-emerald-950/35 border-emerald-500/40 text-emerald-200'
+              : 'bg-rose-950/40 border-rose-500/40 text-rose-200'
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            {companyStatusFeedback.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            ) : (
+              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+            )}
+            <span>{companyStatusFeedback.message}</span>
+          </div>
           <button
             type="button"
-            onClick={() => handleOpenPlanModal()}
-            className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold flex items-center gap-1.5 transition active:scale-[0.98]"
+            onClick={() => setCompanyStatusFeedback(null)}
+            aria-label="Fechar aviso"
+            className="text-slate-400 hover:text-white shrink-0 p-1 rounded-lg"
           >
-            <ShieldCheck className="w-4 h-4 text-amber-400" />
-            <span>Planos ({plans.length})</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleOpenEquipmentModal()}
-            className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold flex items-center gap-1.5 transition active:scale-[0.98]"
-          >
-            <Tag className="w-4 h-4 text-emerald-400" />
-            <span>+ Novo Patrimônio</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleOpenCompanyModal()}
-            className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs shadow-lg shadow-blue-600/30 flex items-center gap-1.5 transition active:scale-[0.98]"
-          >
-            <Plus className="w-4 h-4" />
-            <span>+ Nova Empresa</span>
+            <X className="w-4 h-4" />
           </button>
         </div>
-      </div>
+      )}
 
-      {/* Cards de Métricas e Faturamento B2B */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4">
-        <div className="bg-slate-950/80 border border-slate-800 rounded-2xl p-4 flex items-center justify-between">
-          <div>
-            <span className="text-[11px] font-semibold text-slate-400 block uppercase tracking-wider">
-              Empresas Ativas
-            </span>
-            <div className="flex items-baseline gap-2 mt-1">
-              <span className="text-2xl font-black text-white">{metrics.activeCompanies}</span>
-              <span className="text-xs text-slate-500">/ {metrics.totalCompanies} cadastradas</span>
-            </div>
-          </div>
-          <div className="w-10 h-10 rounded-xl bg-blue-500/10 text-blue-400 flex items-center justify-center border border-blue-500/20">
-            <Building2 className="w-5 h-5" />
-          </div>
-        </div>
-
-        <div className="bg-slate-950/80 border border-slate-800 rounded-2xl p-4 flex items-center justify-between">
-          <div>
-            <span className="text-[11px] font-semibold text-slate-400 block uppercase tracking-wider">
-              Parque de Equipamentos
-            </span>
-            <div className="flex items-baseline gap-2 mt-1">
-              <span className="text-2xl font-black text-emerald-400">{metrics.totalEquipments}</span>
-              <span className="text-xs text-slate-500">patrimônios</span>
-            </div>
-          </div>
-          <div className="w-10 h-10 rounded-xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center border border-emerald-500/20">
-            <Tag className="w-5 h-5" />
-          </div>
-        </div>
-
-        <div className="bg-slate-950/80 border border-slate-800 rounded-2xl p-4 flex items-center justify-between">
-          <div>
-            <span className="text-[11px] font-semibold text-slate-400 block uppercase tracking-wider">
-              Receita Mensal Recorrente
-            </span>
-            <div className="flex items-baseline gap-1 mt-1">
-              <span className="text-xs font-bold text-amber-400">R$</span>
-              <span className="text-2xl font-black text-amber-400">
-                {metrics.monthlyRevenue.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-              </span>
-            </div>
-          </div>
-          <div className="w-10 h-10 rounded-xl bg-amber-500/10 text-amber-400 flex items-center justify-center border border-amber-500/20">
-            <DollarSign className="w-5 h-5" />
-          </div>
-        </div>
-
-        <div className="bg-slate-950/80 border border-slate-800 rounded-2xl p-4 flex items-center justify-between">
-          <div>
-            <span className="text-[11px] font-semibold text-slate-400 block uppercase tracking-wider">
-              Chamados / OS Abertos
-            </span>
-            <div className="flex items-baseline gap-2 mt-1">
-              <span className="text-2xl font-black text-purple-400">{metrics.openMaintenances}</span>
-              <span className="text-xs text-slate-500">em andamento</span>
-            </div>
-          </div>
-          <div className="w-10 h-10 rounded-xl bg-purple-500/10 text-purple-400 flex items-center justify-center border border-purple-500/20">
-            <Wrench className="w-5 h-5" />
-          </div>
-        </div>
-      </div>
-
-      {/* Navegação entre Abas do Módulo */}
-      <div className="flex items-center gap-1 border-b border-slate-800 overflow-x-auto whitespace-nowrap pb-1 scrollbar-thin scrollbar-thumb-slate-800">
-        <button
-          type="button"
-          onClick={() => { setActiveTab('empresas'); setSelectedEquipmentForHistory(null); }}
-          className={`px-4 py-2.5 text-xs font-bold border-b-2 transition flex items-center gap-2 ${
-            activeTab === 'empresas'
-              ? 'border-blue-500 text-blue-400 bg-blue-500/10 rounded-t-lg'
-              : 'border-transparent text-slate-400 hover:text-white'
-          }`}
-        >
-          <Building2 className="w-4 h-4" />
-          <span>Empresas Cadastradas ({companies.length})</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => { setActiveTab('equipamentos'); setSelectedCompany(null); }}
-          className={`px-4 py-2.5 text-xs font-bold border-b-2 transition flex items-center gap-2 ${
-            activeTab === 'equipamentos'
-              ? 'border-emerald-500 text-emerald-400 bg-emerald-500/10 rounded-t-lg'
-              : 'border-transparent text-slate-400 hover:text-white'
-          }`}
-        >
-          <Tag className="w-4 h-4" />
-          <span>Parque & Patrimônio ({equipments.length})</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('manutencoes')}
-          className={`px-4 py-2.5 text-xs font-bold border-b-2 transition flex items-center gap-2 ${
-            activeTab === 'manutencoes'
-              ? 'border-purple-500 text-purple-400 bg-purple-500/10 rounded-t-lg'
-              : 'border-transparent text-slate-400 hover:text-white'
-          }`}
-        >
-          <Wrench className="w-4 h-4" />
-          <span>Histórico de Manutenções / OS ({maintenances.length})</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('planos')}
-          className={`px-4 py-2.5 text-xs font-bold border-b-2 transition flex items-center gap-2 ${
-            activeTab === 'planos'
-              ? 'border-amber-500 text-amber-400 bg-amber-500/10 rounded-t-lg'
-              : 'border-transparent text-slate-400 hover:text-white'
-          }`}
-        >
-          <ShieldCheck className="w-4 h-4" />
-          <span>Planos de Manutenção ({plans.length})</span>
-        </button>
-      </div>
-
-      {/* Barra de Filtros e Busca */}
-      <div className="flex flex-col md:flex-row items-center gap-3 bg-slate-950/70 p-3 rounded-xl border border-slate-800">
-        <div className="relative flex-1 w-full">
-          <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-          <input
-            type="text"
-            placeholder={
-              activeTab === 'empresas'
-                ? 'Buscar por Razão Social, Nome Fantasia, CNPJ ou Contato...'
-                : activeTab === 'equipamentos'
-                ? 'Buscar por Patrimônio, Modelo, Marca, Setor, Usuário ou Empresa...'
-                : activeTab === 'manutencoes'
-                ? 'Buscar por Nº da OS, Patrimônio, Empresa, Problema ou Técnico...'
-                : 'Buscar plano corporativo...'
-            }
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            className="w-full bg-slate-900 border border-slate-700/80 focus:border-blue-500 rounded-xl pl-9 pr-4 py-2 text-xs text-white placeholder-slate-500 focus:outline-none"
-          />
-        </div>
-
-        {/* Filtros específicos por aba */}
-        {activeTab === 'empresas' && (
-          <div className="flex items-center gap-2 w-full md:w-auto">
-            <select
-              value={planFilter}
-              onChange={(e) => setPlanFilter(e.target.value)}
-              className="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-300 focus:outline-none focus:border-blue-500"
-            >
-              <option value="todos">Todos os Planos</option>
-              {plans.map(p => (
-                <option key={p.id} value={p.id}>{p.name}</option>
-              ))}
-            </select>
-
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-300 focus:outline-none focus:border-blue-500"
-            >
-              <option value="todos">Todos os Status</option>
-              <option value="ativo">Contrato Ativo</option>
-              <option value="em_negociacao">Em Negociação</option>
-              <option value="suspenso">Suspenso</option>
-              <option value="cancelado">Cancelado</option>
-            </select>
-          </div>
-        )}
-
-        {activeTab === 'equipamentos' && (
-          <div className="flex items-center gap-2 w-full md:w-auto">
-            <select
-              value={companyFilter}
-              onChange={(e) => setCompanyFilter(e.target.value)}
-              className="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-300 focus:outline-none focus:border-emerald-500 max-w-[200px]"
-            >
-              <option value="todos">Todas as Empresas</option>
-              {companies.map(c => (
-                <option key={c.id} value={c.id}>{c.tradeName || c.corporateName}</option>
-              ))}
-            </select>
-
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-300 focus:outline-none focus:border-emerald-500"
-            >
-              <option value="todos">Todos os Status</option>
-              <option value="operacional">Operacional</option>
-              <option value="em_manutencao">Em Manutenção</option>
-              <option value="reserva">Reserva Técnica</option>
-              <option value="baixado">Baixado</option>
-            </select>
-          </div>
-        )}
-
-        {activeTab === 'manutencoes' && (
-          <div className="flex items-center gap-2 w-full md:w-auto">
-            <select
-              value={companyFilter}
-              onChange={(e) => setCompanyFilter(e.target.value)}
-              className="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-300 focus:outline-none focus:border-purple-500 max-w-[200px]"
-            >
-              <option value="todos">Todas as Empresas</option>
-              {companies.map(c => (
-                <option key={c.id} value={c.id}>{c.tradeName || c.corporateName}</option>
-              ))}
-            </select>
-
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-300 focus:outline-none focus:border-purple-500"
-            >
-              <option value="todos">Todos os Status</option>
-              <option value="aberta">Aberta</option>
-              <option value="analise">Em Análise</option>
-              <option value="manutencao">Na Bancada</option>
-              <option value="aguardando_peca">Aguardando Peça</option>
-              <option value="concluida">Pronta Retirada</option>
-              <option value="entregue">Entregue</option>
-              <option value="cancelada">Cancelada</option>
-            </select>
-          </div>
-        )}
-      </div>
+      {activeTab !== 'crm' && activeTab !== 'contratos' && (
+        <CompaniesFilterBar
+          activeTab={activeTab}
+          filters={filtersByTab[activeTab]}
+          companies={companies}
+          plans={plans}
+          onFilterChange={(patch) => updateTabFilters(activeTab, patch)}
+          onResetFilters={() => resetTabFilters(activeTab)}
+        />
+      )}
 
       {/* ============================================================== */}
       {/* ABA 1: EMPRESAS CADASTRADAS */}
@@ -1291,16 +978,22 @@ export const CompaniesView: React.FC<CompaniesViewProps> = ({
                 const compMaints = maintenances.filter(m => m.companyId === comp.id);
                 const openMaints = compMaints.filter(m => !['concluida', 'entregue', 'cancelada'].includes(m.status)).length;
                 const pl = plans.find(p => p.id === comp.planId);
+                const compIsActive = isCompanyActive(comp);
 
                 return (
                   <div
                     key={comp.id}
-                    className="bg-slate-950/90 border border-slate-800 hover:border-slate-700 rounded-2xl p-5 space-y-4 flex flex-col justify-between transition shadow-lg group"
+                    data-testid={`company-card-${comp.id}`}
+                    className={`bg-slate-950/90 border rounded-2xl p-5 space-y-4 flex flex-col justify-between transition shadow-lg group ${
+                      compIsActive
+                        ? 'border-slate-800 hover:border-slate-700'
+                        : 'border-amber-500/30 bg-slate-950/60 opacity-90'
+                    }`}
                   >
                     <div className="space-y-3">
                       {/* Topo do Card */}
                       <div className="flex items-start justify-between gap-2">
-                        <div>
+                        <div className="min-w-0">
                           <span className="text-[10px] font-mono text-slate-500 uppercase tracking-wider block">
                             {formatCNPJ(comp.cnpj) || 'CNPJ NÃO INFORMADO'}
                           </span>
@@ -1311,7 +1004,17 @@ export const CompaniesView: React.FC<CompaniesViewProps> = ({
                             <p className="text-[11px] text-slate-400 truncate">{comp.corporateName}</p>
                           )}
                         </div>
-                        {getPlanStatusBadge(comp.planStatus)}
+                        <div className="flex flex-col items-end gap-1 shrink-0">
+                          {getPlanStatusBadge(comp.planStatus)}
+                          {!compIsActive && (
+                            <span
+                              data-testid={`company-inactive-badge-${comp.id}`}
+                              className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30"
+                            >
+                              Cadastro Inativo
+                            </span>
+                          )}
+                        </div>
                       </div>
 
                       {/* Informações do Plano e Vencimento */}
@@ -1368,8 +1071,8 @@ export const CompaniesView: React.FC<CompaniesViewProps> = ({
                         <button
                           type="button"
                           onClick={() => {
-                            setCompanyFilter(comp.id);
-                            setActiveTab('equipamentos');
+                            updateTabFilters('equipamentos', { companyFilter: comp.id });
+                            handleSelectTab('equipamentos');
                           }}
                           className="p-2 rounded-xl bg-slate-900 hover:bg-slate-800/80 border border-slate-800 text-left transition"
                           title="Ver equipamentos cadastrados desta empresa"
@@ -1384,8 +1087,8 @@ export const CompaniesView: React.FC<CompaniesViewProps> = ({
                         <button
                           type="button"
                           onClick={() => {
-                            setCompanyFilter(comp.id);
-                            setActiveTab('manutencoes');
+                            updateTabFilters('manutencoes', { companyFilter: comp.id });
+                            handleSelectTab('manutencoes');
                           }}
                           className="p-2 rounded-xl bg-slate-900 hover:bg-slate-800/80 border border-slate-800 text-left transition"
                           title="Ver chamados e manutenções desta empresa"
@@ -1397,6 +1100,31 @@ export const CompaniesView: React.FC<CompaniesViewProps> = ({
                           </span>
                         </button>
                       </div>
+
+                      {(() => {
+                        const compContracts = contracts.filter(c => c.companyId === comp.id);
+                        const activeCompContracts = compContracts.filter(c => c.status === 'ativo').length;
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setContractFilters(createDefaultContractFilters({ companyFilter: comp.id }));
+                              handleSelectTab('contratos');
+                            }}
+                            data-testid={`company-contracts-shortcut-${comp.id}`}
+                            className="w-full px-3 py-1.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-800 flex items-center justify-between text-[11px] transition"
+                            title="Abrir contratos desta empresa"
+                          >
+                            <span className="text-slate-400 flex items-center gap-1.5">
+                              <FileText className="w-3.5 h-3.5 text-cyan-400" />
+                              <span>Contratos cadastrados:</span>
+                            </span>
+                            <span className="font-bold text-cyan-300">
+                              {compContracts.length} ({activeCompContracts} ativo{activeCompContracts === 1 ? '' : 's'})
+                            </span>
+                          </button>
+                        );
+                      })()}
                     </div>
 
                     {/* Rodapé de Ações do Card da Empresa */}
@@ -1404,7 +1132,7 @@ export const CompaniesView: React.FC<CompaniesViewProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          setSelectedCompany(comp);
+                          setSelectedCompanyId(comp.id);
                         }}
                         className="px-2.5 py-1.5 rounded-lg bg-blue-600/15 hover:bg-blue-600/30 text-blue-400 text-xs font-bold inline-flex items-center gap-1 transition"
                         title="Abrir detalhes, máquinas e histórico completo desta empresa"
@@ -1413,7 +1141,22 @@ export const CompaniesView: React.FC<CompaniesViewProps> = ({
                         <span>Ver Parque</span>
                       </button>
 
-                      <div className="flex items-center gap-1">
+                      <div className="flex items-center gap-1 flex-wrap justify-end">
+                        <button
+                          type="button"
+                          onClick={() => handleRequestToggleCompanyActive(comp)}
+                          data-testid={`company-toggle-active-${comp.id}`}
+                          className={`px-2 py-1.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition border ${
+                            compIsActive
+                              ? 'bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border-amber-500/30'
+                              : 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border-emerald-500/30'
+                          }`}
+                          title={compIsActive ? 'Inativar empresa' : 'Reativar empresa'}
+                          aria-label={compIsActive ? 'Inativar empresa' : 'Reativar empresa'}
+                        >
+                          <Power className="w-3 h-3" />
+                          <span>{compIsActive ? 'Inativar' : 'Reativar'}</span>
+                        </button>
                         <button
                           type="button"
                           onClick={() => handlePrintDocument({ type: 'relatorio_empresa', company: comp })}
@@ -1433,6 +1176,7 @@ export const CompaniesView: React.FC<CompaniesViewProps> = ({
                         <button
                           type="button"
                           onClick={() => handleDeleteCompany(comp.id, comp.tradeName || comp.corporateName)}
+                          data-testid={`company-delete-${comp.id}`}
                           className="p-1.5 rounded-lg bg-slate-900 hover:bg-rose-950/40 text-slate-400 hover:text-rose-400 transition"
                           title="Excluir Empresa"
                         >
@@ -1461,12 +1205,16 @@ export const CompaniesView: React.FC<CompaniesViewProps> = ({
                   ({filteredEquipments.length} {filteredEquipments.length === 1 ? 'item' : 'itens'})
                 </span>
               </h2>
-              {companyFilter !== 'todos' && (
+              {filtersByTab.equipamentos.companyFilter !== 'todos' && (
                 <p className="text-xs text-blue-400">
-                  Filtrando pela empresa: <strong>{companies.find(c => c.id === companyFilter)?.tradeName}</strong>
+                  Filtrando pela empresa:{' '}
+                  <strong>
+                    {companies.find(c => c.id === filtersByTab.equipamentos.companyFilter)?.tradeName ||
+                      companies.find(c => c.id === filtersByTab.equipamentos.companyFilter)?.corporateName}
+                  </strong>
                   <button
                     type="button"
-                    onClick={() => setCompanyFilter('todos')}
+                    onClick={() => updateTabFilters('equipamentos', { companyFilter: 'todos' })}
                     className="ml-2 text-slate-400 hover:text-white underline text-[11px]"
                   >
                     (Limpar filtro de empresa)
@@ -1477,7 +1225,12 @@ export const CompaniesView: React.FC<CompaniesViewProps> = ({
 
             <button
               type="button"
-              onClick={() => handleOpenEquipmentModal(undefined, companyFilter !== 'todos' ? companyFilter : undefined)}
+              onClick={() =>
+                handleOpenEquipmentModal(
+                  undefined,
+                  filtersByTab.equipamentos.companyFilter !== 'todos' ? filtersByTab.equipamentos.companyFilter : undefined
+                )
+              }
               className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-lg shadow-emerald-600/30 flex items-center gap-1.5 transition active:scale-[0.98]"
             >
               <Plus className="w-4 h-4" />
@@ -1587,7 +1340,7 @@ export const CompaniesView: React.FC<CompaniesViewProps> = ({
                         <button
                           type="button"
                           onClick={() => {
-                            setSelectedEquipmentForHistory(eq);
+                            setSelectedEquipmentForHistoryId(eq.id);
                           }}
                           className="px-2.5 py-1.5 rounded-lg bg-purple-600/15 hover:bg-purple-600/30 text-purple-300 text-xs font-bold inline-flex items-center gap-1 transition"
                           title="Abrir histórico de ordens de serviço deste equipamento"
@@ -1921,8 +1674,10 @@ export const CompaniesView: React.FC<CompaniesViewProps> = ({
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {plans.map(pl => {
-              const compCount = companies.filter(c => c.planId === pl.id && c.planStatus === 'ativo').length;
+            {filteredPlans.map(pl => {
+              const compCount = companies.filter(
+                c => c.planId === pl.id && isCompanyActive(c) && isCompanyContractActive(c)
+              ).length;
               return (
                 <div
                   key={pl.id}
@@ -2010,12 +1765,48 @@ export const CompaniesView: React.FC<CompaniesViewProps> = ({
       )}
 
       {/* ============================================================== */}
+      {/* ABA: CONTRATOS CORPORATIVOS (FASE 3 - BLOCO 3.3)               */}
+      {/* ============================================================== */}
+      {activeTab === 'contratos' && (
+        <ContractsSection
+          contracts={contracts}
+          companies={companies}
+          plans={plans}
+          filters={contractFilters}
+          isLoading={isLoading}
+          loadError={contractsLoadError}
+          onFilterChange={updateContractFilters}
+          onResetFilters={resetContractFilters}
+          onNewContract={(defaultCompId) => handleOpenContractModal(undefined, defaultCompId)}
+          onEditContract={(contract) => handleOpenContractModal(contract)}
+          onOpenContractDetail={(contract) => setSelectedContractId(contract.id)}
+          onOpenAdjustModal={(contract) => setAdjustingContractId(contract.id)}
+          onOpenStatusModal={(contract) => setStatusChangingContractId(contract.id)}
+          onDeleteContract={handleDeleteContract}
+        />
+      )}
+
+      {/* ============================================================== */}
+      {/* ABA 5: PROSPECÇÃO & CRM COMERCIAL                              */}
+      {/* ============================================================== */}
+      {activeTab === 'crm' && (
+        <CrmPipelineSection
+          opportunities={crmOpportunities}
+          companies={companies}
+          isLoading={isLoading}
+          onNewOpportunity={() => handleOpenCrmModal()}
+          onEditOpportunity={(opp) => handleOpenCrmModal(opp)}
+          onOpenOpportunityDetail={(opp) => setSelectedCrmOpportunityId(opp.id)}
+        />
+      )}
+
+      {/* ============================================================== */}
       {/* MODAL: VISUALIZAÇÃO DO PARQUE DA EMPRESA SELECIONADA */}
       {/* ============================================================== */}
       {selectedCompany && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 overflow-y-auto"
-          onClick={(e) => { if (e.target === e.currentTarget) setSelectedCompany(null); }}
+          onClick={(e) => { if (e.target === e.currentTarget) setSelectedCompanyId(null); }}
         >
           <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-4xl overflow-hidden shadow-2xl space-y-4 max-h-[90vh] flex flex-col">
             {/* Cabeçalho */}
@@ -2025,15 +1816,35 @@ export const CompaniesView: React.FC<CompaniesViewProps> = ({
                   <Building2 className="w-5 h-5" />
                 </div>
                 <div>
-                  <h2 className="text-base font-black text-white">
-                    {selectedCompany.tradeName || selectedCompany.corporateName}
-                  </h2>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="text-base font-black text-white">
+                      {selectedCompany.tradeName || selectedCompany.corporateName}
+                    </h2>
+                    {!isCompanyActive(selectedCompany) && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                        Cadastro Inativo
+                      </span>
+                    )}
+                  </div>
                   <p className="text-xs text-slate-400">
                     CNPJ: {formatCNPJ(selectedCompany.cnpj)} • {selectedCompanyEquipments.length} máquinas no parque computacional
                   </p>
                 </div>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap justify-end">
+                <button
+                  type="button"
+                  onClick={() => handleRequestToggleCompanyActive(selectedCompany)}
+                  data-testid="company-detail-toggle-active"
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition border ${
+                    isCompanyActive(selectedCompany)
+                      ? 'bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border-amber-500/30'
+                      : 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border-emerald-500/30'
+                  }`}
+                >
+                  <Power className="w-3.5 h-3.5" />
+                  <span>{isCompanyActive(selectedCompany) ? 'Inativar empresa' : 'Reativar empresa'}</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => handlePrintDocument({ type: 'relatorio_empresa', company: selectedCompany })}
@@ -2044,7 +1855,7 @@ export const CompaniesView: React.FC<CompaniesViewProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setSelectedCompany(null)}
+                  onClick={() => setSelectedCompanyId(null)}
                   className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
                 >
                   <X className="w-5 h-5" />
@@ -2069,14 +1880,38 @@ export const CompaniesView: React.FC<CompaniesViewProps> = ({
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => handleOpenEquipmentModal(undefined, selectedCompany.id)}
-                  className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl transition inline-flex items-center gap-1.5"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>+ Adicionar Equipamento à Empresa</span>
-                </button>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setContractFilters(createDefaultContractFilters({ companyFilter: selectedCompany.id }));
+                      setSelectedCompanyId(null);
+                      handleSelectTab('contratos');
+                    }}
+                    className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 font-bold text-xs rounded-xl transition inline-flex items-center gap-1.5"
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    <span>
+                      Contratos ({contracts.filter(c => c.companyId === selectedCompany.id).length})
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenContractModal(undefined, selectedCompany.id)}
+                    className="px-3 py-2 bg-cyan-600/20 hover:bg-cyan-600/35 text-cyan-300 border border-cyan-500/30 font-bold text-xs rounded-xl transition inline-flex items-center gap-1.5"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>+ Novo Contrato</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenEquipmentModal(undefined, selectedCompany.id)}
+                    className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl transition inline-flex items-center gap-1.5"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>+ Adicionar Equipamento à Empresa</span>
+                  </button>
+                </div>
               </div>
 
               {selectedCompanyEquipments.length === 0 ? (
@@ -2119,7 +1954,7 @@ export const CompaniesView: React.FC<CompaniesViewProps> = ({
                         <div className="flex items-center justify-between pt-2 border-t border-slate-800 text-xs">
                           <button
                             type="button"
-                            onClick={() => setSelectedEquipmentForHistory(eq)}
+                            onClick={() => setSelectedEquipmentForHistoryId(eq.id)}
                             className="text-purple-400 hover:text-purple-300 font-semibold text-[11px] flex items-center gap-1"
                           >
                             <Clock className="w-3 h-3" />
@@ -2165,45 +2000,53 @@ export const CompaniesView: React.FC<CompaniesViewProps> = ({
       {/* ============================================================== */}
       {/* MODAL: HISTÓRICO DE MANUTENÇÕES DO EQUIPAMENTO (DINÂMICA DE OS) */}
       {/* ============================================================== */}
-      {selectedEquipmentForHistory && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 overflow-y-auto"
-          onClick={(e) => { if (e.target === e.currentTarget) setSelectedEquipmentForHistory(null); }}
-        >
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-4xl overflow-hidden shadow-2xl space-y-4 max-h-[90vh] flex flex-col">
-            {/* Cabeçalho */}
-            <div className="p-4 bg-slate-950 border-b border-slate-800 flex items-center justify-between shrink-0">
-              <div className="flex items-center gap-3">
-                <span className="px-3 py-1.5 rounded-xl bg-amber-500/20 text-amber-300 font-mono font-black text-sm border border-amber-500/40">
-                  {selectedEquipmentForHistory.patrimonio}
-                </span>
-                <div>
-                  <h2 className="text-base font-black text-white">
-                    Histórico de Manutenções (OS) • {selectedEquipmentForHistory.brand} {selectedEquipmentForHistory.model}
-                  </h2>
-                  <p className="text-xs text-slate-400">
-                    Setor: {selectedEquipmentForHistory.sector || 'Geral'} • {selectedEquipmentMaintenances.length} chamados registrados
-                  </p>
+      {selectedEquipmentForHistory && (() => {
+        const historyCompany = companies.find(c => c.id === selectedEquipmentForHistory.companyId);
+        const historyCompanyName =
+          historyCompany?.tradeName ||
+          historyCompany?.corporateName ||
+          selectedEquipmentForHistory.companyName;
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 overflow-y-auto"
+            onClick={(e) => { if (e.target === e.currentTarget) setSelectedEquipmentForHistoryId(null); }}
+          >
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-4xl overflow-hidden shadow-2xl space-y-4 max-h-[90vh] flex flex-col">
+              {/* Cabeçalho */}
+              <div className="p-4 bg-slate-950 border-b border-slate-800 flex items-center justify-between shrink-0">
+                <div className="flex items-center gap-3">
+                  <span className="px-3 py-1.5 rounded-xl bg-amber-500/20 text-amber-300 font-mono font-black text-sm border border-amber-500/40">
+                    {selectedEquipmentForHistory.patrimonio}
+                  </span>
+                  <div>
+                    <h2 className="text-base font-black text-white flex items-center gap-2 flex-wrap">
+                      <span>Histórico de Manutenções (OS) • {selectedEquipmentForHistory.brand} {selectedEquipmentForHistory.model}</span>
+                      {getEquipmentStatusBadge(selectedEquipmentForHistory.status)}
+                    </h2>
+                    <p className="text-xs text-slate-400">
+                      {historyCompanyName ? `${historyCompanyName} • ` : ''}Setor: {selectedEquipmentForHistory.sector || 'Geral'} • {selectedEquipmentMaintenances.length} chamados registrados
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleOpenMaintenanceModal(undefined, selectedEquipmentForHistory)}
+                    className="px-3 py-1.5 bg-purple-600 hover:bg-purple-500 text-white rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Nova Manutenção (OS)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedEquipmentForHistoryId(null)}
+                    className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
                 </div>
               </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleOpenMaintenanceModal(undefined, selectedEquipmentForHistory)}
-                  className="px-3 py-1.5 bg-purple-600 hover:bg-purple-500 text-white rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Nova Manutenção (OS)</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSelectedEquipmentForHistory(null)}
-                  className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-            </div>
 
             {/* Lista de Manutenções do Equipamento */}
             <div className="p-4 overflow-y-auto space-y-3 flex-1">
@@ -2278,864 +2121,94 @@ export const CompaniesView: React.FC<CompaniesViewProps> = ({
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* ============================================================== */}
       {/* MODAL: CADASTRO / EDIÇÃO DE EMPRESA */}
       {/* ============================================================== */}
-      {isCompanyModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 overflow-y-auto"
-          onClick={(e) => { if (e.target === e.currentTarget) setIsCompanyModalOpen(false); }}
-        >
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-2xl overflow-hidden shadow-2xl">
-            <div className="p-4 bg-slate-950 border-b border-slate-800 flex items-center justify-between">
-              <h2 className="text-sm font-bold text-white flex items-center gap-2">
-                <Building2 className="w-4 h-4 text-blue-400" />
-                <span>{editingCompany ? 'Editar Cadastro da Empresa' : 'Cadastrar Nova Empresa (B2B)'}</span>
-              </h2>
-              <button
-                type="button"
-                onClick={() => setIsCompanyModalOpen(false)}
-                className="text-slate-400 hover:text-white"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveCompany} className="p-5 space-y-4 max-h-[80vh] overflow-y-auto text-xs">
-              {/* CNPJ com Busca Automática */}
-              <div>
-                <label className="text-slate-300 font-bold block mb-1">
-                  CNPJ da Empresa <span className="text-blue-400">(Preencha para buscar dados automaticamente na Receita)</span>
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={compCnpj}
-                    onChange={(e) => setCompCnpj(e.target.value)}
-                    onBlur={(e) => handleCnpjLookup(e.target.value)}
-                    placeholder="00.000.000/0000-00"
-                    className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono focus:outline-none focus:border-blue-500"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => handleCnpjLookup(compCnpj)}
-                    disabled={isSearchingCnpj}
-                    className="px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl transition"
-                  >
-                    {isSearchingCnpj ? 'Buscando...' : 'Buscar CNPJ'}
-                  </button>
-                </div>
-                {cnpjFeedback && (
-                  <p className={`text-[11px] mt-1 font-semibold ${cnpjFeedback.type === 'error' ? 'text-rose-400' : 'text-emerald-400'}`}>
-                    {cnpjFeedback.message}
-                  </p>
-                )}
-              </div>
-
-              {/* Razão Social e Nome Fantasia */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <div>
-                  <label className="text-slate-300 font-bold block mb-1">Razão Social *</label>
-                  <input
-                    type="text"
-                    required
-                    value={compCorporateName}
-                    onChange={(e) => setCompCorporateName(e.target.value)}
-                    placeholder="Nome oficial da empresa"
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-blue-500"
-                  />
-                </div>
-                <div>
-                  <label className="text-slate-300 font-bold block mb-1">Nome Fantasia</label>
-                  <input
-                    type="text"
-                    value={compTradeName}
-                    onChange={(e) => setCompTradeName(e.target.value)}
-                    placeholder="Nome comercial / Fantasia"
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-blue-500"
-                  />
-                </div>
-              </div>
-
-              {/* Contato Principal na Empresa */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 bg-slate-950/70 p-3 rounded-xl border border-slate-800">
-                <div>
-                  <label className="text-slate-300 font-bold block mb-1">Responsável / Contato *</label>
-                  <input
-                    type="text"
-                    value={compContactName}
-                    onChange={(e) => setCompContactName(e.target.value)}
-                    placeholder="Nome do gestor de TI ou diretor"
-                    className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-blue-500"
-                  />
-                </div>
-                <div>
-                  <label className="text-slate-300 font-bold block mb-1">Cargo / Departamento</label>
-                  <input
-                    type="text"
-                    value={compContactRole}
-                    onChange={(e) => setCompContactRole(e.target.value)}
-                    placeholder="Ex: Gerente de TI, Administrativo"
-                    className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-blue-500"
-                  />
-                </div>
-                <div>
-                  <label className="text-slate-300 font-bold block mb-1">WhatsApp / Celular</label>
-                  <input
-                    type="text"
-                    value={compWhatsapp}
-                    onChange={(e) => setCompWhatsapp(e.target.value)}
-                    placeholder="(00) 00000-0000"
-                    className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-blue-500"
-                  />
-                </div>
-                <div>
-                  <label className="text-slate-300 font-bold block mb-1">Email Corporativo</label>
-                  <input
-                    type="email"
-                    value={compEmail}
-                    onChange={(e) => setCompEmail(e.target.value)}
-                    placeholder="contato@empresa.com.br"
-                    className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-blue-500"
-                  />
-                </div>
-              </div>
-
-              {/* Plano Contratado e Vencimento */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 bg-slate-950/70 p-3 rounded-xl border border-slate-800">
-                <div>
-                  <label className="text-slate-300 font-bold block mb-1">Plano de Manutenção</label>
-                  <select
-                    value={compPlanId}
-                    onChange={(e) => {
-                      const pid = e.target.value;
-                      setCompPlanId(pid);
-                      const pl = plans.find(p => p.id === pid);
-                      if (pl) setCompPlanValue(pl.monthlyFee);
-                    }}
-                    className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-blue-500"
-                  >
-                    <option value="">Sem plano vinculado</option>
-                    {plans.map(p => (
-                      <option key={p.id} value={p.id}>{p.name} (R$ {p.monthlyFee})</option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="text-slate-300 font-bold block mb-1">Valor Acordado (R$)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={compPlanValue}
-                    onChange={(e) => setCompPlanValue(Number(e.target.value))}
-                    className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-emerald-400 font-mono font-bold focus:outline-none focus:border-blue-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="text-slate-300 font-bold block mb-1">Dia do Vencimento</label>
-                  <input
-                    type="number"
-                    min="1"
-                    max="31"
-                    value={compBillingDay}
-                    onChange={(e) => setCompBillingDay(Number(e.target.value))}
-                    className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-blue-500"
-                  />
-                </div>
-              </div>
-
-              {/* Endereço */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                <div className="md:col-span-2">
-                  <label className="text-slate-300 font-bold block mb-1">Endereço / Rua</label>
-                  <input
-                    type="text"
-                    value={compStreet}
-                    onChange={(e) => setCompStreet(e.target.value)}
-                    placeholder="Rua, Avenida..."
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-blue-500"
-                  />
-                </div>
-                <div>
-                  <label className="text-slate-300 font-bold block mb-1">Número</label>
-                  <input
-                    type="text"
-                    value={compNumber}
-                    onChange={(e) => setCompNumber(e.target.value)}
-                    placeholder="123 ou S/N"
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-blue-500"
-                  />
-                </div>
-                <div>
-                  <label className="text-slate-300 font-bold block mb-1">Bairro</label>
-                  <input
-                    type="text"
-                    value={compNeighborhood}
-                    onChange={(e) => setCompNeighborhood(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-blue-500"
-                  />
-                </div>
-                <div>
-                  <label className="text-slate-300 font-bold block mb-1">Cidade</label>
-                  <input
-                    type="text"
-                    value={compCity}
-                    onChange={(e) => setCompCity(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-blue-500"
-                  />
-                </div>
-                <div>
-                  <label className="text-slate-300 font-bold block mb-1">UF / Estado</label>
-                  <input
-                    type="text"
-                    value={compState}
-                    onChange={(e) => setCompState(e.target.value)}
-                    maxLength={2}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white uppercase focus:outline-none focus:border-blue-500"
-                  />
-                </div>
-              </div>
-
-              {/* Botões do Formulário */}
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setIsCompanyModalOpen(false)}
-                  className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl font-semibold"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl font-bold shadow-lg shadow-blue-600/30"
-                >
-                  {editingCompany ? 'Salvar Alterações' : 'Cadastrar Empresa'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      <CompanyFormModal
+        isOpen={isCompanyModalOpen}
+        editingCompany={editingCompany}
+        plans={plans}
+        onClose={() => setIsCompanyModalOpen(false)}
+        onSaved={handleCompanySaved}
+      />
 
       {/* ============================================================== */}
       {/* MODAL: CADASTRO / EDIÇÃO DE EQUIPAMENTO (PATRIMÔNIO) */}
       {/* ============================================================== */}
-      {isEquipmentModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 overflow-y-auto"
-          onClick={(e) => { if (e.target === e.currentTarget) setIsEquipmentModalOpen(false); }}
-        >
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-xl overflow-hidden shadow-2xl">
-            <div className="p-4 bg-slate-950 border-b border-slate-800 flex items-center justify-between">
-              <h2 className="text-sm font-bold text-white flex items-center gap-2">
-                <Tag className="w-4 h-4 text-emerald-400" />
-                <span>{editingEquipment ? 'Editar Equipamento / Patrimônio' : 'Cadastrar Novo Equipamento no Parque'}</span>
-              </h2>
-              <button
-                type="button"
-                onClick={() => setIsEquipmentModalOpen(false)}
-                className="text-slate-400 hover:text-white"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveEquipment} className="p-5 space-y-4 max-h-[80vh] overflow-y-auto text-xs">
-              {/* Empresa Proprietária */}
-              <div>
-                <label className="text-slate-300 font-bold block mb-1">Empresa Proprietária *</label>
-                <select
-                  required
-                  value={eqCompanyId}
-                  onChange={(e) => setEqCompanyId(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-emerald-500"
-                >
-                  <option value="">Selecione a empresa...</option>
-                  {companies.map(c => (
-                    <option key={c.id} value={c.id}>{c.tradeName || c.corporateName}</option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Patrimônio (DESTAQUE) & Tipo */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 bg-amber-950/20 p-3 rounded-xl border border-amber-500/30">
-                <div>
-                  <label className="text-amber-300 font-black block mb-1 flex items-center gap-1">
-                    <Tag className="w-3.5 h-3.5 text-amber-400" />
-                    <span>Nº de Patrimônio / Tombamento *</span>
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={eqPatrimonio}
-                    onChange={(e) => setEqPatrimonio(e.target.value)}
-                    placeholder="Ex: PAT-001, TI-042, NB-105"
-                    className="w-full bg-slate-950 border border-amber-500/50 rounded-xl px-3 py-2 text-amber-300 font-mono font-black text-sm focus:outline-none focus:border-amber-400"
-                  />
-                  <p className="text-[10px] text-slate-400 mt-1">Identificação na plaqueta física do aparelho.</p>
-                </div>
-
-                <div>
-                  <label className="text-slate-300 font-bold block mb-1">Tipo de Equipamento</label>
-                  <select
-                    value={eqType}
-                    onChange={(e) => setEqType(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-emerald-500"
-                  >
-                    <option value="Computador">Computador / Desktop</option>
-                    <option value="Notebook">Notebook</option>
-                    <option value="Servidor">Servidor</option>
-                    <option value="Impressora">Impressora</option>
-                    <option value="Monitor">Monitor</option>
-                    <option value="Rede">Roteador / Switch</option>
-                    <option value="Nobreak">Nobreak</option>
-                    <option value="Outro">Outro</option>
-                  </select>
-                </div>
-              </div>
-
-              {/* Marca e Modelo */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <div>
-                  <label className="text-slate-300 font-bold block mb-1">Marca</label>
-                  <input
-                    type="text"
-                    value={eqBrand}
-                    onChange={(e) => setEqBrand(e.target.value)}
-                    placeholder="Ex: Dell, Lenovo, HP"
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-emerald-500"
-                  />
-                </div>
-                <div>
-                  <label className="text-slate-300 font-bold block mb-1">Modelo</label>
-                  <input
-                    type="text"
-                    value={eqModel}
-                    onChange={(e) => setEqModel(e.target.value)}
-                    placeholder="Ex: Latitude 3420, OptiPlex 7090"
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-emerald-500"
-                  />
-                </div>
-              </div>
-
-              {/* Setor, Sala e Usuário Responsável */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                <div>
-                  <label className="text-slate-300 font-bold block mb-1">Setor / Departamento</label>
-                  <input
-                    type="text"
-                    value={eqSector}
-                    onChange={(e) => setEqSector(e.target.value)}
-                    placeholder="Ex: Financeiro, TI"
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-emerald-500"
-                  />
-                </div>
-                <div>
-                  <label className="text-slate-300 font-bold block mb-1">Localização / Sala</label>
-                  <input
-                    type="text"
-                    value={eqLocation}
-                    onChange={(e) => setEqLocation(e.target.value)}
-                    placeholder="Ex: Sala 03, Andar 2"
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-emerald-500"
-                  />
-                </div>
-                <div>
-                  <label className="text-slate-300 font-bold block mb-1">Usuário do Aparelho</label>
-                  <input
-                    type="text"
-                    value={eqUser}
-                    onChange={(e) => setEqUser(e.target.value)}
-                    placeholder="Ex: Maria Souza"
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-emerald-500"
-                  />
-                </div>
-              </div>
-
-              {/* Número de Série e Status Operacional */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <div>
-                  <label className="text-slate-300 font-bold block mb-1">Nº de Série / Service Tag</label>
-                  <input
-                    type="text"
-                    value={eqSerial}
-                    onChange={(e) => setEqSerial(e.target.value)}
-                    placeholder="Ex: 5CD1234XYZ"
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono focus:outline-none focus:border-emerald-500"
-                  />
-                </div>
-                <div>
-                  <label className="text-slate-300 font-bold block mb-1">Status Operacional</label>
-                  <select
-                    value={eqStatus}
-                    onChange={(e) => setEqStatus(e.target.value as EquipmentStatus)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-emerald-500"
-                  >
-                    <option value="operacional">Operacional (Em Uso)</option>
-                    <option value="em_manutencao">Em Manutenção</option>
-                    <option value="reserva">Reserva Técnica (Backup)</option>
-                    <option value="baixado">Baixado / Desativado</option>
-                  </select>
-                </div>
-              </div>
-
-              {/* Especificações Técnicas */}
-              <div>
-                <label className="text-slate-300 font-bold block mb-1">Especificações Técnicas (Hardware & SO)</label>
-                <textarea
-                  rows={2}
-                  value={eqSpecs}
-                  onChange={(e) => setEqSpecs(e.target.value)}
-                  placeholder="Ex: Intel Core i7 11ª Gen, 16GB RAM DDR4, SSD NVMe 512GB, Windows 11 Pro 64 bits"
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-white focus:outline-none focus:border-emerald-500 leading-relaxed"
-                />
-              </div>
-
-              {/* Botões do Formulário */}
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setIsEquipmentModalOpen(false)}
-                  className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl font-semibold"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl font-bold shadow-lg shadow-emerald-600/30"
-                >
-                  {editingEquipment ? 'Salvar Alterações' : 'Cadastrar Equipamento'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      <EquipmentFormModal
+        isOpen={isEquipmentModalOpen}
+        editingEquipment={editingEquipment}
+        defaultCompanyId={equipmentDefaultCompanyId}
+        suggestedNextNumber={equipments.length + 1}
+        companies={companies}
+        onClose={() => setIsEquipmentModalOpen(false)}
+        onSaved={handleEquipmentSaved}
+      />
 
       {/* ============================================================== */}
       {/* MODAL: CADASTRO / EDIÇÃO DE MANUTENÇÃO (MESMA DINÂMICA DA OS) */}
       {/* ============================================================== */}
-      {isMaintenanceModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 overflow-y-auto"
-          onClick={(e) => { if (e.target === e.currentTarget) setIsMaintenanceModalOpen(false); }}
-        >
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-3xl overflow-hidden shadow-2xl">
-            <div className="p-4 bg-slate-950 border-b border-slate-800 flex items-center justify-between">
-              <h2 className="text-sm font-bold text-white flex items-center gap-2">
-                <Wrench className="w-4 h-4 text-purple-400" />
-                <span>
-                  {editingMaintenance
-                    ? `Editar Ordem de Manutenção #${editingMaintenance.orderNumber}`
-                    : 'Abertura de Chamado / Manutenção (OS Corporativa)'}
-                </span>
-              </h2>
-              <button
-                type="button"
-                onClick={() => setIsMaintenanceModalOpen(false)}
-                className="text-slate-400 hover:text-white"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveMaintenance} className="p-5 space-y-4 max-h-[80vh] overflow-y-auto text-xs">
-              {/* Seleção de Equipamento & Patrimônio */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 bg-slate-950/80 p-3 rounded-xl border border-slate-800">
-                <div>
-                  <label className="text-slate-300 font-bold block mb-1">Equipamento & Patrimônio *</label>
-                  <select
-                    required
-                    value={maintEquipmentId}
-                    onChange={(e) => {
-                      const eqId = e.target.value;
-                      setMaintEquipmentId(eqId);
-                      const foundEq = equipments.find(x => x.id === eqId);
-                      if (foundEq) {
-                        setMaintPatrimonio(foundEq.patrimonio);
-                        setMaintCompanyId(foundEq.companyId);
-                        const comp = companies.find(c => c.id === foundEq.companyId);
-                        setMaintCoveredByPlan(Boolean(comp?.planId));
-                      }
-                    }}
-                    className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-purple-500 font-medium"
-                  >
-                    <option value="">Selecione o equipamento...</option>
-                    {equipments.map(e => (
-                      <option key={e.id} value={e.id}>
-                        [{e.patrimonio}] {e.brand} {e.model} ({e.companyName || 'Empresa'})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="text-slate-300 font-bold block mb-1">Tipo de Manutenção</label>
-                  <select
-                    value={maintType}
-                    onChange={(e) => setMaintType(e.target.value as MaintenanceType)}
-                    className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-purple-500"
-                  >
-                    <option value="preventiva">Preventiva (Coberta pelo Plano)</option>
-                    <option value="corretiva">Corretiva (Reparo / Defeito)</option>
-                    <option value="upgrade">Upgrade de Hardware / Peças</option>
-                    <option value="instalacao">Instalação / Configuração</option>
-                    <option value="suporte_remoto">Suporte Remoto</option>
-                    <option value="visita_tecnica">Visita Técnica Presencial</option>
-                  </select>
-                </div>
-              </div>
-
-              {/* Status da OS e Cobertura do Plano */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 bg-purple-950/15 p-3 rounded-xl border border-purple-500/30">
-                <div>
-                  <label className="text-purple-300 font-bold block mb-1">Status da Ordem de Serviço</label>
-                  <select
-                    value={maintStatus}
-                    onChange={(e) => setMaintStatus(e.target.value as WorkOrderStatus)}
-                    className="w-full bg-slate-950 border border-purple-500/40 rounded-xl px-3 py-2 text-white font-bold focus:outline-none focus:border-purple-400"
-                  >
-                    <option value="aberta">Aberta</option>
-                    <option value="analise">Em Análise</option>
-                    <option value="orcamento">Em Orçamento</option>
-                    <option value="aprovada">Aprovada</option>
-                    <option value="manutencao">Na Bancada (Em Manutenção)</option>
-                    <option value="aguardando_peca">Aguardando Peça</option>
-                    <option value="concluida">Pronta Retirada / Concluída</option>
-                    <option value="entregue">Entregue à Empresa</option>
-                    <option value="sem_reparo">Sem Reparo</option>
-                    <option value="cancelada">Cancelada</option>
-                  </select>
-                </div>
-
-                <div className="flex items-center gap-2 pt-5">
-                  <label className="relative inline-flex items-center cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={maintCoveredByPlan}
-                      onChange={(e) => setMaintCoveredByPlan(e.target.checked)}
-                      className="sr-only peer"
-                    />
-                    <div className="w-11 h-6 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-600"></div>
-                  </label>
-                  <div>
-                    <span className="text-xs font-bold text-white block">Incluso no Plano da Empresa</span>
-                    <span className="text-[10px] text-slate-400">Se ativo, zera o valor a ser faturado (R$ 0,00).</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Defeito Relatado / Solicitação */}
-              <div>
-                <label className="text-slate-300 font-bold block mb-1">Problema Relatado / Solicitação da Empresa *</label>
-                <textarea
-                  required
-                  rows={2}
-                  value={maintReportedIssue}
-                  onChange={(e) => setMaintReportedIssue(e.target.value)}
-                  placeholder="Descreva o defeito apresentado ou o checklist da visita preventiva..."
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-white focus:outline-none focus:border-purple-500 leading-relaxed"
-                />
-              </div>
-
-              {/* Laudo Técnico e Procedimentos */}
-              <div>
-                <label className="text-slate-300 font-bold block mb-1">Laudo Técnico & Procedimentos Executados</label>
-                <textarea
-                  rows={2}
-                  value={maintTechnicalReport}
-                  onChange={(e) => setMaintTechnicalReport(e.target.value)}
-                  placeholder="Diagnóstico constatado, testes efetuados e procedimentos de resolução..."
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-white focus:outline-none focus:border-purple-500 leading-relaxed"
-                />
-              </div>
-
-              {/* Tabela de Peças e Serviços */}
-              <div className="space-y-2 bg-slate-950/70 p-3 rounded-xl border border-slate-800">
-                <span className="text-slate-300 font-bold block text-xs">Peças & Serviços Utilizados</span>
-                
-                {/* Linha de Inserção de Item */}
-                <div className="flex flex-col md:flex-row gap-2">
-                  <input
-                    type="text"
-                    placeholder="Descrição da peça ou serviço (ex: SSD 480GB, Limpeza Técnica)..."
-                    value={newItemDesc}
-                    onChange={(e) => setNewItemDesc(e.target.value)}
-                    className="flex-1 bg-slate-900 border border-slate-800 rounded-xl px-3 py-1.5 text-white focus:outline-none"
-                  />
-                  <select
-                    value={newItemType}
-                    onChange={(e) => setNewItemType(e.target.value as 'peca' | 'servico')}
-                    className="bg-slate-900 border border-slate-800 rounded-xl px-2 py-1.5 text-white"
-                  >
-                    <option value="servico">Serviço</option>
-                    <option value="peca">Peça</option>
-                  </select>
-                  <input
-                    type="number"
-                    min="1"
-                    placeholder="Qtd"
-                    value={newItemQty}
-                    onChange={(e) => setNewItemQty(Number(e.target.value))}
-                    className="w-16 bg-slate-900 border border-slate-800 rounded-xl px-2 py-1.5 text-white text-center"
-                  />
-                  <input
-                    type="number"
-                    step="0.01"
-                    placeholder="Valor R$"
-                    value={newItemPrice || ''}
-                    onChange={(e) => setNewItemPrice(Number(e.target.value))}
-                    className="w-24 bg-slate-900 border border-slate-800 rounded-xl px-2 py-1.5 text-emerald-400 font-mono font-bold text-right"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleAddMaintItem}
-                    className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl transition"
-                  >
-                    + Adicionar
-                  </button>
-                </div>
-
-                {/* Lista de itens inseridos */}
-                {maintItems.length > 0 && (
-                  <div className="space-y-1 pt-2">
-                    {maintItems.map(it => (
-                      <div
-                        key={it.id}
-                        className="flex items-center justify-between p-2 rounded-lg bg-slate-900 text-xs border border-slate-800/80"
-                      >
-                        <div className="flex items-center gap-2">
-                          <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${it.type === 'peca' ? 'bg-amber-500/20 text-amber-300' : 'bg-blue-500/20 text-blue-300'}`}>
-                            {it.type === 'peca' ? 'Peça' : 'Serviço'}
-                          </span>
-                          <span className="text-white font-medium">{it.quantity}x {it.description}</span>
-                        </div>
-                        <div className="flex items-center gap-3">
-                          <span className="font-mono font-bold text-emerald-400">
-                            R$ {it.total.toFixed(2)}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveMaintItem(it.id)}
-                            className="text-slate-400 hover:text-rose-400"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Técnico Responsável e Garantia */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                <div>
-                  <label className="text-slate-300 font-bold block mb-1">Técnico Responsável</label>
-                  <input
-                    type="text"
-                    value={maintTechnicianName}
-                    onChange={(e) => setMaintTechnicianName(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-purple-500"
-                  />
-                </div>
-                <div>
-                  <label className="text-slate-300 font-bold block mb-1">Garantia (Dias)</label>
-                  <input
-                    type="number"
-                    value={maintWarrantyDays}
-                    onChange={(e) => setMaintWarrantyDays(Number(e.target.value))}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-purple-500"
-                  />
-                </div>
-                <div>
-                  <label className="text-slate-300 font-bold block mb-1">Data de Entrada</label>
-                  <input
-                    type="date"
-                    value={maintEntryDate}
-                    onChange={(e) => setMaintEntryDate(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-purple-500"
-                  />
-                </div>
-              </div>
-
-              {/* Botões do Formulário */}
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setIsMaintenanceModalOpen(false)}
-                  className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl font-semibold"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2 bg-purple-600 hover:bg-purple-500 text-white rounded-xl font-bold shadow-lg shadow-purple-600/30"
-                >
-                  {editingMaintenance ? 'Salvar Ordem' : 'Salvar Chamado de Manutenção'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      <MaintenanceFormModal
+        isOpen={isMaintenanceModalOpen}
+        editingMaintenance={editingMaintenance}
+        defaultEquipment={maintenanceDefaultEquipment}
+        selectedCompany={selectedCompany}
+        companies={companies}
+        equipments={equipments}
+        storeSettings={storeSettings}
+        onClose={() => setIsMaintenanceModalOpen(false)}
+        onSaved={handleMaintenanceSaved}
+      />
 
       {/* ============================================================== */}
       {/* MODAL: CADASTRO / EDIÇÃO DE PLANO */}
       {/* ============================================================== */}
-      {isPlanModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 overflow-y-auto"
-          onClick={(e) => { if (e.target === e.currentTarget) setIsPlanModalOpen(false); }}
-        >
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl">
-            <div className="p-4 bg-slate-950 border-b border-slate-800 flex items-center justify-between">
-              <h2 className="text-sm font-bold text-white flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-amber-400" />
-                <span>{editingPlan ? 'Editar Plano Corporativo' : 'Criar Novo Plano Corporativo'}</span>
-              </h2>
-              <button
-                type="button"
-                onClick={() => setIsPlanModalOpen(false)}
-                className="text-slate-400 hover:text-white"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+      <PlanFormModal
+        isOpen={isPlanModalOpen}
+        editingPlan={editingPlan}
+        onClose={() => setIsPlanModalOpen(false)}
+        onSaved={handlePlanSaved}
+      />
 
-            <form onSubmit={handleSavePlan} className="p-5 space-y-4 max-h-[80vh] overflow-y-auto text-xs">
-              <div>
-                <label className="text-slate-300 font-bold block mb-1">Nome do Plano *</label>
-                <input
-                  type="text"
-                  required
-                  value={planName}
-                  onChange={(e) => setPlanName(e.target.value)}
-                  placeholder="Ex: Plano Ouro - Gestão de TI 24h"
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-amber-500"
-                />
-              </div>
+      {/* ============================================================== */}
+      {/* MODAL: DETALHES E TIMELINE DA OPORTUNIDADE CRM */}
+      {/* ============================================================== */}
+      <CrmOpportunityDetailModal
+        opportunity={selectedCrmOpportunity}
+        companies={companies}
+        onClose={() => setSelectedCrmOpportunityId(null)}
+        onEditOpportunity={(opp) => handleOpenCrmModal(opp)}
+        onOpportunityUpdated={handleCrmActivityUpdated}
+        onOpenConvertModal={handleOpenConvertModal}
+        onViewConvertedCompany={handleViewConvertedCompany}
+      />
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-slate-300 font-bold block mb-1">Valor da Mensalidade (R$) *</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    required
-                    value={planMonthlyFee}
-                    onChange={(e) => setPlanMonthlyFee(Number(e.target.value))}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-emerald-400 font-mono font-bold focus:outline-none focus:border-amber-500"
-                  />
-                </div>
-                <div>
-                  <label className="text-slate-300 font-bold block mb-1">Periodicidade de Cobrança</label>
-                  <select
-                    value={planBillingCycle}
-                    onChange={(e) => setPlanBillingCycle(e.target.value as any)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-amber-500"
-                  >
-                    <option value="mensal">Mensal</option>
-                    <option value="trimestral">Trimestral</option>
-                    <option value="semestral">Semestral</option>
-                    <option value="anual">Anual</option>
-                  </select>
-                </div>
-              </div>
+      {/* ============================================================== */}
+      {/* MODAL: CONVERSÃO DE OPORTUNIDADE EM EMPRESA CLIENTE */}
+      {/* ============================================================== */}
+      <CrmConvertCompanyModal
+        isOpen={isCrmConvertModalOpen}
+        opportunity={convertingCrmOpportunity}
+        companies={companies}
+        customers={customers}
+        onClose={() => setIsCrmConvertModalOpen(false)}
+        onConverted={handleCrmOpportunityConverted}
+      />
 
-              <div>
-                <label className="text-slate-300 font-bold block mb-1">Descrição Comercial do Plano</label>
-                <textarea
-                  rows={2}
-                  value={planDesc}
-                  onChange={(e) => setPlanDesc(e.target.value)}
-                  placeholder="Resumo dos serviços e vantagens deste contrato..."
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-white focus:outline-none focus:border-amber-500"
-                />
-              </div>
-
-              <div className="grid grid-cols-3 gap-3">
-                <div>
-                  <label className="text-slate-300 font-bold block mb-1">SLA Atendimento</label>
-                  <input
-                    type="number"
-                    min="1"
-                    value={planSlaHours}
-                    onChange={(e) => setPlanSlaHours(Number(e.target.value))}
-                    placeholder="Horas (ex: 8)"
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white text-center focus:outline-none"
-                  />
-                  <span className="text-[10px] text-slate-500 block text-center mt-0.5">horas</span>
-                </div>
-                <div>
-                  <label className="text-slate-300 font-bold block mb-1">Limite Máquinas</label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={planEquipmentLimit}
-                    onChange={(e) => setPlanEquipmentLimit(Number(e.target.value))}
-                    placeholder="0 = ilimitado"
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white text-center focus:outline-none"
-                  />
-                  <span className="text-[10px] text-slate-500 block text-center mt-0.5">0 = ilimitado</span>
-                </div>
-                <div>
-                  <label className="text-slate-300 font-bold block mb-1">Visitas Mensais</label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={planPreventiveVisits}
-                    onChange={(e) => setPlanPreventiveVisits(Number(e.target.value))}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white text-center focus:outline-none"
-                  />
-                  <span className="text-[10px] text-slate-500 block text-center mt-0.5">preventivas</span>
-                </div>
-              </div>
-
-              <div className="space-y-2 pt-2 border-t border-slate-800">
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={planIncludesRemote}
-                    onChange={(e) => setPlanIncludesRemote(e.target.checked)}
-                    className="w-4 h-4 rounded text-amber-500 bg-slate-900 border-slate-700"
-                  />
-                  <span className="text-slate-200">Suporte Remoto Ilimitado em Horário Comercial</span>
-                </label>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={planIncludesParts}
-                    onChange={(e) => setPlanIncludesParts(e.target.checked)}
-                    className="w-4 h-4 rounded text-amber-500 bg-slate-900 border-slate-700"
-                  />
-                  <span className="text-slate-200">Peças de Reparo Inclusas no Plano (Sem Custo Adicional)</span>
-                </label>
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setIsPlanModalOpen(false)}
-                  className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl font-semibold"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-xl font-bold shadow-lg shadow-amber-500/20"
-                >
-                  {editingPlan ? 'Salvar Alterações' : 'Criar Plano'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      {/* ============================================================== */}
+      {/* MODAL: CADASTRO / EDIÇÃO DE OPORTUNIDADE CRM */}
+      {/* ============================================================== */}
+      <CrmOpportunityModal
+        isOpen={isCrmModalOpen}
+        editingOpportunity={editingCrmOpportunity}
+        companies={companies}
+        plans={plans}
+        onClose={() => setIsCrmModalOpen(false)}
+        onSaved={handleCrmOpportunitySaved}
+      />
 
       {/* ============================================================== */}
       {/* MODAL DE IMPRESSÃO: ETIQUETA DE PATRIMÔNIO / ORDEM / RELATÓRIO */}
@@ -3358,6 +2431,157 @@ export const CompaniesView: React.FC<CompaniesViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* MODAL DE CONFIRMAÇÃO: INATIVAR / REATIVAR EMPRESA */}
+      {pendingStatusToggleCompany && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
+          data-testid="company-toggle-active-modal"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isTogglingCompanyStatus) {
+              setPendingStatusToggleCompany(null);
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="company-toggle-active-title"
+            className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl"
+          >
+            <div
+              className={`h-1.5 w-full ${
+                pendingStatusToggleCompany.nextActive
+                  ? 'bg-gradient-to-r from-emerald-500 to-teal-500'
+                  : 'bg-gradient-to-r from-amber-500 to-orange-500'
+              }`}
+            />
+            <div className="p-5 space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div
+                    className={`p-2.5 rounded-xl border ${
+                      pendingStatusToggleCompany.nextActive
+                        ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                        : 'bg-amber-500/15 text-amber-400 border-amber-500/30'
+                    }`}
+                  >
+                    <Power className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 id="company-toggle-active-title" className="text-base font-bold text-white">
+                      {pendingStatusToggleCompany.nextActive ? 'Reativar empresa' : 'Inativar empresa'}
+                    </h3>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      {pendingStatusToggleCompany.nextActive
+                        ? 'Restaurar empresa para operações ativas'
+                        : 'Preserva o cadastro e todos os vínculos históricos'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPendingStatusToggleCompany(null)}
+                  disabled={isTogglingCompanyStatus}
+                  aria-label="Fechar confirmação"
+                  className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 disabled:opacity-50"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-slate-950/90 border border-slate-800 text-xs text-slate-300 space-y-2">
+                <p className="font-bold text-white">
+                  {pendingStatusToggleCompany.company.tradeName ||
+                    pendingStatusToggleCompany.company.corporateName}
+                </p>
+                {pendingStatusToggleCompany.nextActive ? (
+                  <p>
+                    Deseja reativar esta empresa? O cadastro voltará a ser exibido como ativo e os contratos vinculados passarão a seguir normalmente o cálculo de MRR conforme o status contratual.
+                  </p>
+                ) : (
+                  <p>
+                    Esta ação <strong className="text-amber-300">não exclui</strong> a empresa. Todos os contratos, clientes vinculados, equipamentos, manutenções e oportunidades do CRM permanecerão preservados no histórico, e a empresa deixará de contabilizar no MRR ativo.
+                  </p>
+                )}
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setPendingStatusToggleCompany(null)}
+                  disabled={isTogglingCompanyStatus}
+                  data-testid="company-toggle-active-cancel"
+                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition disabled:opacity-50"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmToggleCompanyActive}
+                  disabled={isTogglingCompanyStatus}
+                  data-testid="company-toggle-active-confirm"
+                  className={`px-4 py-2 rounded-xl text-white text-xs font-bold transition disabled:opacity-60 inline-flex items-center gap-1.5 ${
+                    pendingStatusToggleCompany.nextActive
+                      ? 'bg-emerald-600 hover:bg-emerald-500 shadow-lg shadow-emerald-600/25'
+                      : 'bg-amber-600 hover:bg-amber-500 shadow-lg shadow-amber-600/25'
+                  }`}
+                >
+                  <Power className="w-3.5 h-3.5" />
+                  <span>
+                    {isTogglingCompanyStatus
+                      ? 'Salvando...'
+                      : pendingStatusToggleCompany.nextActive
+                      ? 'Reativar empresa'
+                      : 'Inativar empresa'}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAIS DE CONTRATOS CORPORATIVOS */}
+      <ContractDetailModal
+        contract={selectedContract}
+        onClose={() => setSelectedContractId(null)}
+        onEditContract={(ctr) => handleOpenContractModal(ctr)}
+        onOpenAdjustModal={(ctr) => setAdjustingContractId(ctr.id)}
+        onOpenStatusModal={(ctr) => setStatusChangingContractId(ctr.id)}
+        onDeleteContract={handleDeleteContract}
+        onOpenCompanyDetail={(companyId) => {
+          resetTabFilters('empresas');
+          setActiveTab('empresas');
+          setSelectedCompanyId(companyId);
+        }}
+      />
+
+      <ContractFormModal
+        isOpen={isContractModalOpen}
+        editingContract={editingContract}
+        companies={companies}
+        plans={plans}
+        defaultCompanyId={contractDefaultCompanyId}
+        onClose={() => {
+          setIsContractModalOpen(false);
+          setEditingContract(null);
+          setContractDefaultCompanyId(undefined);
+        }}
+        onSaved={handleContractSaved}
+      />
+
+      <ContractAdjustModal
+        contract={adjustingContract}
+        onClose={() => setAdjustingContractId(null)}
+        onAdjusted={(ctr) => handleContractUpdatedFromAction(ctr, 'Reajuste de contrato')}
+      />
+
+      <ContractStatusModal
+        contract={statusChangingContract}
+        onClose={() => setStatusChangingContractId(null)}
+        onStatusUpdated={(ctr) => handleContractUpdatedFromAction(ctr, 'Transição de status')}
+      />
 
       {/* MODAL DE SENHA DO ADMINISTRADOR PARA EXCLUSÕES */}
       <AdminPasswordModal {...adminModalProps} />

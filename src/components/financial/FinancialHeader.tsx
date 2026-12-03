@@ -4,6 +4,7 @@ import {
   LayoutDashboard,
   Receipt,
   Clock,
+  DollarSign,
   Repeat,
   FileText,
   Plus,
@@ -12,7 +13,13 @@ import {
   AlertTriangle
 } from 'lucide-react';
 
-export type FinancialTab = 'visao_geral' | 'despesas' | 'contas_pagar' | 'recorrentes' | 'relatorios';
+export type FinancialTab =
+  | 'visao_geral'
+  | 'despesas'
+  | 'contas_pagar'
+  | 'contas_receber'
+  | 'recorrentes'
+  | 'relatorios';
 
 interface FinancialHeaderProps {
   currentTab: FinancialTab;
@@ -118,6 +125,19 @@ export const FinancialHeader: React.FC<FinancialHeaderProps> = ({
               {overdueCount}
             </span>
           )}
+        </button>
+
+        {/* Contas a Receber */}
+        <button
+          onClick={() => onSelectTab('contas_receber')}
+          className={`px-3.5 py-2 text-xs font-semibold rounded-xl whitespace-nowrap transition-all flex items-center gap-2 ${
+            currentTab === 'contas_receber'
+              ? 'bg-blue-600 text-white shadow-sm shadow-blue-500/20'
+              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+          }`}
+        >
+          <DollarSign className="w-3.5 h-3.5" />
+          Contas a Receber
         </button>
 
         {/* Recorrentes */}

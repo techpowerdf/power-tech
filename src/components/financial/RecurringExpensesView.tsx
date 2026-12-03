@@ -13,10 +13,18 @@ import {
   ArrowRight,
   Clock
 } from 'lucide-react';
-import { RecurringExpenseRule, RecurringFrequency, StoreSettings } from '../../types';
+import { ExpenseCategory, RecurringExpenseRule, RecurringFrequency, StoreSettings } from '../../types';
 import { DEFAULT_EXPENSE_CATEGORIES, resolveCategoryIcon } from '../../views/ExpensesView';
 import { api } from '../../services/api';
 import { COST_CENTERS } from './ExpenseModal';
+import { getCurrentYearMonthLocal, getTodayIsoDateLocal } from '../../utils/receivableHelpers';
+
+type LegacyCompatibleRecurringRule = RecurringExpenseRule & { expectedAmount?: number };
+
+function resolveRecurringRuleAmount(rule: LegacyCompatibleRecurringRule): number {
+  const value = rule.amount ?? rule.expectedAmount ?? 0;
+  return Number.isFinite(Number(value)) ? Number(value) : 0;
+}
 
 interface RecurringExpensesViewProps {
   storeSettings?: StoreSettings;
@@ -45,7 +53,7 @@ export const RecurringExpensesView: React.FC<RecurringExpensesViewProps> = ({
   const [paymentMethod, setPaymentMethod] = useState<string>('BOLETO');
 
   // Generation state
-  const currentMonthStr = new Date().toISOString().substring(0, 7);
+  const currentMonthStr = getCurrentYearMonthLocal();
   const [targetMonth, setTargetMonth] = useState<string>(currentMonthStr);
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
   const [generationFeedback, setGenerationFeedback] = useState<{ type: 'success' | 'info' | 'error'; message: string } | null>(null);
@@ -78,15 +86,17 @@ export const RecurringExpensesView: React.FC<RecurringExpensesViewProps> = ({
     const newRule: RecurringExpenseRule = {
       id: `rule-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
       description: description.trim(),
-      category: category as any,
+      amount: parsedAmount,
+      category: category as ExpenseCategory,
       subcategory: subcategory.trim() || undefined,
-      expectedAmount: parsedAmount,
       dueDay: Number(dueDay) || 10,
       frequency,
+      startDate: getTodayIsoDateLocal(),
       supplierName: supplierName.trim() || undefined,
       costCenter: costCenter || 'LOJA',
       paymentMethod,
-      active: true
+      active: true,
+      createdAt: new Date().toISOString()
     };
 
     const updated = [...recurringRules, newRule];
@@ -129,7 +139,7 @@ export const RecurringExpensesView: React.FC<RecurringExpensesViewProps> = ({
 
   const totalMonthlyCommitment = recurringRules
     .filter((r) => r.active)
-    .reduce((acc, curr) => acc + (curr.expectedAmount || 0), 0);
+    .reduce((acc, curr) => acc + resolveRecurringRuleAmount(curr), 0);
 
   return (
     <div className="space-y-5 animate-in fade-in duration-200">
@@ -300,7 +310,7 @@ export const RecurringExpensesView: React.FC<RecurringExpensesViewProps> = ({
                   <div className="text-right">
                     <span className="text-[10px] text-slate-400 block">Valor Previsto</span>
                     <strong className="text-sm font-black text-slate-900 dark:text-white">
-                      {hideValues ? '••••••' : `R$ ${Number(rule.expectedAmount || 0).toFixed(2)}`}
+                      {hideValues ? '••••••' : `R$ ${resolveRecurringRuleAmount(rule).toFixed(2)}`}
                     </strong>
                   </div>
                 </div>

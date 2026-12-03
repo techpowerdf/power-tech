@@ -34,7 +34,15 @@ import {
   ExternalLink,
   ChevronRight
 } from 'lucide-react';
-import { Expense, ExpenseCategory, ExpenseCategoryDef, Seller, StoreSettings, RecurringExpenseRule } from '../types';
+import {
+  AuthUser,
+  Expense,
+  ExpenseCategory,
+  ExpenseCategoryDef,
+  Seller,
+  StoreSettings,
+  RecurringExpenseRule
+} from '../types';
 import {
   ReportPeriod,
   UNASSIGNED_SELLER_KEY,
@@ -49,6 +57,7 @@ import { api } from '../services/api';
 import { FinancialHeader, FinancialTab } from '../components/financial/FinancialHeader';
 import { FinancialDashboardView } from '../components/financial/FinancialDashboardView';
 import { AccountsPayableView } from '../components/financial/AccountsPayableView';
+import { AccountsReceivableView } from '../components/financial/AccountsReceivableView';
 import { RecurringExpensesView } from '../components/financial/RecurringExpensesView';
 import { FinancialReportsView } from '../components/financial/FinancialReportsView';
 import { ExpenseModal } from '../components/financial/ExpenseModal';
@@ -185,6 +194,7 @@ interface ExpensesViewProps {
   expenses: Expense[];
   sellers: Seller[];
   storeSettings?: StoreSettings;
+  currentUser?: AuthUser | null;
   onSaveExpense: (expense: Partial<Expense>) => Promise<void>;
   onDeleteExpense: (id: string, adminPassword?: string) => Promise<void>;
   onSaveSettings?: (settings: Partial<StoreSettings>) => Promise<void>;
@@ -200,6 +210,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   expenses = [],
   sellers = [],
   storeSettings,
+  currentUser,
   onSaveExpense,
   onDeleteExpense,
   onSaveSettings,
@@ -211,7 +222,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   onResetCreateTrigger
 }) => {
   const now = useMemo(() => new Date(), []);
-  const todayStr = useMemo(() => now.toISOString().substring(0, 10), [now]);
+  const todayStr = useMemo(() => getLocalDateStr(now), [now]);
 
   // Navegação Interna: 5 áreas do Módulo Financeiro
   const [currentTab, setCurrentTab] = useState<FinancialTab>('visao_geral');
@@ -230,7 +241,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [categoryFilter, setCategoryFilter] = useState<string>('todas');
   const [sellerFilter, setSellerFilter] = useState<string>('todos');
-  const [periodFilter, setPeriodFilter] = useState<string>(() => now.toISOString().substring(0, 7));
+  const [periodFilter, setPeriodFilter] = useState<string>(() => getLocalMonthStr(now));
 
   // Disparo externo de criação de despesa (ex: atalho global)
   useEffect(() => {
@@ -263,13 +274,15 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
 
   // Handler para Excluir Despesa com Senha do Administrador
   const handleDeleteExpense = (exp: Expense) => {
-    requestAdminConfirmation(
-      `Confirma a exclusão definitiva da despesa "${exp.description}" no valor de R$ ${Number(exp.amount || 0).toFixed(2)}?`,
-      async (adminPassword) => {
+    requestAdminConfirmation({
+      title: 'Excluir Despesa',
+      itemDescription: `Confirma a exclusão definitiva da despesa "${exp.description}" no valor de R$ ${Number(exp.amount || 0).toFixed(2)}?`,
+      actionType: 'delete',
+      onConfirm: async (adminPassword) => {
         await onDeleteExpense(exp.id, adminPassword);
         if (onReloadData) await onReloadData();
       }
-    );
+    });
   };
 
   // Handler para Baixa de Pagamento via Modal Compacto
@@ -585,6 +598,10 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
           onDeleteExpense={handleDeleteExpense}
           hideValues={hideRevenue}
         />
+      )}
+
+      {currentTab === 'contas_receber' && (
+        <AccountsReceivableView currentUser={currentUser} hideValues={hideRevenue} />
       )}
 
       {currentTab === 'recorrentes' && (

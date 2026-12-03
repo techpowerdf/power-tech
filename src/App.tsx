@@ -19,7 +19,8 @@ import {
   FontSizeFooter,
   AuthUser,
   Seller,
-  Expense
+  Expense,
+  DreContractFinancialEvent
 } from './types';
 import { Sidebar, NavTab } from './components/Sidebar';
 import { Header } from './components/Header';
@@ -59,6 +60,7 @@ export const App: React.FC = () => {
   const [quotes, setQuotes] = useState<Quote[]>([]);
   const [sellers, setSellers] = useState<Seller[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [contractReceivableEvents, setContractReceivableEvents] = useState<DreContractFinancialEvent[]>([]);
   const [fiscalInvoices, setFiscalInvoices] = useState<FiscalInvoice[]>([]);
   const [fiscalConfig, setFiscalConfig] = useState<FiscalConfig | null>(null);
   const [backupSettings, setBackupSettings] = useState<BackupSettings | null>(null);
@@ -140,10 +142,29 @@ export const App: React.FC = () => {
   };
 
   // Load all initial data
-  const loadAllData = async () => {
+  const canAccessExpensesForUser = (user?: AuthUser | null): boolean => {
+    if (!user) return false;
+    if (user.role === 'admin' || !user.permissions) return true;
+    return user.permissions.expenses !== false;
+  };
+
+  const canAccessReportsForUser = (user?: AuthUser | null): boolean => {
+    if (!user) return false;
+    if (user.role === 'admin' || !user.permissions) return true;
+    return user.permissions.reports !== false;
+  };
+
+  const canReadDreContractsForUser = (user?: AuthUser | null): boolean => {
+    if (!user) return false;
+    if (user.role === 'admin' || !user.permissions) return true;
+    return user.permissions.reports !== false || user.permissions.expenses !== false;
+  };
+
+  const loadAllData = async (userOverride?: AuthUser | null) => {
     try {
       setLoading(true);
       setError(null);
+      const effectiveUser = userOverride !== undefined ? userOverride : currentUser;
 
       const [
         dashRes,
@@ -158,7 +179,8 @@ export const App: React.FC = () => {
         bkpRes,
         settingsRes,
         sellersRes,
-        expensesRes
+        expensesRes,
+        contractEventsRes
       ] = await Promise.all([
         api.getDashboard(),
         api.getWorkOrders(),
@@ -172,7 +194,12 @@ export const App: React.FC = () => {
         api.getBackupInfo(),
         api.getSettings(),
         api.getSellers().catch(() => []),
-        api.getExpenses().catch(() => [])
+        canAccessExpensesForUser(effectiveUser)
+          ? api.getExpenses().catch(() => [])
+          : Promise.resolve([]),
+        canReadDreContractsForUser(effectiveUser)
+          ? api.getReportContractReceivables().then((res) => res.events || []).catch(() => [])
+          : Promise.resolve([])
       ]);
 
       setDashboardData(dashRes);
@@ -184,6 +211,7 @@ export const App: React.FC = () => {
       setQuotes(quotesRes);
       setSellers(sellersRes || []);
       setExpenses(expensesRes || []);
+      setContractReceivableEvents(contractEventsRes || []);
       setFiscalInvoices(fiscInvRes);
       setFiscalConfig(fiscConfRes);
       setBackupSettings(bkpRes.settings);
@@ -215,7 +243,7 @@ export const App: React.FC = () => {
       api.getMe()
         .then((res) => {
           setCurrentUser(res.user);
-          return loadAllData();
+          return loadAllData(res.user);
         })
         .catch((err) => {
           console.warn('Sessão expirada ou não autenticada:', err);
@@ -244,7 +272,28 @@ export const App: React.FC = () => {
     setQuotes([]);
     setSellers([]);
     setExpenses([]);
+    setContractReceivableEvents([]);
   };
+
+  // Atualiza indicadores ao retornar ao Painel Geral ou à DRE após baixas/estornos em Contas a Receber
+  useEffect(() => {
+    if (!currentUser) return;
+    if (currentTab === 'dashboard') {
+      api.getDashboard().then(setDashboardData).catch(() => {});
+    } else if (currentTab === 'relatorios') {
+      const canReadDreContracts =
+        currentUser.role === 'admin' ||
+        !currentUser.permissions ||
+        currentUser.permissions.reports !== false ||
+        currentUser.permissions.expenses !== false;
+      if (canReadDreContracts) {
+        api
+          .getReportContractReceivables()
+          .then((res) => setContractReceivableEvents(res.events || []))
+          .catch(() => {});
+      }
+    }
+  }, [currentTab, currentUser]);
 
   // Redirecionamento automático caso o operador logado não possua permissão na aba atual
   useEffect(() => {
@@ -259,6 +308,7 @@ export const App: React.FC = () => {
         case 'produtos': return perms.inventory !== false;
         case 'servicos': return perms.services !== false;
         case 'clientes': return perms.customers !== false;
+        case 'empresas': return perms.companies !== false;
         case 'despesas': return perms.expenses !== false;
         case 'relatorios': return perms.reports !== false;
         case 'fiscal': return perms.fiscal !== false;
@@ -277,6 +327,7 @@ export const App: React.FC = () => {
         'produtos',
         'servicos',
         'clientes',
+        'empresas',
         'despesas',
         'relatorios',
         'fiscal',
@@ -490,6 +541,7 @@ export const App: React.FC = () => {
   };
 
   const handleQuickNewExpense = () => {
+    if (!canAccessExpensesForUser(currentUser)) return;
     setCurrentTab('despesas');
     setOpenCreateExpenseTrigger((prev) => prev + 1);
   };
@@ -514,7 +566,7 @@ export const App: React.FC = () => {
         storeName={storeSettings?.tradeName || 'Power Tech'}
         onLoginSuccess={(user) => {
           setCurrentUser(user);
-          loadAllData();
+          loadAllData(user);
         }}
       />
     );
@@ -623,7 +675,9 @@ export const App: React.FC = () => {
               onNewOS={handleQuickNewOS}
               onNewSale={() => setCurrentTab('pdv')}
               onNewQuote={() => setCurrentTab('orcamentos')}
-              onNewExpense={handleQuickNewExpense}
+              onNewExpense={canAccessExpensesForUser(currentUser) ? handleQuickNewExpense : undefined}
+              canViewExpenses={canAccessExpensesForUser(currentUser)}
+              canViewReports={canAccessReportsForUser(currentUser)}
               onQuickBackup={handleQuickBackup}
               onPrintOS={(os) => setPrintModalData({ type: 'os', data: os })}
               onPrintSale={(sale) => setPrintModalData({ type: 'sale', data: sale })}
@@ -733,7 +787,8 @@ export const App: React.FC = () => {
             />
           )}
 
-          {currentTab === 'empresas' && (
+          {currentTab === 'empresas' &&
+            (currentUser?.role === 'admin' || currentUser?.permissions?.companies !== false) && (
             <CompaniesView
               storeSettings={storeSettings || undefined}
               onNavigateToOS={(companyName) => {
@@ -747,6 +802,7 @@ export const App: React.FC = () => {
               expenses={expenses}
               sellers={sellers}
               storeSettings={storeSettings || undefined}
+              currentUser={currentUser}
               onSaveExpense={handleSaveExpense}
               onDeleteExpense={handleDeleteExpense}
               onSaveSettings={handleSaveSettings}
@@ -765,6 +821,7 @@ export const App: React.FC = () => {
               workOrders={workOrders}
               sellers={sellers}
               expenses={expenses}
+              contractEvents={contractReceivableEvents}
               products={products}
               services={services}
               storeSettings={storeSettings || undefined}

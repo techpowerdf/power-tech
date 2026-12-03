@@ -16,6 +16,19 @@ import {
 } from 'lucide-react';
 import { Expense } from '../../types';
 import { DEFAULT_EXPENSE_CATEGORIES } from '../../views/ExpensesView';
+import { getTodayIsoDateLocal } from '../../utils/receivableHelpers';
+
+function shiftYearMonthKey(yearMonthKey: string, deltaMonths: number): { key: string; year: number; month1Based: number } {
+  const [y, m] = yearMonthKey.split('-').map(Number);
+  const total = y * 12 + (m - 1) + deltaMonths;
+  const targetYear = Math.floor(total / 12);
+  const targetMonth = (total % 12) + 1;
+  return {
+    key: `${String(targetYear).padStart(4, '0')}-${String(targetMonth).padStart(2, '0')}`,
+    year: targetYear,
+    month1Based: targetMonth
+  };
+}
 
 interface FinancialDashboardViewProps {
   expenses: Expense[];
@@ -30,12 +43,11 @@ export const FinancialDashboardView: React.FC<FinancialDashboardViewProps> = ({
 }) => {
   const [selectedPeriodMonths, setSelectedPeriodMonths] = useState<6 | 12>(6);
   const now = useMemo(() => new Date(), []);
-  const currentMonthKey = useMemo(() => now.toISOString().substring(0, 7), [now]);
-  const todayStr = useMemo(() => now.toISOString().substring(0, 10), [now]);
+  const todayStr = useMemo(() => getTodayIsoDateLocal(now), [now]);
+  const currentMonthKey = useMemo(() => todayStr.substring(0, 7), [todayStr]);
 
   // Mês anterior para comparativo
-  const prevMonthDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-  const prevMonthKey = prevMonthDate.toISOString().substring(0, 7);
+  const prevMonthKey = useMemo(() => shiftYearMonthKey(currentMonthKey, -1).key, [currentMonthKey]);
 
   // 1. Cálculos de KPIs do Mês Atual
   const kpis = useMemo(() => {
@@ -74,8 +86,7 @@ export const FinancialDashboardView: React.FC<FinancialDashboardViewProps> = ({
     // Média dos últimos 6 meses
     const last6MonthsTotals: Record<string, number> = {};
     for (let i = 0; i < 6; i++) {
-      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      const k = d.toISOString().substring(0, 7);
+      const k = shiftYearMonthKey(currentMonthKey, -i).key;
       last6MonthsTotals[k] = 0;
     }
     expenses.forEach((e) => {
@@ -97,7 +108,7 @@ export const FinancialDashboardView: React.FC<FinancialDashboardViewProps> = ({
       percentChange,
       prevTotal
     };
-  }, [expenses, currentMonthKey, prevMonthKey, todayStr, now]);
+  }, [expenses, currentMonthKey, prevMonthKey, todayStr]);
 
   // 2. Gráfico A: Evolução Mensal (Últimos 6 ou 12 meses)
   const monthlyEvolution = useMemo(() => {
@@ -112,9 +123,9 @@ export const FinancialDashboardView: React.FC<FinancialDashboardViewProps> = ({
     const monthNames = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
 
     for (let i = selectedPeriodMonths - 1; i >= 0; i--) {
-      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      const k = d.toISOString().substring(0, 7);
-      const label = `${monthNames[d.getMonth()]}/${String(d.getFullYear()).slice(-2)}`;
+      const shifted = shiftYearMonthKey(currentMonthKey, -i);
+      const k = shifted.key;
+      const label = `${monthNames[shifted.month1Based - 1]}/${String(shifted.year).slice(-2)}`;
 
       let paid = 0;
       let pending = 0;

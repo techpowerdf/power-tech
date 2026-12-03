@@ -22,7 +22,7 @@ import {
   Plus
 } from 'lucide-react';
 import { Customer, WorkOrder, Sale, StoreSettings } from '../types';
-import { formatCNPJ, cleanDigits } from '../services/cnpj';
+import { formatCNPJ, cleanDigits, cleanCnpj, isCnpjLike } from '../services/cnpj';
 
 interface CustomerHistoryModalProps {
   isOpen: boolean;
@@ -81,7 +81,8 @@ export const CustomerHistoryModal: React.FC<CustomerHistoryModalProps> = ({
   // Filtragem estrita e inteligente de OS e Vendas deste cliente
   const customerWorkOrders = useMemo(() => {
     if (!customer) return [];
-    const cleanDoc = cleanDigits(customer.document);
+    const docIsCnpj = isCnpjLike(customer.document);
+    const cleanDoc = docIsCnpj ? cleanCnpj(customer.document) : cleanDigits(customer.document);
     const cleanP = cleanDigits(customer.phone);
     const cleanW = cleanDigits(customer.whatsapp);
     const normName = normalize(customer.name);
@@ -89,7 +90,8 @@ export const CustomerHistoryModal: React.FC<CustomerHistoryModalProps> = ({
     return workOrders
       .filter((o) => {
         if (o.customerId && o.customerId === customer.id) return true;
-        if (cleanDoc && cleanDoc.length >= 11 && cleanDigits(o.customerCpf) === cleanDoc) return true;
+        const oDoc = docIsCnpj ? cleanCnpj(o.customerCpf) : cleanDigits(o.customerCpf);
+        if (cleanDoc && cleanDoc.length >= 11 && oDoc === cleanDoc) return true;
         const oPhone = cleanDigits(o.customerPhone);
         if (oPhone && oPhone.length >= 8) {
           if (cleanP && (cleanP === oPhone || cleanP.endsWith(oPhone) || oPhone.endsWith(cleanP))) return true;
@@ -104,7 +106,8 @@ export const CustomerHistoryModal: React.FC<CustomerHistoryModalProps> = ({
 
   const customerSales = useMemo(() => {
     if (!customer) return [];
-    const cleanDoc = cleanDigits(customer.document);
+    const docIsCnpj = isCnpjLike(customer.document);
+    const cleanDoc = docIsCnpj ? cleanCnpj(customer.document) : cleanDigits(customer.document);
     const cleanP = cleanDigits(customer.phone);
     const cleanW = cleanDigits(customer.whatsapp);
     const normName = normalize(customer.name);
@@ -112,7 +115,8 @@ export const CustomerHistoryModal: React.FC<CustomerHistoryModalProps> = ({
     return sales
       .filter((s) => {
         if (s.customerId && s.customerId === customer.id) return true;
-        if (cleanDoc && cleanDoc.length >= 11 && cleanDigits(s.customerCpf) === cleanDoc) return true;
+        const sDoc = docIsCnpj ? cleanCnpj(s.customerCpf) : cleanDigits(s.customerCpf);
+        if (cleanDoc && cleanDoc.length >= 11 && sDoc === cleanDoc) return true;
         const sPhone = cleanDigits(s.customerPhone);
         if (sPhone && sPhone.length >= 8) {
           if (cleanP && (cleanP === sPhone || cleanP.endsWith(sPhone) || sPhone.endsWith(cleanP))) return true;
@@ -203,7 +207,7 @@ export const CustomerHistoryModal: React.FC<CustomerHistoryModalProps> = ({
 
   if (!isOpen || !customer) return null;
 
-  const isCompany = cleanDigits(customer.document).length === 14 || Boolean(customer.tradeName) || Boolean(customer.cnae);
+  const isCompany = isCnpjLike(customer.document) || Boolean(customer.tradeName) || Boolean(customer.cnae);
 
   const getStatusColor = (status: string) => {
     switch (status) {
@@ -319,7 +323,7 @@ export const CustomerHistoryModal: React.FC<CustomerHistoryModalProps> = ({
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400 mt-1.5 font-medium">
                 {customer.document && (
                   <span className="font-mono text-slate-300">
-                    DOC: {cleanDigits(customer.document).length === 14 ? formatCNPJ(customer.document) : customer.document}
+                    DOC: {isCnpjLike(customer.document) ? formatCNPJ(customer.document) : customer.document}
                   </span>
                 )}
                 {(customer.phone || customer.whatsapp) && (

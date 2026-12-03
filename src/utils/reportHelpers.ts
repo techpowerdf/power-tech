@@ -1,22 +1,50 @@
-import { Sale, WorkOrder, Seller, Product, ServiceItem, Expense } from '../types';
+import {
+  Sale,
+  WorkOrder,
+  Seller,
+  Product,
+  ServiceItem,
+  Expense,
+  DreContractFinancialEvent,
+  DreContractReceivablesSummary
+} from '../types';
+import {
+  BUSINESS_TIMEZONE,
+  getBrasiliaIsoDate,
+  resolveBrasiliaDateOnly
+} from './contractHelpers';
+import { fromCents, toCents } from './receivableHelpers';
 
 export type ReportPeriod = 'diario' | 'semanal' | 'mensal' | 'anual';
 
 export const UNASSIGNED_SELLER_KEY = '__SEM_VENDEDOR__';
 
-/** Formata objeto Date para YYYY-MM-DD no fuso horário local. */
+export { BUSINESS_TIMEZONE };
+
+/** Formata objeto Date para YYYY-MM-DD no fuso horário de Brasília (America/Sao_Paulo). */
 export function getLocalDateStr(d: Date): string {
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+  return getBrasiliaIsoDate(d);
 }
 
-/** Formata objeto Date para YYYY-MM no fuso horário local. */
+/** Formata objeto Date para YYYY-MM no fuso horário de Brasília (America/Sao_Paulo). */
 export function getLocalMonthStr(d: Date): string {
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  return `${year}-${month}`;
+  return getBrasiliaIsoDate(d).slice(0, 7);
+}
+
+/** Formata objeto Date para YYYY no fuso horário de Brasília (America/Sao_Paulo). */
+export function getLocalYearStr(d: Date): string {
+  return getBrasiliaIsoDate(d).slice(0, 4);
+}
+
+function addDaysIsoCalendar(dateIso: string, deltaDays: number): string {
+  const parts = dateIso.split('-').map(Number);
+  const dt = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + deltaDays));
+  return dt.toISOString().slice(0, 10);
+}
+
+/** Resolve string de data para data civil YYYY-MM-DD em Brasília (preservando YYYY-MM-DD pura). */
+export function resolveReportDateIso(dateStr?: string): string | null {
+  return resolveBrasiliaDateOnly(dateStr) || null;
 }
 
 /** Retorna a data de referência efetiva para faturamento de uma Ordem de Serviço. */
@@ -24,7 +52,26 @@ export function getWorkOrderEffectiveDate(os: WorkOrder): string | undefined {
   return os.deliveredDate || os.completionDate || os.entryDate || os.createdAt;
 }
 
-/** Verifica se uma data ISO/string pertence ao período de relatório selecionado. */
+/**
+ * Converte string de data preservando data de calendário YYYY-MM-DD sem deslocamento UTC.
+ */
+export function parseReportDateLocal(dateStr?: string): Date | null {
+  if (!dateStr || typeof dateStr !== 'string') return null;
+  const trimmed = dateStr.trim();
+  const dateOnlyMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (dateOnlyMatch) {
+    const year = Number(dateOnlyMatch[1]);
+    const month = Number(dateOnlyMatch[2]) - 1;
+    const day = Number(dateOnlyMatch[3]);
+    // Meio-dia em Brasília (15:00Z) para ordenação estável independentemente do fuso da máquina
+    const brasiliaNoon = new Date(Date.UTC(year, month, day, 15, 0, 0, 0));
+    return Number.isNaN(brasiliaNoon.getTime()) ? null : brasiliaNoon;
+  }
+  const parsed = new Date(trimmed);
+  return isNaN(parsed.getTime()) ? null : parsed;
+}
+
+/** Verifica se uma data ISO/string pertence ao período de relatório selecionado no calendário de Brasília. */
 export function isDateInPeriod(
   dateStr: string | undefined,
   period: ReportPeriod,
@@ -32,36 +79,102 @@ export function isDateInPeriod(
     selectedDate?: string;   // YYYY-MM-DD (para diário)
     selectedMonth?: string;  // YYYY-MM (para mensal)
     selectedYear?: string;   // YYYY (para anual)
+    now?: Date;              // referência opcional para testes determinísticos
   } = {}
 ): boolean {
-  if (!dateStr) return false;
-  const parsed = new Date(dateStr);
-  if (isNaN(parsed.getTime())) return false;
+  const itemIso = resolveReportDateIso(dateStr);
+  if (!itemIso) return false;
 
-  const now = new Date();
+  const now = options.now || new Date();
+  const todayIso = getLocalDateStr(now);
 
   if (period === 'diario') {
-    const targetDay = options.selectedDate || getLocalDateStr(now);
-    return getLocalDateStr(parsed) === targetDay;
+    const targetDay = options.selectedDate || todayIso;
+    return itemIso === targetDay;
   }
 
   if (period === 'semanal') {
-    const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
-    const startSevenDays = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6, 0, 0, 0, 0);
-    return parsed >= startSevenDays && parsed <= endOfToday;
+    const startSevenDaysIso = addDaysIsoCalendar(todayIso, -6);
+    return itemIso >= startSevenDaysIso && itemIso <= todayIso;
   }
 
   if (period === 'mensal') {
-    const targetMonth = options.selectedMonth || getLocalMonthStr(now);
-    return getLocalMonthStr(parsed) === targetMonth;
+    const targetMonth = options.selectedMonth || todayIso.slice(0, 7);
+    return itemIso.slice(0, 7) === targetMonth;
   }
 
   if (period === 'anual') {
-    const targetYear = options.selectedYear || String(now.getFullYear());
-    return String(parsed.getFullYear()) === targetYear;
+    const targetYear = options.selectedYear || todayIso.slice(0, 4);
+    return itemIso.slice(0, 4) === targetYear;
   }
 
   return true;
+}
+
+/** Deduplica e filtra eventos financeiros realizados de contratos por período na DRE. */
+export function filterContractReceivableEventsInPeriod(
+  events: DreContractFinancialEvent[] = [],
+  period: ReportPeriod,
+  options: {
+    selectedDate?: string;
+    selectedMonth?: string;
+    selectedYear?: string;
+    now?: Date;
+  } = {}
+): DreContractFinancialEvent[] {
+  const seenIds = new Set<string>();
+  const result: DreContractFinancialEvent[] = [];
+
+  for (const evt of events || []) {
+    if (!evt || !evt.effectiveDate) continue;
+    if (evt.eventId) {
+      if (seenIds.has(evt.eventId)) continue;
+      seenIds.add(evt.eventId);
+    }
+    if (!isDateInPeriod(evt.effectiveDate, period, options)) continue;
+    result.push(evt);
+  }
+
+  return result;
+}
+
+/** Consolida recebimentos (+), estornos (-) e saldo líquido de eventos contratuais em centavos inteiros. */
+export function summarizeContractReceivableEvents(
+  events: DreContractFinancialEvent[] = []
+): DreContractReceivablesSummary {
+  const seenIds = new Set<string>();
+  let receiptsCents = 0;
+  let reversalsCents = 0;
+  let receiptsCount = 0;
+  let reversalsCount = 0;
+  let eventsCount = 0;
+
+  for (const evt of events || []) {
+    if (!evt) continue;
+    if (evt.eventId) {
+      if (seenIds.has(evt.eventId)) continue;
+      seenIds.add(evt.eventId);
+    }
+    const amtCents = toCents(evt.amount);
+    if (evt.eventType === 'recebimento' && amtCents > 0) {
+      receiptsCents += amtCents;
+      receiptsCount += 1;
+      eventsCount += 1;
+    } else if (evt.eventType === 'estorno' && amtCents < 0) {
+      reversalsCents += Math.abs(amtCents);
+      reversalsCount += 1;
+      eventsCount += 1;
+    }
+  }
+
+  return {
+    receiptsCount,
+    receiptsTotal: fromCents(receiptsCents),
+    reversalsCount,
+    reversalsTotal: fromCents(reversalsCents),
+    netRealizedTotal: fromCents(receiptsCents - reversalsCents),
+    eventsCount
+  };
 }
 
 const normText = (val?: string) => (val || '').trim().toUpperCase();

@@ -30,6 +30,7 @@ import {
 } from '../../types';
 import { DEFAULT_EXPENSE_CATEGORIES, PAYMENT_METHODS, resolveCategoryIcon } from '../../views/ExpensesView';
 import { api } from '../../services/api';
+import { getTodayIsoDateLocal } from '../../utils/receivableHelpers';
 
 export function computeInstallmentDueDate(baseDateStr: string, installmentIndex: number): string {
   if (installmentIndex === 0) return baseDateStr;
@@ -40,7 +41,7 @@ export function computeInstallmentDueDate(baseDateStr: string, installmentIndex:
   const totalMonths = baseYear * 12 + (baseMonth - 1) + installmentIndex;
   const targetYear = Math.floor(totalMonths / 12);
   const targetMonth = (totalMonths % 12) + 1;
-  const maxDaysInTargetMonth = new Date(targetYear, targetMonth, 0).getDate();
+  const maxDaysInTargetMonth = new Date(Date.UTC(targetYear, targetMonth, 0)).getUTCDate();
   const targetDay = Math.min(baseDay, maxDaysInTargetMonth);
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${targetYear}-${pad(targetMonth)}-${pad(targetDay)}`;
@@ -124,7 +125,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>('');
 
-  const todayStr = useMemo(() => new Date().toISOString().substring(0, 10), []);
+  const todayStr = useMemo(() => getTodayIsoDateLocal(), []);
 
   useEffect(() => {
     if (isOpen) {
@@ -171,7 +172,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
         setFirstDueDate(todayStr);
         setCreateRecurringRule(false);
         setRecurringFrequency('mensal');
-        setRecurringDueDay(new Date().getDate());
+        setRecurringDueDay(Number(todayStr.slice(8, 10)) || 10);
       }
     }
   }, [isOpen, expense, todayStr]);

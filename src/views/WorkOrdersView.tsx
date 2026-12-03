@@ -4707,9 +4707,6 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                 workOrder={viewingOS}
                 onPhotosUpdated={(updatedPhotos) => {
                   setViewingOS((prev) => (prev ? { ...prev, photos: updatedPhotos } : null));
-                  setWorkOrders((prev) =>
-                    prev.map((o) => (o.id === viewingOS.id ? { ...o, photos: updatedPhotos } : o))
-                  );
                 }}
               />
 

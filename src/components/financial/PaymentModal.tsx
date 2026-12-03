@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { CheckCircle2, X, DollarSign, Calendar, CreditCard, FileText, AlertCircle } from 'lucide-react';
 import { Expense } from '../../types';
+import { getTodayIsoDateLocal } from '../../utils/receivableHelpers';
 
 interface PaymentModalProps {
   isOpen: boolean;
@@ -24,7 +25,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
 
   useEffect(() => {
     if (isOpen && expense) {
-      const todayStr = new Date().toISOString().substring(0, 10);
+      const todayStr = getTodayIsoDateLocal();
       setPaidDate(expense.dueDate || todayStr);
       setPaymentMethod(expense.paymentMethod || 'PIX');
       setPaidAmount(expense.amount ? String(expense.amount) : '');

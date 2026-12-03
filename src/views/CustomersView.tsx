@@ -1,7 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { Users, Plus, Search, MessageSquare, Edit, Trash2, X, Phone, Mail, MapPin, Loader2, CheckCircle, AlertCircle, Building2, History } from 'lucide-react';
 import { Customer, WorkOrder, Sale, StoreSettings } from '../types';
-import { lookupCNPJ, formatCNPJ, cleanDigits } from '../services/cnpj';
+import {
+  lookupCNPJDetailed,
+  formatCNPJ,
+  cleanDigits,
+  cleanCnpj,
+  isCnpjLike
+} from '../services/cnpj';
 import { CustomerHistoryModal } from '../components/CustomerHistoryModal';
 import { AdminPasswordModal, useAdminPasswordModal } from '../components/AdminPasswordModal';
 
@@ -75,18 +81,19 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isModalOpen]);
 
-  const isCnpjMode = cleanDigits(document).length === 14 || Boolean(tradeName) || Boolean(cnae);
+  const isCnpjMode = isCnpjLike(document) || Boolean(tradeName) || Boolean(cnae);
 
   const performCnpjLookup = async (cnpjValue: string) => {
-    const clean = cleanDigits(cnpjValue);
-    if (clean.length !== 14) return;
+    const clean = cleanCnpj(cnpjValue);
+    if (!clean) return;
 
     setIsSearchingCnpj(true);
-    setCnpjFeedback({ type: 'info', message: 'Buscando todos os dados na Receita Federal...' });
+    setCnpjFeedback({ type: 'info', message: 'Validando e consultando dados do CNPJ...' });
 
     try {
-      const data = await lookupCNPJ(clean);
-      if (data && (data.name || data.razaoSocial)) {
+      const result = await lookupCNPJDetailed(clean);
+      if (result.status === 'success' && result.data && (result.data.name || result.data.razaoSocial)) {
+        const data = result.data;
         setName(data.razaoSocial || data.name);
         setTradeName(data.nomeFantasia || data.razaoSocial || data.name);
         setStateRegistration(data.stateRegistration || 'ISENTO');
@@ -114,16 +121,21 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
           type: 'success',
           message: `Dados da empresa carregados com sucesso: ${data.nomeFantasia || data.razaoSocial || data.name}`
         });
-      } else {
+      } else if (result.status === 'invalid_cnpj') {
         setCnpjFeedback({
           type: 'error',
-          message: 'CNPJ não encontrado na Receita Federal.'
+          message: result.message
+        });
+      } else {
+        setCnpjFeedback({
+          type: 'info',
+          message: result.message
         });
       }
-    } catch (e) {
+    } catch {
       setCnpjFeedback({
-        type: 'error',
-        message: 'Falha ao buscar CNPJ. Preencha manualmente.'
+        type: 'info',
+        message: 'Consulta externa indisponível no momento. Preencha os dados manualmente.'
       });
     } finally {
       setIsSearchingCnpj(false);
@@ -131,14 +143,24 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
   };
 
   const handleDocumentChange = (value: string) => {
-    const clean = cleanDigits(value);
-    if (clean.length > 11) {
-      setDocument(formatCNPJ(clean));
+    const clean = cleanCnpj(value);
+    const hasLetters = /[A-Z]/.test(clean);
+
+    if (hasLetters || cleanDigits(value).length > 11) {
+      setDocument(formatCNPJ(value));
     } else {
       setDocument(value);
     }
 
-    if (clean.length === 14) {
+    if (clean.length > 14) {
+      setCnpjFeedback({
+        type: 'error',
+        message: `CNPJ inválido: deve conter exatamente 14 caracteres (informado: ${clean.length}).`
+      });
+      return;
+    }
+
+    if (isCnpjLike(clean)) {
       performCnpjLookup(clean);
     } else {
       setCnpjFeedback(null);
@@ -250,14 +272,16 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
   };
 
   const getCustomerMetrics = (c: Customer) => {
-    const cleanDoc = cleanDigits(c.document);
+    const docIsCnpj = isCnpjLike(c.document);
+    const cleanDoc = docIsCnpj ? cleanCnpj(c.document) : cleanDigits(c.document);
     const cleanP = cleanDigits(c.phone);
     const cleanW = cleanDigits(c.whatsapp);
     const normName = (c.name || '').trim().toUpperCase();
 
     const osCount = (workOrders || []).filter((o) => {
       if (o.customerId && o.customerId === c.id) return true;
-      if (cleanDoc && cleanDoc.length >= 11 && cleanDigits(o.customerCpf) === cleanDoc) return true;
+      const oDoc = docIsCnpj ? cleanCnpj(o.customerCpf) : cleanDigits(o.customerCpf);
+      if (cleanDoc && cleanDoc.length >= 11 && oDoc === cleanDoc) return true;
       const oPhone = cleanDigits(o.customerPhone);
       if (oPhone && oPhone.length >= 8) {
         if (cleanP && (cleanP === oPhone || cleanP.endsWith(oPhone) || oPhone.endsWith(cleanP))) return true;
@@ -269,7 +293,8 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
 
     const salesCount = (sales || []).filter((s) => {
       if (s.customerId && s.customerId === c.id) return true;
-      if (cleanDoc && cleanDoc.length >= 11 && cleanDigits(s.customerCpf) === cleanDoc) return true;
+      const sDoc = docIsCnpj ? cleanCnpj(s.customerCpf) : cleanDigits(s.customerCpf);
+      if (cleanDoc && cleanDoc.length >= 11 && sDoc === cleanDoc) return true;
       const sPhone = cleanDigits(s.customerPhone);
       if (sPhone && sPhone.length >= 8) {
         if (cleanP && (cleanP === sPhone || cleanP.endsWith(sPhone) || sPhone.endsWith(cleanP))) return true;
@@ -603,7 +628,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                     {isCnpjMode ? <Building2 className="w-4 h-4" /> : <Search className="w-4 h-4" />}
                     CPF ou CNPJ do Cliente
                   </label>
-                  {cleanDigits(document).length === 14 && (
+                  {isCnpjLike(document) && (
                     <button
                       type="button"
                       onClick={() => performCnpjLookup(document)}

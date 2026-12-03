@@ -18,16 +18,30 @@ import {
   Calendar,
   CheckCircle2,
   Package,
-  Cpu
+  Cpu,
+  FileCheck2,
+  Info
 } from 'lucide-react';
-import { Sale, WorkOrder, Seller, StoreSettings, Product, ServiceItem, Expense } from '../types';
+import {
+  Sale,
+  WorkOrder,
+  Seller,
+  StoreSettings,
+  Product,
+  ServiceItem,
+  Expense,
+  DreContractFinancialEvent
+} from '../types';
 import { api } from '../services/api';
 import {
   ReportPeriod,
+  BUSINESS_TIMEZONE,
   UNASSIGNED_SELLER_KEY,
   getLocalDateStr,
   getLocalMonthStr,
+  getLocalYearStr,
   getWorkOrderEffectiveDate,
+  parseReportDateLocal,
   isDateInPeriod,
   matchesSellerFilter,
   resolveRecordSeller,
@@ -35,14 +49,23 @@ import {
   calculateSaleGross,
   calculateSaleCost,
   calculateWorkOrderGross,
-  calculateWorkOrderCost
+  calculateWorkOrderCost,
+  filterContractReceivableEventsInPeriod,
+  summarizeContractReceivableEvents
 } from '../utils/reportHelpers';
+import {
+  RECEIVABLE_PAYMENT_METHOD_LABELS,
+  formatIsoDateBr,
+  fromCents,
+  toCents
+} from '../utils/receivableHelpers';
 
 interface RevenueReportViewProps {
   sales: Sale[];
   workOrders: WorkOrder[];
   sellers: Seller[];
   expenses?: Expense[];
+  contractEvents?: DreContractFinancialEvent[];
   products?: Product[];
   services?: ServiceItem[];
   storeSettings?: StoreSettings;
@@ -55,6 +78,7 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
   workOrders,
   sellers,
   expenses = [],
+  contractEvents,
   products = [],
   services = [],
   storeSettings,
@@ -65,11 +89,32 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
   const [reportPeriod, setReportPeriod] = useState<ReportPeriod>('mensal');
   const [selectedDate, setSelectedDate] = useState<string>(() => getLocalDateStr(now));
   const [selectedMonth, setSelectedMonth] = useState<string>(() => getLocalMonthStr(now));
-  const [selectedYear, setSelectedYear] = useState<string>(() => String(now.getFullYear()));
-  const [sourceFilter, setSourceFilter] = useState<'geral' | 'vendas' | 'servicos'>('geral');
+  const [selectedYear, setSelectedYear] = useState<string>(() => getLocalYearStr(now));
+  const [sourceFilter, setSourceFilter] = useState<'geral' | 'vendas' | 'servicos' | 'contratos'>('geral');
   const [sellerFilter, setSellerFilter] = useState<string>('todos');
   const [osStatusScope, setOsStatusScope] = useState<'ativas' | 'finalizadas'>('ativas');
   const [showPrintPreview, setShowPrintPreview] = useState<boolean>(false);
+  const [fetchedContractEvents, setFetchedContractEvents] = useState<DreContractFinancialEvent[]>([]);
+
+  useEffect(() => {
+    if (contractEvents !== undefined) return;
+    let active = true;
+    api
+      .getReportContractReceivables()
+      .then((res) => {
+        if (active) {
+          setFetchedContractEvents(Array.isArray(res?.events) ? res.events : []);
+        }
+      })
+      .catch(() => {
+        if (active) setFetchedContractEvents([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [contractEvents]);
+
+  const resolvedContractEvents = contractEvents !== undefined ? contractEvents : fetchedContractEvents;
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -88,7 +133,7 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
 
   // Vendas e OS dentro do período selecionado (antes do filtro de vendedor, para o ranking completo por vendedor)
   const salesInPeriod = useMemo(() => {
-    if (sourceFilter === 'servicos') return [];
+    if (sourceFilter === 'servicos' || sourceFilter === 'contratos') return [];
     return sales.filter((s) => {
       if (s.status === 'cancelada') return false;
       return isDateInPeriod(s.createdAt, reportPeriod, periodOptions);
@@ -96,7 +141,7 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
   }, [sales, sourceFilter, reportPeriod, periodOptions]);
 
   const workOrdersInPeriod = useMemo(() => {
-    if (sourceFilter === 'vendas') return [];
+    if (sourceFilter === 'vendas' || sourceFilter === 'contratos') return [];
     return workOrders.filter((os) => {
       if (os.status === 'cancelada') return false;
       if (osStatusScope === 'finalizadas' && os.status !== 'concluida' && os.status !== 'entregue') {
@@ -106,6 +151,18 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
       return isDateInPeriod(dateStr, reportPeriod, periodOptions);
     });
   }, [workOrders, sourceFilter, osStatusScope, reportPeriod, periodOptions]);
+
+  // Recebimentos e estornos realizados de contratos no período (pela data efetiva do evento financeiro)
+  const contractEventsInPeriod = useMemo(() => {
+    if (sourceFilter === 'vendas' || sourceFilter === 'servicos') return [];
+    return filterContractReceivableEventsInPeriod(resolvedContractEvents, reportPeriod, periodOptions);
+  }, [resolvedContractEvents, sourceFilter, reportPeriod, periodOptions]);
+
+  // Contratos pertencem às empresas (sem vínculo de vendedor): entram apenas quando sellerFilter === 'todos'
+  const filteredContractEvents = useMemo(() => {
+    if (sellerFilter !== 'todos') return [];
+    return contractEventsInPeriod;
+  }, [contractEventsInPeriod, sellerFilter]);
 
   // Despesas dentro do período selecionado (DRE - Regime de Caixa Realizado)
   const expensesInPeriod = useMemo(() => {
@@ -166,26 +223,34 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
     const osNet = filteredWorkOrders.reduce((acc, os) => acc + Number(os.total || 0), 0);
     const osCount = filteredWorkOrders.length;
 
-    const totalGross = salesGross + osGross;
-    const totalCost = salesCost + osCost;
-    const totalRevenue = salesNet + osNet;
-    const grossProfit = totalRevenue - totalCost;
+    const contractsSummary = summarizeContractReceivableEvents(filteredContractEvents);
+    const contractsReceiptsTotal = contractsSummary.receiptsTotal;
+    const contractsReceiptsCount = contractsSummary.receiptsCount;
+    const contractsReversalsTotal = contractsSummary.reversalsTotal;
+    const contractsReversalsCount = contractsSummary.reversalsCount;
+    const contractsNetTotal = contractsSummary.netRealizedTotal;
+    const contractsEventsCount = contractsSummary.eventsCount;
+
+    const totalGross = fromCents(toCents(salesGross) + toCents(osGross) + toCents(contractsNetTotal));
+    const totalCost = fromCents(toCents(salesCost) + toCents(osCost));
+    const totalRevenue = fromCents(toCents(salesNet) + toCents(osNet) + toCents(contractsNetTotal));
+    const grossProfit = fromCents(toCents(totalRevenue) - toCents(totalCost));
     // No DRE, deduzir do lucro líquido real apenas despesas efetivamente pagas no período
     const paidExpensesInPeriod = filteredExpenses.filter((e) => !e.status || e.status === 'pago');
     const totalExpenses = paidExpensesInPeriod.reduce((acc, e) => acc + Number(e.paidAmount !== undefined ? e.paidAmount : (e.amount || 0)), 0);
-    const netProfit = grossProfit - totalExpenses;
-    const totalDiscounts = salesDiscounts + osDiscounts;
-    const totalCount = salesCount + osCount;
+    const netProfit = fromCents(toCents(grossProfit) - toCents(totalExpenses));
+    const totalDiscounts = fromCents(toCents(salesDiscounts) + toCents(osDiscounts));
+    const totalCount = salesCount + osCount + contractsEventsCount;
     const avgTicket = totalCount > 0 ? totalRevenue / totalCount : 0;
 
     // Formas de Pagamento Consolidado
-    const byPayment: Record<string, { label: string; count: number; total: number; color: string }> = {
-      dinheiro: { label: 'Dinheiro', count: 0, total: 0, color: 'bg-emerald-500' },
-      pix: { label: 'PIX', count: 0, total: 0, color: 'bg-teal-500' },
-      debito: { label: 'Cartão Débito', count: 0, total: 0, color: 'bg-blue-500' },
-      credito: { label: 'Cartão Crédito', count: 0, total: 0, color: 'bg-indigo-500' },
-      faturado: { label: 'Faturado / A Prazo', count: 0, total: 0, color: 'bg-amber-500' },
-      outro: { label: 'A Combinar / Outros', count: 0, total: 0, color: 'bg-slate-500' }
+    const byPaymentCents: Record<string, { label: string; count: number; cents: number; color: string }> = {
+      dinheiro: { label: 'Dinheiro', count: 0, cents: 0, color: 'bg-emerald-500' },
+      pix: { label: 'PIX', count: 0, cents: 0, color: 'bg-teal-500' },
+      debito: { label: 'Cartão Débito', count: 0, cents: 0, color: 'bg-blue-500' },
+      credito: { label: 'Cartão Crédito', count: 0, cents: 0, color: 'bg-indigo-500' },
+      faturado: { label: 'Faturado / Boleto', count: 0, cents: 0, color: 'bg-amber-500' },
+      outro: { label: 'Transferência / Outros', count: 0, cents: 0, color: 'bg-slate-500' }
     };
 
     const normalizePm = (raw?: string): string => {
@@ -200,14 +265,30 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
 
     filteredSales.forEach((s) => {
       const key = normalizePm(s.paymentMethod);
-      byPayment[key].count += 1;
-      byPayment[key].total += Number(s.total || 0);
+      byPaymentCents[key].count += 1;
+      byPaymentCents[key].cents += toCents(s.total || 0);
     });
 
     filteredWorkOrders.forEach((os) => {
       const key = normalizePm(os.paymentMethod);
-      byPayment[key].count += 1;
-      byPayment[key].total += Number(os.total || 0);
+      byPaymentCents[key].count += 1;
+      byPaymentCents[key].cents += toCents(os.total || 0);
+    });
+
+    filteredContractEvents.forEach((evt) => {
+      const key = normalizePm(evt.paymentMethod);
+      byPaymentCents[key].count += 1;
+      byPaymentCents[key].cents += toCents(evt.amount);
+    });
+
+    const byPayment: Record<string, { label: string; count: number; total: number; color: string }> = {};
+    Object.entries(byPaymentCents).forEach(([k, v]) => {
+      byPayment[k] = {
+        label: v.label,
+        count: v.count,
+        total: fromCents(v.cents),
+        color: v.color
+      };
     });
 
     return {
@@ -225,6 +306,12 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
       osDiscounts,
       osNet,
       osCount,
+      contractsReceiptsTotal,
+      contractsReceiptsCount,
+      contractsReversalsTotal,
+      contractsReversalsCount,
+      contractsNetTotal,
+      contractsEventsCount,
       totalGross,
       totalCost,
       totalRevenue,
@@ -236,15 +323,17 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
       avgTicket,
       byPayment
     };
-  }, [filteredSales, filteredWorkOrders, filteredExpenses, products, services]);
+  }, [filteredSales, filteredWorkOrders, filteredContractEvents, filteredExpenses, products, services]);
 
   // Movimentações unificadas para listagem detalhada
   const unifiedEntries = useMemo(() => {
     const entries: Array<{
       id: string;
-      kind: 'VENDA' | 'OS';
-      number: number;
+      kind: 'VENDA' | 'OS' | 'CONTRATO_RECEBIMENTO' | 'CONTRATO_ESTORNO';
+      number: string | number;
       date: string;
+      isDateOnly?: boolean;
+      sortTimestamp: number;
       customerName: string;
       sellerName: string;
       paymentMethod: string;
@@ -253,6 +342,9 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
       cost: number;
       total: number;
       detail: string;
+      eventId?: string;
+      receivableCode?: string;
+      contractCode?: string;
     }> = [];
 
     filteredSales.forEach((s) => {
@@ -262,6 +354,7 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
         kind: 'VENDA',
         number: s.number,
         date: s.createdAt,
+        sortTimestamp: new Date(s.createdAt || 0).getTime() || 0,
         customerName: s.customerName || 'CONSUMIDOR FINAL',
         sellerName: resolved.sellerName,
         paymentMethod: (s.paymentMethod || 'DINHEIRO').toUpperCase(),
@@ -282,6 +375,8 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
         kind: 'OS',
         number: os.number,
         date: dateStr,
+        isDateOnly: /^\d{4}-\d{2}-\d{2}$/.test(dateStr.trim()),
+        sortTimestamp: (parseReportDateLocal(dateStr)?.getTime() || 0),
         customerName: os.customerName || 'CLIENTE BALCÃO',
         sellerName: resolved.sellerName,
         paymentMethod: (os.paymentMethod || 'A COMBINAR').toUpperCase(),
@@ -293,8 +388,43 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
       });
     });
 
-    return entries.sort((a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime());
-  }, [filteredSales, filteredWorkOrders, sellers, products, services]);
+    filteredContractEvents.forEach((evt) => {
+      const isReversal = evt.eventType === 'estorno' || evt.amount < 0;
+      const pmLabel =
+        RECEIVABLE_PAYMENT_METHOD_LABELS[evt.paymentMethod] ||
+        String(evt.paymentMethod || 'OUTRO').toUpperCase();
+      const baseDateMs = parseReportDateLocal(evt.effectiveDate)?.getTime() || 0;
+      const eventTimeMs = new Date(evt.timestamp || 0).getTime() || baseDateMs;
+      entries.push({
+        id: evt.eventId,
+        kind: isReversal ? 'CONTRATO_ESTORNO' : 'CONTRATO_RECEBIMENTO',
+        number: `${evt.receivableCode}${evt.contractCode ? ` / ${evt.contractCode}` : ''}`,
+        date: evt.effectiveDate,
+        isDateOnly: true,
+        sortTimestamp: Math.max(baseDateMs, eventTimeMs),
+        customerName: evt.companyName || evt.companyNameSnapshot,
+        sellerName: 'CONTRATO RECORRENTE',
+        paymentMethod: pmLabel.toUpperCase(),
+        statusLabel: isReversal ? 'ESTORNO' : 'CONFIRMADO',
+        gross: evt.amount,
+        cost: 0,
+        total: evt.amount,
+        detail: [
+          evt.contractTitle,
+          evt.referenceMonth ? `Comp. ${evt.referenceMonth}` : '',
+          isReversal && evt.reason ? `Motivo: ${evt.reason}` : '',
+          `Evt: ${evt.eventId}`
+        ]
+          .filter(Boolean)
+          .join(' • '),
+        eventId: evt.eventId,
+        receivableCode: evt.receivableCode,
+        contractCode: evt.contractCode
+      });
+    });
+
+    return entries.sort((a, b) => b.sortTimestamp - a.sortTimestamp);
+  }, [filteredSales, filteredWorkOrders, filteredContractEvents, sellers, products, services]);
 
   const periodDescription = useMemo(() => {
     if (reportPeriod === 'diario') {
@@ -365,12 +495,18 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
 
   const handleExportCSV = () => {
     const lines: string[] = [];
-    lines.push(`RELATORIO DE FATURAMENTO GERAL - ${periodDescription}`);
+    lines.push(`RELATORIO DE FATURAMENTO GERAL E DRE - ${periodDescription}`);
     lines.push(`Filtro Vendedor:;${selectedSellerLabel};Origem:;${sourceFilter.toUpperCase()}`);
+    lines.push(
+      'Criterios Temporais:;Vendas (data da venda) | OS (entrega/conclusao/entrada) | Contratos (data efetiva de recebimentos e estornos confirmados) | Despesas (data de pagamento)'
+    );
     lines.push('');
     lines.push('RESUMO CONSOLIDADO');
     lines.push(`Valor Bruto Geral (R$);${metrics.totalGross.toFixed(2).replace('.', ',')}`);
     lines.push(`Descontos (R$);${metrics.totalDiscounts.toFixed(2).replace('.', ',')}`);
+    lines.push(`Contratos - Recebimentos Confirmados (R$);${metrics.contractsReceiptsTotal.toFixed(2).replace('.', ',')}`);
+    lines.push(`Contratos - Estornos (R$);${(-metrics.contractsReversalsTotal).toFixed(2).replace('.', ',')}`);
+    lines.push(`Contratos - Liquido Realizado (R$);${metrics.contractsNetTotal.toFixed(2).replace('.', ',')}`);
     lines.push(`Faturamento Liquido Geral (R$);${metrics.totalRevenue.toFixed(2).replace('.', ',')}`);
     lines.push(`Custo Total Geral (R$);${metrics.totalCost.toFixed(2).replace('.', ',')}`);
     lines.push(`Total de Gastos (R$);${metrics.totalExpenses.toFixed(2).replace('.', ',')}`);
@@ -429,14 +565,26 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
     );
     lines.push('');
     lines.push('MOVIMENTACOES DETALHADAS');
-    lines.push('Data;Tipo;Numero;Cliente;Vendedor;Detalhe;Pagamento;Status;Valor Bruto (R$);Custo (R$);Valor Liquido (R$)');
+    lines.push('Data;Tipo;Identificacao;Cliente/Empresa;Vendedor/Origem;Detalhe/Evento;Pagamento;Status;Valor Bruto (R$);Custo (R$);Valor Liquido (R$)');
     unifiedEntries.forEach((e) => {
-      const dt = e.date ? new Date(e.date).toLocaleString('pt-BR') : '-';
+      const dt = e.date
+        ? e.isDateOnly
+          ? formatIsoDateBr(e.date)
+          : new Date(e.date).toLocaleString('pt-BR', { timeZone: BUSINESS_TIMEZONE })
+        : '-';
+      const kindLabel =
+        e.kind === 'CONTRATO_RECEBIMENTO'
+          ? 'CONTRATO (+)'
+          : e.kind === 'CONTRATO_ESTORNO'
+          ? 'ESTORNO CONTRATO (-)'
+          : e.kind;
+      const numLabel =
+        typeof e.number === 'number' ? `#${e.number}` : String(e.number || '-');
       lines.push(
         [
           `"${dt}"`,
-          e.kind,
-          e.number,
+          kindLabel,
+          `"${numLabel.replace(/"/g, '""')}"`,
           `"${e.customerName.replace(/"/g, '""')}"`,
           `"${e.sellerName.replace(/"/g, '""')}"`,
           `"${(e.detail || '').replace(/"/g, '""')}"`,
@@ -467,7 +615,9 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
 
   const maskVal = (val: number, prefix = 'R$ ') => {
     if (hideRevenue) return `${prefix}•••••`;
-    return `${prefix}${val.toFixed(2)}`;
+    const num = Number(val || 0);
+    if (num < 0) return `- ${prefix}${Math.abs(num).toFixed(2)}`;
+    return `${prefix}${num.toFixed(2)}`;
   };
 
   return (
@@ -477,10 +627,10 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
         <div>
           <h2 className="text-base font-extrabold text-white flex items-center gap-2">
             <BarChart3 className="w-5 h-5 text-blue-400" />
-            <span>Relatório de Faturamento Geral (Vendas + Serviços / OS)</span>
+            <span>Relatório de Faturamento Geral & DRE (Vendas + OS + Contratos)</span>
           </h2>
           <p className="text-xs text-slate-400 mt-0.5">
-            Consolidado financeiro diário, semanal, mensal e anual com separação completa de faturamento por vendedor.
+            Consolidado financeiro diário, semanal, mensal e anual com separação por origem, vendedor e recebimentos contratuais realizados.
           </p>
         </div>
 
@@ -591,12 +741,13 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
           {/* Origem & Vendedor */}
           <div className="flex flex-wrap items-center gap-2.5">
             {/* Filtro de Origem */}
-            <div className="flex items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800">
+            <div className="flex flex-wrap items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800">
               {(
                 [
-                  { id: 'geral', label: 'Geral (Vendas + OS)' },
+                  { id: 'geral', label: 'Geral (Vendas + OS + Contratos)' },
                   { id: 'vendas', label: 'Somente Vendas' },
-                  { id: 'servicos', label: 'Somente Serviços (OS)' }
+                  { id: 'servicos', label: 'Somente Serviços (OS)' },
+                  { id: 'contratos', label: 'Somente Contratos' }
                 ] as const
               ).map((opt) => (
                 <button
@@ -633,7 +784,7 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
               </select>
             </div>
 
-            {sourceFilter !== 'vendas' && (
+            {sourceFilter !== 'vendas' && sourceFilter !== 'contratos' && (
               <select
                 value={osStatusScope}
                 onChange={(e) => setOsStatusScope(e.target.value as any)}
@@ -647,16 +798,34 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
           </div>
         </div>
 
+        {/* Nota explicativa sobre critérios temporais distintos */}
+        <div className="flex items-start gap-2 px-3 py-2 rounded-xl bg-blue-500/10 border border-blue-500/25 text-[11px] text-blue-200">
+          <Info className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />
+          <span>
+            <strong>Critérios temporais por origem:</strong> Vendas (PDV) usam a data da venda;
+            Ordens de Serviço usam entrega/conclusão/entrada; <strong>Contratos / Mensalidades</strong>{' '}
+            utilizam exclusivamente a <strong>data efetiva de recebimentos e estornos confirmados</strong>{' '}
+            (cobranças emitidas sem baixa, vencidas em aberto ou canceladas não entram na receita realizada);
+            Despesas usam a data de pagamento efetivo.
+          </span>
+        </div>
+
         {sellerFilter !== 'todos' && (
-          <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs">
+          <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs">
             <span className="text-emerald-300 font-semibold flex items-center gap-2">
-              <Filter className="w-3.5 h-3.5" />
-              Exibindo faturamento filtrado para o vendedor: <strong className="text-white">{selectedSellerLabel}</strong>
+              <Filter className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                Exibindo faturamento filtrado para o vendedor:{' '}
+                <strong className="text-white">{selectedSellerLabel}</strong>.{' '}
+                <span className="font-normal text-emerald-200/80">
+                  (Recebimentos de contratos pertencem às empresas e não são atribuídos a vendedores individuais.)
+                </span>
+              </span>
             </span>
             <button
               type="button"
               onClick={() => setSellerFilter('todos')}
-              className="text-emerald-300 hover:text-white underline font-bold text-[11px]"
+              className="text-emerald-300 hover:text-white underline font-bold text-[11px] shrink-0"
             >
               Limpar filtro de vendedor
             </button>
@@ -790,6 +959,36 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
           <p className="text-[10px] text-rose-400 mt-0.5">
             Custo OS: {maskVal(metrics.osCost)}
           </p>
+        </div>
+
+        <div className="bg-slate-900 border border-cyan-500/30 p-4 rounded-2xl sm:col-span-2 lg:col-span-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="text-[10px] uppercase font-bold text-cyan-300 tracking-wider flex items-center gap-1.5">
+                <FileCheck2 className="w-3.5 h-3.5 text-cyan-400" />
+                Contratos / Mensalidades (Realizado)
+              </span>
+              <h3
+                className={`text-xl font-black mt-1 ${
+                  metrics.contractsNetTotal < 0 ? 'text-rose-400' : 'text-cyan-300'
+                }`}
+              >
+                {maskVal(metrics.contractsNetTotal)}
+              </h3>
+            </div>
+            <div className="text-right text-[11px] text-slate-300 space-y-0.5">
+              <div>
+                Recebimentos ({metrics.contractsReceiptsCount}):{' '}
+                <strong className="text-emerald-400">{maskVal(metrics.contractsReceiptsTotal)}</strong>
+              </div>
+              <div>
+                Estornos ({metrics.contractsReversalsCount}):{' '}
+                <strong className="text-rose-400">
+                  {maskVal(-metrics.contractsReversalsTotal)}
+                </strong>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -1040,16 +1239,21 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
         <div className="bg-slate-900 border border-slate-800 p-4 rounded-2xl space-y-3">
           <h4 className="text-xs font-bold text-white uppercase tracking-wider flex items-center gap-2">
             <TrendingUp className="w-4 h-4 text-emerald-400" />
-            <span>Distribuição da Receita (Vendas x Mão de Obra x Peças)</span>
+            <span>Distribuição da Receita (Vendas x Mão de Obra x Peças x Contratos)</span>
           </h4>
           <div className="space-y-3 pt-1">
             {[
               { label: 'Vendas Diretas (PDV)', icon: ShoppingCart, color: 'bg-blue-500', textColor: 'text-blue-300', val: metrics.salesNet, cost: metrics.salesCost },
               { label: 'Serviços / Mão de Obra (OS)', icon: Cpu, color: 'bg-indigo-500', textColor: 'text-indigo-300', val: metrics.osServices, cost: metrics.osServicesCost },
-              { label: 'Peças & Componentes (OS)', icon: Package, color: 'bg-amber-500', textColor: 'text-amber-300', val: metrics.osParts, cost: metrics.osPartsCost }
+              { label: 'Peças & Componentes (OS)', icon: Package, color: 'bg-amber-500', textColor: 'text-amber-300', val: metrics.osParts, cost: metrics.osPartsCost },
+              { label: 'Contratos / Mensalidades (Realizado)', icon: FileCheck2, color: 'bg-cyan-500', textColor: 'text-cyan-300', val: metrics.contractsNetTotal, cost: 0 }
             ].map((item) => {
-              const sumComponents = metrics.salesNet + metrics.osServices + metrics.osParts;
-              const pct = sumComponents > 0 ? (item.val / sumComponents) * 100 : 0;
+              const sumComponents =
+                Math.max(0, metrics.salesNet) +
+                Math.max(0, metrics.osServices) +
+                Math.max(0, metrics.osParts) +
+                Math.max(0, metrics.contractsNetTotal);
+              const pct = sumComponents > 0 ? Math.max(0, (item.val / sumComponents) * 100) : 0;
               const Icon = item.icon;
               return (
                 <div key={item.label} className="space-y-1">
@@ -1059,7 +1263,9 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
                       {item.label}
                     </span>
                     <div className="text-right">
-                      <span className="font-bold text-white">{maskVal(item.val)}</span>
+                      <span className={`font-bold ${item.val < 0 ? 'text-rose-400' : 'text-white'}`}>
+                        {maskVal(item.val)}
+                      </span>
                       <span className="text-[10px] text-rose-400 ml-2 font-mono">
                         (Custo: {maskVal(item.cost)})
                       </span>
@@ -1081,7 +1287,7 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
         </div>
       </div>
 
-      {/* Listagem Detalhada de Vendas e OS no Período */}
+      {/* Listagem Detalhada de Vendas, OS e Eventos Contratuais no Período */}
       <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
         <div className="p-4 border-b border-slate-800 flex items-center justify-between">
           <h4 className="text-xs font-bold text-white uppercase tracking-wider flex items-center gap-2">
@@ -1097,12 +1303,12 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
           <table className="w-full text-left text-xs text-slate-300">
             <thead className="bg-slate-950/90 text-[10px] font-bold uppercase text-slate-400 border-b border-slate-800 sticky top-0">
               <tr>
-                <th className="py-2.5 px-3">Data / Hora</th>
+                <th className="py-2.5 px-3">Data Efetiva / Hora</th>
                 <th className="py-2.5 px-3">Tipo</th>
-                <th className="py-2.5 px-3">Nº</th>
-                <th className="py-2.5 px-3">Cliente</th>
-                <th className="py-2.5 px-3">Vendedor</th>
-                <th className="py-2.5 px-3">Detalhes</th>
+                <th className="py-2.5 px-3">Nº / Cobrança</th>
+                <th className="py-2.5 px-3">Cliente / Empresa</th>
+                <th className="py-2.5 px-3">Vendedor / Origem</th>
+                <th className="py-2.5 px-3">Detalhes / Evento</th>
                 <th className="py-2.5 px-3">Pagamento</th>
                 <th className="py-2.5 px-3 text-right">Valor</th>
               </tr>
@@ -1111,53 +1317,85 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
               {unifiedEntries.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="py-8 text-center text-slate-500">
-                    Nenhuma venda ou ordem de serviço registrada neste período/filtro.
+                    Nenhuma movimentação registrada neste período/filtro.
                   </td>
                 </tr>
               ) : (
-                unifiedEntries.map((entry) => (
-                  <tr
-                    key={`${entry.kind}-${entry.id}`}
-                    className={`transition ${
-                      entry.kind === 'OS' && (entry.statusLabel === 'SEM_REPARO' || entry.statusLabel === 'DESCARTE')
-                        ? 'bg-slate-950/95 brightness-[0.55] opacity-75 hover:brightness-75'
-                        : 'hover:bg-slate-800/30'
-                    }`}
-                  >
-                    <td className="py-2.5 px-3 font-mono text-[11px] text-slate-400 whitespace-nowrap">
-                      {entry.date ? new Date(entry.date).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '-'}
-                    </td>
-                    <td className="py-2.5 px-3">
-                      <span
-                        className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                          entry.kind === 'VENDA'
-                            ? 'bg-blue-500/20 text-blue-300 border border-blue-500/30'
-                            : 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/30'
+                unifiedEntries.map((entry) => {
+                  const formattedDate = !entry.date
+                    ? '-'
+                    : entry.isDateOnly
+                    ? formatIsoDateBr(entry.date)
+                    : new Date(entry.date).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short', timeZone: BUSINESS_TIMEZONE });
+                  const isReversal = entry.kind === 'CONTRATO_ESTORNO';
+                  const isContractReceipt = entry.kind === 'CONTRATO_RECEBIMENTO';
+
+                  return (
+                    <tr
+                      key={`${entry.kind}-${entry.id}`}
+                      className={`transition ${
+                        entry.kind === 'OS' && (entry.statusLabel === 'SEM_REPARO' || entry.statusLabel === 'DESCARTE')
+                          ? 'bg-slate-950/95 brightness-[0.55] opacity-75 hover:brightness-75'
+                          : isReversal
+                          ? 'bg-rose-950/20 hover:bg-rose-950/35'
+                          : 'hover:bg-slate-800/30'
+                      }`}
+                    >
+                      <td className="py-2.5 px-3 font-mono text-[11px] text-slate-400 whitespace-nowrap">
+                        {formattedDate}
+                      </td>
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                            entry.kind === 'VENDA'
+                              ? 'bg-blue-500/20 text-blue-300 border-blue-500/30'
+                              : entry.kind === 'OS'
+                              ? 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30'
+                              : isContractReceipt
+                              ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/30'
+                              : 'bg-rose-500/20 text-rose-300 border-rose-500/30'
+                          }`}
+                        >
+                          {entry.kind === 'VENDA'
+                            ? 'VENDA PDV'
+                            : entry.kind === 'OS'
+                            ? 'ORDEM SERVIÇO'
+                            : isContractReceipt
+                            ? 'CONTRATO (+)'
+                            : 'ESTORNO CONTRATO (-)'}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3 font-mono font-bold text-white whitespace-nowrap">
+                        {typeof entry.number === 'number' ? `#${entry.number}` : entry.number}
+                      </td>
+                      <td className="py-2.5 px-3 font-semibold text-white max-w-[200px] truncate">{entry.customerName}</td>
+                      <td className="py-2.5 px-3">
+                        <span
+                          className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${
+                            entry.sellerName === 'SEM VENDEDOR / LOJA'
+                              ? 'bg-slate-800 text-slate-400'
+                              : isContractReceipt || isReversal
+                              ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30'
+                              : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                          }`}
+                        >
+                          {entry.sellerName}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3 text-slate-300 max-w-[240px] truncate" title={entry.detail}>
+                        {entry.detail}
+                      </td>
+                      <td className="py-2.5 px-3 text-[11px] text-slate-300 whitespace-nowrap">{entry.paymentMethod}</td>
+                      <td
+                        className={`py-2.5 px-3 text-right font-bold whitespace-nowrap ${
+                          isReversal || entry.total < 0 ? 'text-rose-400' : 'text-emerald-400'
                         }`}
                       >
-                        {entry.kind === 'VENDA' ? 'VENDA PDV' : 'ORDEM SERVIÇO'}
-                      </span>
-                    </td>
-                    <td className="py-2.5 px-3 font-mono font-bold text-white">#{entry.number}</td>
-                    <td className="py-2.5 px-3 font-semibold text-white max-w-[200px] truncate">{entry.customerName}</td>
-                    <td className="py-2.5 px-3">
-                      <span
-                        className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${
-                          entry.sellerName === 'SEM VENDEDOR / LOJA'
-                            ? 'bg-slate-800 text-slate-400'
-                            : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
-                        }`}
-                      >
-                        {entry.sellerName}
-                      </span>
-                    </td>
-                    <td className="py-2.5 px-3 text-slate-400 max-w-[180px] truncate">{entry.detail}</td>
-                    <td className="py-2.5 px-3 text-[11px] text-slate-300">{entry.paymentMethod}</td>
-                    <td className="py-2.5 px-3 text-right font-bold text-emerald-400 whitespace-nowrap">
-                      {maskVal(entry.total)}
-                    </td>
-                  </tr>
-                ))
+                        {maskVal(entry.total)}
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -1218,12 +1456,18 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
                   <h2 className="text-sm font-black uppercase">Relatório de Faturamento Geral</h2>
                   <p className="text-[11px] font-semibold">Período: {periodDescription}</p>
                   <p className="text-[11px]">Vendedor: {selectedSellerLabel}</p>
-                  <p className="text-[10px] text-gray-600">Emitido em: {new Date().toLocaleString('pt-BR')}</p>
+                  <p className="text-[10px] text-gray-600">Emitido em: {new Date().toLocaleString('pt-BR', { timeZone: BUSINESS_TIMEZONE })}</p>
                 </div>
               </div>
 
+              {/* Nota de critérios temporais na impressão */}
+              <div className="border border-gray-300 bg-gray-50 p-2 rounded text-[10px]">
+                <strong>Critérios temporais:</strong> Vendas (data da venda) • OS (entrega/conclusão/entrada) •
+                Contratos (data efetiva de recebimentos e estornos confirmados) • Despesas (data de pagamento).
+              </div>
+
               {/* Resumo Consolidado */}
-              <div className="grid grid-cols-6 gap-2">
+              <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
                 <div className="border border-gray-400 p-2 rounded">
                   <div className="text-[10px] uppercase font-bold text-gray-600">Valor Bruto Geral</div>
                   <div className="text-sm font-black">R$ {metrics.totalGross.toFixed(2)}</div>
@@ -1248,6 +1492,17 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
                   <div className="text-[10px] uppercase font-bold text-gray-600">Vendas ({metrics.salesCount}) / OS ({metrics.osCount})</div>
                   <div className="text-[11px] font-bold">
                     PDV: R$ {metrics.salesNet.toFixed(2)} | OS: R$ {metrics.osNet.toFixed(2)}
+                  </div>
+                </div>
+                <div className="border border-gray-400 p-2 rounded sm:col-span-2">
+                  <div className="text-[10px] uppercase font-bold text-gray-600">Contratos (Realizado Líquido)</div>
+                  <div className="text-sm font-black">
+                    {metrics.contractsNetTotal < 0
+                      ? `- R$ ${Math.abs(metrics.contractsNetTotal).toFixed(2)}`
+                      : `R$ ${metrics.contractsNetTotal.toFixed(2)}`}
+                  </div>
+                  <div className="text-[10px] text-gray-700">
+                    Receb.: R$ {metrics.contractsReceiptsTotal.toFixed(2)} ({metrics.contractsReceiptsCount}) | Estornos: - R$ {metrics.contractsReversalsTotal.toFixed(2)} ({metrics.contractsReversalsCount})
                   </div>
                 </div>
               </div>
@@ -1319,9 +1574,10 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
                   <thead>
                     <tr className="bg-gray-200 border-b border-black">
                       <th className="py-1 px-1.5 text-left">Data</th>
-                      <th className="py-1 px-1.5 text-left">Tipo/Nº</th>
-                      <th className="py-1 px-1.5 text-left">Cliente</th>
-                      <th className="py-1 px-1.5 text-left">Vendedor</th>
+                      <th className="py-1 px-1.5 text-left">Tipo/Identificação</th>
+                      <th className="py-1 px-1.5 text-left">Cliente/Empresa</th>
+                      <th className="py-1 px-1.5 text-left">Vendedor/Origem</th>
+                      <th className="py-1 px-1.5 text-left">Detalhe</th>
                       <th className="py-1 px-1.5 text-left">Pgto</th>
                       <th className="py-1 px-1.5 text-right">Bruto</th>
                       <th className="py-1 px-1.5 text-right">Custo</th>
@@ -1329,20 +1585,37 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
                     </tr>
                   </thead>
                   <tbody>
-                    {unifiedEntries.map((e) => (
-                      <tr key={`${e.kind}-${e.id}`} className="border-b border-gray-200">
-                        <td className="py-1 px-1.5">
-                          {e.date ? new Date(e.date).toLocaleDateString('pt-BR') : '-'}
-                        </td>
-                        <td className="py-1 px-1.5 font-bold">{e.kind} #{e.number}</td>
-                        <td className="py-1 px-1.5">{e.customerName}</td>
-                        <td className="py-1 px-1.5">{e.sellerName}</td>
-                        <td className="py-1 px-1.5">{e.paymentMethod}</td>
-                        <td className="py-1 px-1.5 text-right">R$ {e.gross.toFixed(2)}</td>
-                        <td className="py-1 px-1.5 text-right">R$ {e.cost.toFixed(2)}</td>
-                        <td className="py-1 px-1.5 text-right font-bold">R$ {e.total.toFixed(2)}</td>
-                      </tr>
-                    ))}
+                    {unifiedEntries.map((e) => {
+                      const dtStr = !e.date
+                        ? '-'
+                        : e.isDateOnly
+                        ? formatIsoDateBr(e.date)
+                        : new Date(e.date).toLocaleDateString('pt-BR', { timeZone: BUSINESS_TIMEZONE });
+                      const kindText =
+                        e.kind === 'CONTRATO_RECEBIMENTO'
+                          ? 'CONTRATO (+)'
+                          : e.kind === 'CONTRATO_ESTORNO'
+                          ? 'ESTORNO (-)'
+                          : e.kind;
+                      const idText = typeof e.number === 'number' ? `#${e.number}` : e.number;
+                      const fmtSigned = (v: number) =>
+                        v < 0 ? `- R$ ${Math.abs(v).toFixed(2)}` : `R$ ${v.toFixed(2)}`;
+                      return (
+                        <tr key={`${e.kind}-${e.id}`} className="border-b border-gray-200">
+                          <td className="py-1 px-1.5 whitespace-nowrap">{dtStr}</td>
+                          <td className="py-1 px-1.5 font-bold">{kindText} {idText}</td>
+                          <td className="py-1 px-1.5">{e.customerName}</td>
+                          <td className="py-1 px-1.5">{e.sellerName}</td>
+                          <td className="py-1 px-1.5">{e.detail}</td>
+                          <td className="py-1 px-1.5">{e.paymentMethod}</td>
+                          <td className="py-1 px-1.5 text-right whitespace-nowrap">{fmtSigned(e.gross)}</td>
+                          <td className="py-1 px-1.5 text-right whitespace-nowrap">R$ {e.cost.toFixed(2)}</td>
+                          <td className={`py-1 px-1.5 text-right font-bold whitespace-nowrap ${e.total < 0 ? 'text-red-700' : ''}`}>
+                            {fmtSigned(e.total)}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

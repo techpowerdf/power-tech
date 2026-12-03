@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { ShieldAlert, Lock, Eye, EyeOff, AlertTriangle, X, CheckCircle, Loader2 } from 'lucide-react';
 import { api, setTempAdminPassword } from '../services/api';
 
@@ -24,6 +24,8 @@ export const AdminPasswordModal: React.FC<AdminPasswordModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [isVerifying, setIsVerifying] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (isOpen) {
@@ -38,15 +40,20 @@ export const AdminPasswordModal: React.FC<AdminPasswordModalProps> = ({
   }, [isOpen]);
 
   useEffect(() => {
+    if (!isOpen) return;
+
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (!isOpen) return;
       if (e.key === 'Escape') {
-        onClose();
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        onCloseRef.current();
       }
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
+
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -229,7 +236,7 @@ export function useAdminPasswordModal() {
     isOpen: false
   });
 
-  const requestConfirmation = ({
+  const requestConfirmation = useCallback(({
     title,
     itemDescription,
     actionType = 'delete',
@@ -247,11 +254,11 @@ export function useAdminPasswordModal() {
       actionType,
       onConfirmAction: onConfirm
     });
-  };
+  }, []);
 
-  const closeModal = () => {
+  const closeModal = useCallback(() => {
     setModalState((prev) => ({ ...prev, isOpen: false }));
-  };
+  }, []);
 
   const handleConfirm = async (password: string) => {
     if (modalState.onConfirmAction) {

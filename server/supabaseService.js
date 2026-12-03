@@ -308,33 +308,86 @@ async function saveToSupabase(data, expectedVersion = 1) {
     }
   }
 
-  // 2. Fallback REST exclusivo com SUPABASE_SERVICE_ROLE_KEY
+  // 2. Fallback REST exclusivo com SUPABASE_SERVICE_ROLE_KEY e controle estrito de versão (OCC)
   const client = getSupabaseClient();
   if (client) {
     try {
-      const { data: upsertData, error } = await client
+      // Atualiza somente se a versão atual no banco corresponder exatamente à versão esperada (nunca faz upsert cego)
+      const { data: updatedRows, error: updateErr } = await client
         .from('system_store')
-        .upsert({
-          key: 'main_database',
+        .update({
           data,
           version: targetVersion,
           updated_at: new Date().toISOString()
         })
-        .select('version')
-        .single();
+        .eq('key', 'main_database')
+        .eq('version', currentExp)
+        .select('version');
 
-      if (!error) {
-        console.log('[Supabase] Gravação concluída com sucesso via API REST (fallback).');
+      if (updateErr) {
+        lastError = new Error(updateErr.message);
+        console.error('[Supabase] Falha no UPDATE condicional via REST:', updateErr.message);
+      } else if (Array.isArray(updatedRows) && updatedRows.length > 0) {
         return {
           success: true,
-          version: upsertData && upsertData.version ? Number(upsertData.version) : targetVersion
+          version: Number(updatedRows[0].version || targetVersion)
         };
+      } else {
+        // 0 linhas atualizadas: verifica se já existe registro com versão divergente (conflito)
+        const { data: existingRow, error: checkErr } = await client
+          .from('system_store')
+          .select('version')
+          .eq('key', 'main_database')
+          .maybeSingle();
+
+        if (checkErr) {
+          lastError = new Error(checkErr.message);
+          console.error('[Supabase] Falha ao verificar versão via REST:', checkErr.message);
+        } else if (existingRow) {
+          const actualVersion = Number(existingRow.version || 0);
+          const conflictErr = new Error(
+            `CONFLITO_CONCORRENCIA: Os dados foram alterados por outra requisição simultânea no fallback REST (versão esperada: ${currentExp}, versão atual no banco: ${actualVersion}).`
+          );
+          conflictErr.code = 'OCC_CONFLICT';
+          conflictErr.currentDbVersion = actualVersion;
+          throw conflictErr;
+        } else {
+          // Registro ainda não existe: tenta INSERT atômico (PK impede corrida de criação)
+          const { data: insertedRow, error: insertErr } = await client
+            .from('system_store')
+            .insert({
+              key: 'main_database',
+              data,
+              version: 1,
+              updated_at: new Date().toISOString()
+            })
+            .select('version')
+            .single();
+
+          if (!insertErr) {
+            return {
+              success: true,
+              version: Number((insertedRow && insertedRow.version) || 1)
+            };
+          }
+
+          if (insertErr.code === '23505' || /duplicate/i.test(insertErr.message || '')) {
+            const conflictErr = new Error(
+              'CONFLITO_CONCORRENCIA: Registro criado simultaneamente por outra requisição.'
+            );
+            conflictErr.code = 'OCC_CONFLICT';
+            throw conflictErr;
+          }
+          lastError = new Error(insertErr.message);
+          console.error('[Supabase] Falha no INSERT inicial via REST:', insertErr.message);
+        }
       }
-      lastError = new Error(error.message);
-      console.error('[Supabase] Falha ao salvar via REST:', error.message);
     } catch (err) {
+      if (err && err.code === 'OCC_CONFLICT') {
+        throw err;
+      }
       lastError = err;
-      console.error('[Supabase] Erro na requisição REST de salvamento:', err.message);
+      console.error('[Supabase] Erro na requisição REST com OCC:', err.message);
     }
   }
 

@@ -20,8 +20,29 @@ import {
   Expense,
   Company,
   CompanyPlan,
+  CompanyContract,
+  ContractHistoryEvent,
+  CreateCompanyContractPayload,
+  UpdateCompanyContractPayload,
+  AdjustCompanyContractPayload,
+  TransitionCompanyContractStatusPayload,
   CompanyEquipment,
-  CompanyEquipmentMaintenance
+  CompanyEquipmentMaintenance,
+  CrmActivity,
+  CrmConvertOpportunityPayload,
+  CrmConvertOpportunityResponse,
+  CrmCreateActivityPayload,
+  CrmOpportunity,
+  Receivable,
+  ReceivablePreviewRequest,
+  ReceivablePreviewResponse,
+  GenerateReceivablesPayload,
+  GenerateReceivablesResponse,
+  RecordReceivablePaymentPayload,
+  ReverseReceivablePaymentPayload,
+  CancelReceivablePayload,
+  DashboardMetrics,
+  DreContractReceivablesResponse
 } from '../types';
 
 const envApiUrl = (import.meta as any).env?.VITE_API_URL;
@@ -110,13 +131,27 @@ async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
       if (onUnauthorizedCallback) onUnauthorizedCallback();
     }
     let errorMsg = `Erro ${res.status}: ${res.statusText}`;
+    let errorCode: string | undefined;
+    let errorDependencies: Record<string, any> | undefined;
     try {
       const json = await res.json();
       if (json.error) errorMsg = json.error;
+      if (json.code) errorCode = String(json.code);
+      if (json.dependencies && typeof json.dependencies === 'object') {
+        errorDependencies = json.dependencies;
+      }
     } catch (e) {
       // ignore
     }
-    throw new Error(errorMsg);
+    const err = new Error(errorMsg) as Error & {
+      status?: number;
+      code?: string;
+      dependencies?: Record<string, any>;
+    };
+    err.status = res.status;
+    if (errorCode) err.code = errorCode;
+    if (errorDependencies) err.dependencies = errorDependencies;
+    throw err;
   }
 
   return res.json();
@@ -172,21 +207,18 @@ export const api = {
     }),
 
   // Dashboard
-  getDashboard: () => fetchJson<{
-    metrics: {
-      todaySalesCount: number;
-      todaySalesTotal: number;
-      monthRevenueTotal: number;
-      openOSCount: number;
-      readyOSCount: number;
-      deliveredMonthOSCount: number;
-      lowStockCount: number;
-    };
-    recentWorkOrders: WorkOrder[];
-    recentSales: Sale[];
-    lowStockProducts: Product[];
-    backupStatus: BackupSettings;
-  }>('/dashboard'),
+  getDashboard: (asOfDate?: string) => {
+    const params = new URLSearchParams();
+    if (asOfDate) params.set('asOfDate', asOfDate);
+    const qs = params.toString();
+    return fetchJson<{
+      metrics: DashboardMetrics;
+      recentWorkOrders: WorkOrder[];
+      recentSales: Sale[];
+      lowStockProducts: Product[];
+      backupStatus: BackupSettings;
+    }>(qs ? `/dashboard?${qs}` : '/dashboard');
+  },
 
   // Work Orders (OS)
   getWorkOrders: (status?: string, search?: string) => {
@@ -430,6 +462,10 @@ export const api = {
       body: JSON.stringify({ fileName, content })
     }),
 
+  // Consulta automática de CNPJ (Backend autenticado com fallback externo)
+  lookupCnpj: (cnpj: string) =>
+    fetchJson<any>(`/cnpj/${encodeURIComponent(cnpj)}`),
+
   // Empresas & B2B
   getCompanies: () => fetchJson<Company[]>('/companies'),
   createCompany: (data: Partial<Company>) =>
@@ -483,5 +519,193 @@ export const api = {
     fetchJson<{ success: boolean }>(`/company-maintenances/${encodeURIComponent(id)}`, {
       method: 'DELETE',
       headers: buildAdminHeader(adminPassword)
-    })
+    }),
+
+  // CRM Comercial (Empresas B2B - Fase 2)
+  getCrmOpportunities: (filters?: {
+    stage?: string;
+    segment?: string;
+    companyId?: string;
+    originType?: string;
+    openOnly?: boolean;
+    search?: string;
+  }) => {
+    const params = new URLSearchParams();
+    if (filters?.stage) params.append('stage', filters.stage);
+    if (filters?.segment) params.append('segment', filters.segment);
+    if (filters?.companyId) params.append('companyId', filters.companyId);
+    if (filters?.originType) params.append('originType', filters.originType);
+    if (filters?.openOnly) params.append('openOnly', 'true');
+    if (filters?.search) params.append('search', filters.search);
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    return fetchJson<CrmOpportunity[]>(`/crm/opportunities${qs}`);
+  },
+  getCrmOpportunityById: (id: string) =>
+    fetchJson<CrmOpportunity>(`/crm/opportunities/${encodeURIComponent(id)}`),
+  createCrmOpportunity: (data: Partial<CrmOpportunity>) =>
+    fetchJson<CrmOpportunity>('/crm/opportunities', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    }),
+  updateCrmOpportunity: (id: string, data: Partial<CrmOpportunity>) =>
+    fetchJson<CrmOpportunity>(`/crm/opportunities/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(data)
+    }),
+  deleteCrmOpportunity: (id: string, adminPassword?: string) =>
+    fetchJson<{ success: boolean }>(`/crm/opportunities/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: buildAdminHeader(adminPassword)
+    }),
+  getCrmActivities: (opportunityId: string) =>
+    fetchJson<CrmActivity[]>(`/crm/opportunities/${encodeURIComponent(opportunityId)}/activities`),
+  addCrmActivity: (opportunityId: string, data: CrmCreateActivityPayload) =>
+    fetchJson<{ opportunity: CrmOpportunity; activity: CrmActivity; deduplicated?: boolean }>(
+      `/crm/opportunities/${encodeURIComponent(opportunityId)}/activities`,
+      {
+        method: 'POST',
+        body: JSON.stringify(data)
+      }
+    ),
+  convertCrmOpportunity: (id: string, data: CrmConvertOpportunityPayload = {}) =>
+    fetchJson<CrmConvertOpportunityResponse>(
+      `/crm/opportunities/${encodeURIComponent(id)}/convert`,
+      {
+        method: 'POST',
+        body: JSON.stringify(data)
+      }
+    ),
+
+  // Contratos de Empresas (Fase 3)
+  getCompanyContracts: (filters?: {
+    companyId?: string;
+    planId?: string;
+    status?: string;
+    billingCycle?: string;
+    activeOnly?: boolean;
+    search?: string;
+  }) => {
+    const params = new URLSearchParams();
+    if (filters?.companyId) params.set('companyId', filters.companyId);
+    if (filters?.planId) params.set('planId', filters.planId);
+    if (filters?.status) params.set('status', filters.status);
+    if (filters?.billingCycle) params.set('billingCycle', filters.billingCycle);
+    if (filters?.activeOnly) params.set('activeOnly', 'true');
+    if (filters?.search) params.set('search', filters.search);
+    const qs = params.toString();
+    return fetchJson<CompanyContract[]>(qs ? `/company-contracts?${qs}` : '/company-contracts');
+  },
+  getCompanyContractById: (id: string) =>
+    fetchJson<CompanyContract>(`/company-contracts/${encodeURIComponent(id)}`),
+  getCompanyContractHistory: (id: string, order: 'asc' | 'desc' = 'asc') =>
+    fetchJson<{ contractId: string; code: string; history: ContractHistoryEvent[] }>(
+      `/company-contracts/${encodeURIComponent(id)}/history?order=${encodeURIComponent(order)}`
+    ),
+  createCompanyContract: (data: CreateCompanyContractPayload) =>
+    fetchJson<CompanyContract>('/company-contracts', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    }),
+  updateCompanyContract: (id: string, data: UpdateCompanyContractPayload) =>
+    fetchJson<CompanyContract>(`/company-contracts/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(data)
+    }),
+  adjustCompanyContract: (id: string, data: AdjustCompanyContractPayload) =>
+    fetchJson<CompanyContract>(`/company-contracts/${encodeURIComponent(id)}/adjust`, {
+      method: 'POST',
+      body: JSON.stringify(data)
+    }),
+  transitionCompanyContractStatus: (id: string, data: TransitionCompanyContractStatusPayload) =>
+    fetchJson<CompanyContract>(`/company-contracts/${encodeURIComponent(id)}/status`, {
+      method: 'POST',
+      body: JSON.stringify(data)
+    }),
+  deleteCompanyContract: (id: string, adminPassword?: string) =>
+    fetchJson<{ success: boolean }>(`/company-contracts/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: buildAdminHeader(adminPassword)
+    }),
+
+  // Contas a Receber & Motor de Cobrança (Fase 3 - Bloco 3.4)
+  getReceivables: (filters?: {
+    companyId?: string;
+    contractId?: string;
+    status?: string;
+    referenceMonth?: string;
+    dueDateFrom?: string;
+    dueDateTo?: string;
+    overdueOnly?: boolean;
+    search?: string;
+    asOfDate?: string;
+  }) => {
+    const params = new URLSearchParams();
+    if (filters?.companyId) params.set('companyId', filters.companyId);
+    if (filters?.contractId) params.set('contractId', filters.contractId);
+    if (filters?.status) params.set('status', filters.status);
+    if (filters?.referenceMonth) params.set('referenceMonth', filters.referenceMonth);
+    if (filters?.dueDateFrom) params.set('dueDateFrom', filters.dueDateFrom);
+    if (filters?.dueDateTo) params.set('dueDateTo', filters.dueDateTo);
+    if (filters?.overdueOnly) params.set('overdueOnly', 'true');
+    if (filters?.search) params.set('search', filters.search);
+    if (filters?.asOfDate) params.set('asOfDate', filters.asOfDate);
+    const qs = params.toString();
+    return fetchJson<Receivable[]>(qs ? `/receivables?${qs}` : '/receivables');
+  },
+  getReceivableById: (id: string, asOfDate?: string) => {
+    const params = new URLSearchParams();
+    if (asOfDate) params.set('asOfDate', asOfDate);
+    const qs = params.toString();
+    return fetchJson<Receivable>(
+      qs
+        ? `/receivables/${encodeURIComponent(id)}?${qs}`
+        : `/receivables/${encodeURIComponent(id)}`
+    );
+  },
+  previewReceivables: (data: ReceivablePreviewRequest) =>
+    fetchJson<ReceivablePreviewResponse>('/receivables/preview', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    }),
+  generateReceivables: (data: GenerateReceivablesPayload) =>
+    fetchJson<GenerateReceivablesResponse>('/receivables/generate', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    }),
+  recordReceivablePayment: (id: string, data: RecordReceivablePaymentPayload) =>
+    fetchJson<Receivable>(`/receivables/${encodeURIComponent(id)}/payments`, {
+      method: 'POST',
+      body: JSON.stringify(data)
+    }),
+  reverseReceivablePayment: (
+    receivableId: string,
+    paymentId: string,
+    data: ReverseReceivablePaymentPayload,
+    adminPassword?: string
+  ) =>
+    fetchJson<Receivable>(
+      `/receivables/${encodeURIComponent(receivableId)}/payments/${encodeURIComponent(paymentId)}/reverse`,
+      {
+        method: 'POST',
+        headers: buildAdminHeader(adminPassword),
+        body: JSON.stringify(data)
+      }
+    ),
+  cancelReceivable: (id: string, data: CancelReceivablePayload, adminPassword?: string) =>
+    fetchJson<Receivable>(`/receivables/${encodeURIComponent(id)}/cancel`, {
+      method: 'POST',
+      headers: buildAdminHeader(adminPassword),
+      body: JSON.stringify(data)
+    }),
+
+  // DRE — Eventos financeiros realizados de Contratos (Bloco 3.5.2)
+  getReportContractReceivables: (filters?: { startDate?: string; endDate?: string }) => {
+    const params = new URLSearchParams();
+    if (filters?.startDate) params.set('startDate', filters.startDate);
+    if (filters?.endDate) params.set('endDate', filters.endDate);
+    const qs = params.toString();
+    return fetchJson<DreContractReceivablesResponse>(
+      qs ? `/reports/contract-receivables?${qs}` : '/reports/contract-receivables'
+    );
+  }
 };

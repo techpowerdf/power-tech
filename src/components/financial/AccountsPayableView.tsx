@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { Expense, ExpenseStatus, Seller } from '../../types';
 import { DEFAULT_EXPENSE_CATEGORIES, resolveCategoryIcon } from '../../views/ExpensesView';
+import { getTodayIsoDateLocal } from '../../utils/receivableHelpers';
 
 interface AccountsPayableViewProps {
   expenses: Expense[];
@@ -45,7 +46,7 @@ export const AccountsPayableView: React.FC<AccountsPayableViewProps> = ({
   const [categoryFilter, setCategoryFilter] = useState<string>('todas');
   const [selectedCostCenter, setSelectedCostCenter] = useState<string>('todos');
 
-  const todayStr = useMemo(() => new Date().toISOString().substring(0, 10), []);
+  const todayStr = useMemo(() => getTodayIsoDateLocal(), []);
 
   // Classify and calculate summary metrics
   const summary = useMemo(() => {
