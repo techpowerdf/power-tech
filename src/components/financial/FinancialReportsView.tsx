@@ -180,14 +180,14 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
   return (
     <div className="space-y-5 animate-in fade-in duration-200">
       {/* Barra de Filtros do Relatório */}
-      <div className="p-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-3.5 print:hidden">
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
+      <div className="p-4 bg-slate-900 rounded-2xl border border-slate-800 space-y-3.5 shadow-xl print:hidden">
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pb-3 border-b border-slate-800">
           <div>
-            <h4 className="text-sm font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
-              <FileText className="w-4 h-4 text-blue-600" />
+            <h4 className="text-sm font-bold text-white flex items-center gap-2">
+              <FileText className="w-4 h-4 text-blue-400" />
               Relatórios e Extratos Financeiros
             </h4>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
+            <p className="text-xs text-slate-400">
               Filtre lançamentos por competência, status e centro de custo para auditoria e prestação de contas
             </p>
           </div>
@@ -197,16 +197,16 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
             <button
               onClick={handleExportCSV}
               disabled={filteredExpenses.length === 0}
-              className="flex-1 sm:flex-initial h-9 px-3.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-all disabled:opacity-50"
+              className="flex-1 sm:flex-initial h-9 px-3.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-semibold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-all disabled:opacity-50"
               title="Exportar para Excel (CSV compatível com separador ponto-e-vírgula)"
             >
-              <Download className="w-3.5 h-3.5 text-blue-600" />
+              <Download className="w-3.5 h-3.5 text-blue-400" />
               Exportar Excel
             </button>
             <button
               onClick={handlePrint}
               disabled={filteredExpenses.length === 0}
-              className="flex-1 sm:flex-initial h-9 px-3.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs rounded-xl shadow-sm shadow-blue-500/20 flex items-center justify-center gap-1.5 transition-all disabled:opacity-50"
+              className="flex-1 sm:flex-initial h-9 px-3.5 bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs rounded-xl shadow-lg shadow-blue-600/30 flex items-center justify-center gap-1.5 transition-all disabled:opacity-50"
             >
               <Printer className="w-3.5 h-3.5" />
               Imprimir Extrato
@@ -217,13 +217,13 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
         {/* Linha 1: Seletores de Período */}
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
           <div>
-            <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+            <label className="block text-[11px] font-semibold text-slate-400 mb-1">
               Tipo de Período
             </label>
             <select
               value={periodType}
               onChange={(e) => setPeriodType(e.target.value as any)}
-              className="w-full h-9 px-2.5 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold"
+              className="w-full h-9 px-2.5 text-xs rounded-xl border border-slate-800 bg-slate-950 text-white font-semibold focus:outline-none focus:border-blue-500"
             >
               <option value="mes">Mensal</option>
               <option value="ano">Anual</option>
@@ -233,28 +233,28 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
 
           {periodType === 'mes' && (
             <div>
-              <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+              <label className="block text-[11px] font-semibold text-slate-400 mb-1">
                 Mês de Referência
               </label>
               <input
                 type="month"
                 value={selectedMonth}
                 onChange={(e) => setSelectedMonth(e.target.value)}
-                className="w-full h-9 px-2.5 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold"
+                className="w-full h-9 px-2.5 text-xs rounded-xl border border-slate-800 bg-slate-950 text-white font-semibold focus:outline-none focus:border-blue-500"
               />
             </div>
           )}
 
           {periodType === 'ano' && (
             <div>
-              <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+              <label className="block text-[11px] font-semibold text-slate-400 mb-1">
                 Ano de Referência
               </label>
               <input
                 type="number"
                 value={selectedYear}
                 onChange={(e) => setSelectedYear(e.target.value)}
-                className="w-full h-9 px-2.5 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold"
+                className="w-full h-9 px-2.5 text-xs rounded-xl border border-slate-800 bg-slate-950 text-white font-semibold focus:outline-none focus:border-blue-500"
               />
             </div>
           )}
@@ -262,25 +262,25 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
           {periodType === 'personalizado' && (
             <>
               <div>
-                <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                <label className="block text-[11px] font-semibold text-slate-400 mb-1">
                   Data Inicial
                 </label>
                 <input
                   type="date"
                   value={startDate}
                   onChange={(e) => setStartDate(e.target.value)}
-                  className="w-full h-9 px-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                  className="w-full h-9 px-2 text-xs rounded-xl border border-slate-800 bg-slate-950 text-white focus:outline-none focus:border-blue-500"
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                <label className="block text-[11px] font-semibold text-slate-400 mb-1">
                   Data Final
                 </label>
                 <input
                   type="date"
                   value={endDate}
                   onChange={(e) => setEndDate(e.target.value)}
-                  className="w-full h-9 px-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                  className="w-full h-9 px-2 text-xs rounded-xl border border-slate-800 bg-slate-950 text-white focus:outline-none focus:border-blue-500"
                 />
               </div>
             </>
@@ -288,13 +288,13 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
 
           {/* Status */}
           <div>
-            <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+            <label className="block text-[11px] font-semibold text-slate-400 mb-1">
               Status do Pagamento
             </label>
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
-              className="w-full h-9 px-2.5 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-medium"
+              className="w-full h-9 px-2.5 text-xs rounded-xl border border-slate-800 bg-slate-950 text-white font-medium focus:outline-none focus:border-blue-500"
             >
               <option value="todas">Todos os Status</option>
               <option value="pago">Pagas (Liquidadas)</option>
@@ -306,12 +306,12 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
         </div>
 
         {/* Linha 2: Categoria, Centro de Custo e Busca */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800/60">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-slate-800">
           <div>
             <select
               value={categoryFilter}
               onChange={(e) => setCategoryFilter(e.target.value)}
-              className="w-full h-9 px-2.5 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+              className="w-full h-9 px-2.5 text-xs rounded-xl border border-slate-800 bg-slate-950 text-white focus:outline-none focus:border-blue-500"
             >
               <option value="todas">Todas as Categorias</option>
               {DEFAULT_EXPENSE_CATEGORIES.map((cat) => (
@@ -326,7 +326,7 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
             <select
               value={costCenterFilter}
               onChange={(e) => setCostCenterFilter(e.target.value)}
-              className="w-full h-9 px-2.5 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+              className="w-full h-9 px-2.5 text-xs rounded-xl border border-slate-800 bg-slate-950 text-white focus:outline-none focus:border-blue-500"
             >
               <option value="todos">Todos Centros de Custo</option>
               {COST_CENTERS.map((cc) => (
@@ -344,7 +344,7 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               placeholder="Filtrar por texto, fornecedor..."
-              className="w-full h-9 pl-8 pr-3 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white placeholder:text-slate-400"
+              className="w-full h-9 pl-8 pr-3 text-xs rounded-xl border border-slate-800 bg-slate-950 text-white placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
             />
           </div>
         </div>
@@ -352,33 +352,33 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
 
       {/* Resumo do Relatório (Exibido no ecrã e na impressão) */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <div className="p-3.5 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800">
+        <div className="p-3.5 bg-slate-900 rounded-2xl border border-slate-800 shadow-xl">
           <span className="text-[10px] font-bold uppercase text-slate-400">Total do Período</span>
-          <p className="text-base font-black text-slate-900 dark:text-white mt-0.5">
+          <p className="text-base font-black text-white mt-0.5">
             {hideValues ? '••••••' : `R$ ${totals.totalGeneral.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
           </p>
           <span className="text-[10px] text-slate-400">{totals.count} lançamentos</span>
         </div>
 
-        <div className="p-3.5 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800">
-          <span className="text-[10px] font-bold uppercase text-emerald-600 dark:text-emerald-400">Total Pago</span>
-          <p className="text-base font-black text-emerald-600 dark:text-emerald-400 mt-0.5">
+        <div className="p-3.5 bg-slate-900 rounded-2xl border border-slate-800 shadow-xl">
+          <span className="text-[10px] font-bold uppercase text-emerald-400">Total Pago</span>
+          <p className="text-base font-black text-emerald-400 mt-0.5">
             {hideValues ? '••••••' : `R$ ${totals.totalPaid.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
           </p>
           <span className="text-[10px] text-slate-400">Baixadas no caixa</span>
         </div>
 
-        <div className="p-3.5 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800">
-          <span className="text-[10px] font-bold uppercase text-amber-600 dark:text-amber-400">Total Pendente</span>
-          <p className="text-base font-black text-amber-600 dark:text-amber-400 mt-0.5">
+        <div className="p-3.5 bg-slate-900 rounded-2xl border border-slate-800 shadow-xl">
+          <span className="text-[10px] font-bold uppercase text-amber-400">Total Pendente</span>
+          <p className="text-base font-black text-amber-400 mt-0.5">
             {hideValues ? '••••••' : `R$ ${totals.totalPending.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
           </p>
           <span className="text-[10px] text-slate-400">A liquidar</span>
         </div>
 
-        <div className="p-3.5 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800">
-          <span className="text-[10px] font-bold uppercase text-blue-600 dark:text-blue-400">Taxa de Liquidação</span>
-          <p className="text-base font-black text-blue-600 dark:text-blue-400 mt-0.5">
+        <div className="p-3.5 bg-slate-900 rounded-2xl border border-slate-800 shadow-xl">
+          <span className="text-[10px] font-bold uppercase text-blue-400">Taxa de Liquidação</span>
+          <p className="text-base font-black text-blue-400 mt-0.5">
             {totals.totalGeneral > 0 ? `${((totals.totalPaid / totals.totalGeneral) * 100).toFixed(0)}%` : '0%'}
           </p>
           <span className="text-[10px] text-slate-400">Percentual liquidado</span>
@@ -386,14 +386,14 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
       </div>
 
       {/* Tabela do Extrato Analítico */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-sm">
+      <div className="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden shadow-xl">
         {filteredExpenses.length === 0 ? (
           <div className="p-12 text-center">
-            <FileText className="w-10 h-10 text-slate-300 dark:text-slate-700 mx-auto mb-3" />
-            <h4 className="text-sm font-bold text-slate-700 dark:text-slate-300">
+            <FileText className="w-10 h-10 text-slate-700 mx-auto mb-3" />
+            <h4 className="text-sm font-bold text-slate-300">
               Nenhum registro para os filtros selecionados
             </h4>
-            <p className="text-xs text-slate-500 mt-1">
+            <p className="text-xs text-slate-400 mt-1">
               Altere o período ou os critérios de busca para visualizar os lançamentos.
             </p>
           </div>
@@ -401,7 +401,7 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
-                <tr className="border-b border-slate-100 dark:border-slate-800 bg-slate-50/75 dark:bg-slate-800/40 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                <tr className="border-b border-slate-800 bg-slate-950/80 text-[11px] font-bold text-slate-400 uppercase tracking-wider">
                   <th className="py-2.5 px-3">Data</th>
                   <th className="py-2.5 px-3">Vencimento</th>
                   <th className="py-2.5 px-3">Descrição / Fornecedor</th>
@@ -412,20 +412,20 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
                   <th className="py-2.5 px-3 text-right">Valor Pago</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              <tbody className="divide-y divide-slate-800/60">
                 {filteredExpenses.map((exp) => (
-                  <tr key={exp.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/40">
-                    <td className="py-2 px-3 whitespace-nowrap text-slate-500">
+                  <tr key={exp.id} className="hover:bg-slate-800/40 transition-colors">
+                    <td className="py-2 px-3 whitespace-nowrap text-slate-400">
                       {exp.date ? new Date(exp.date + 'T12:00:00').toLocaleDateString('pt-BR') : '-'}
                     </td>
-                    <td className="py-2 px-3 whitespace-nowrap text-slate-700 dark:text-slate-300 font-medium">
+                    <td className="py-2 px-3 whitespace-nowrap text-slate-200 font-medium">
                       {exp.dueDate ? new Date(exp.dueDate + 'T12:00:00').toLocaleDateString('pt-BR') : '-'}
                     </td>
                     <td className="py-2 px-3">
-                      <div className="font-semibold text-slate-800 dark:text-slate-100">
+                      <div className="font-semibold text-white">
                         {exp.description}
                         {exp.isInstallment && (
-                          <span className="ml-1 text-[10px] font-bold text-purple-600">
+                          <span className="ml-1 text-[10px] font-bold text-purple-300">
                             ({exp.installmentNumber}/{exp.totalInstallments})
                           </span>
                         )}
@@ -436,29 +436,29 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
                         </div>
                       )}
                     </td>
-                    <td className="py-2 px-3 whitespace-nowrap text-slate-600 dark:text-slate-300">
+                    <td className="py-2 px-3 whitespace-nowrap text-slate-300">
                       {exp.category}
                     </td>
-                    <td className="py-2 px-3 whitespace-nowrap text-slate-500 text-[11px] uppercase">
+                    <td className="py-2 px-3 whitespace-nowrap text-slate-400 text-[11px] uppercase">
                       {exp.costCenter || 'LOJA'}
                     </td>
                     <td className="py-2 px-3 whitespace-nowrap">
-                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
                         exp.status === 'pago'
-                          ? 'bg-emerald-500/10 text-emerald-600'
+                          ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
                           : exp.status === 'atrasado'
-                          ? 'bg-rose-500/10 text-rose-600'
+                          ? 'bg-rose-500/10 text-rose-400 border-rose-500/20'
                           : exp.status === 'cancelado'
-                          ? 'bg-slate-100 text-slate-400'
-                          : 'bg-amber-500/10 text-amber-600'
+                          ? 'bg-slate-800 text-slate-400 border-slate-700'
+                          : 'bg-amber-500/10 text-amber-400 border-amber-500/20'
                       }`}>
                         {(exp.status || 'pago').toUpperCase()}
                       </span>
                     </td>
-                    <td className="py-2 px-3 text-right whitespace-nowrap font-bold text-slate-900 dark:text-white">
+                    <td className="py-2 px-3 text-right whitespace-nowrap font-bold text-white">
                       {hideValues ? '••••••' : `R$ ${Number(exp.amount || 0).toFixed(2)}`}
                     </td>
-                    <td className="py-2 px-3 text-right whitespace-nowrap text-emerald-600 dark:text-emerald-400 font-semibold">
+                    <td className="py-2 px-3 text-right whitespace-nowrap text-emerald-400 font-semibold">
                       {hideValues ? '••••••' : exp.status === 'pago' ? `R$ ${Number(exp.paidAmount !== undefined ? exp.paidAmount : exp.amount).toFixed(2)}` : '-'}
                     </td>
                   </tr>

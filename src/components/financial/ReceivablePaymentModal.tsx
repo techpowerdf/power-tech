@@ -152,23 +152,23 @@ export const ReceivablePaymentModal: React.FC<ReceivablePaymentModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="receivable-payment-modal-title"
     >
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl w-full max-w-lg overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden animate-in fade-in zoom-in-95 duration-200">
         {/* Cabeçalho */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800 bg-slate-950/60">
           <div>
             <h3
               id="receivable-payment-modal-title"
-              className="text-base font-bold text-slate-800 dark:text-white flex items-center gap-2"
+              className="text-base font-bold text-white flex items-center gap-2"
             >
-              <DollarSign className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+              <DollarSign className="w-4 h-4 text-emerald-400" />
               Registrar Pagamento — {receivable.code}
             </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            <p className="text-xs text-slate-400 mt-0.5">
               {companyDisplay} • {receivable.contractCodeSnapshot} • Comp.{' '}
               {formatReferenceMonthBr(receivable.referenceMonth)}
             </p>
@@ -177,7 +177,7 @@ export const ReceivablePaymentModal: React.FC<ReceivablePaymentModalProps> = ({
             type="button"
             onClick={onClose}
             disabled={isSubmitting}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition-colors disabled:opacity-50"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors disabled:opacity-50"
             title="Fechar"
           >
             <X className="w-4 h-4" />
@@ -187,38 +187,38 @@ export const ReceivablePaymentModal: React.FC<ReceivablePaymentModalProps> = ({
         <form onSubmit={handleSubmit} className="p-5 space-y-4 max-h-[82vh] overflow-y-auto">
           {/* Resumo de Saldos */}
           <div className="grid grid-cols-3 gap-2.5">
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 p-2.5">
-              <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+            <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-2.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
                 Original
               </div>
-              <div className="text-sm font-bold text-slate-800 dark:text-white mt-0.5">
+              <div className="text-sm font-bold text-white mt-0.5">
                 {formatCurrencyBrl(receivable.originalAmount)}
               </div>
             </div>
-            <div className="rounded-xl border border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/70 dark:bg-emerald-500/10 p-2.5">
-              <div className="text-[10px] font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">
+            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-2.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wide text-emerald-400">
                 Já Recebido
               </div>
-              <div className="text-sm font-bold text-emerald-700 dark:text-emerald-300 mt-0.5">
+              <div className="text-sm font-bold text-emerald-400 mt-0.5">
                 {formatCurrencyBrl(receivable.paidAmount)}
               </div>
             </div>
-            <div className="rounded-xl border border-amber-200 dark:border-amber-500/30 bg-amber-50/70 dark:bg-amber-500/10 p-2.5">
-              <div className="text-[10px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">
+            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-2.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wide text-amber-400">
                 Saldo Pendente
               </div>
-              <div className="text-sm font-bold text-amber-700 dark:text-amber-300 mt-0.5">
+              <div className="text-sm font-bold text-amber-400 mt-0.5">
                 {formatCurrencyBrl(receivable.remainingBalance)}
               </div>
             </div>
           </div>
 
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center justify-between px-1">
+          <div className="text-[11px] text-slate-400 flex items-center justify-between px-1">
             <span>Vencimento: {formatIsoDateBr(receivable.dueDate)}</span>
             <button
               type="button"
               onClick={handleFillFullBalance}
-              className="text-blue-600 dark:text-blue-400 hover:underline font-semibold"
+              className="text-blue-400 hover:underline font-semibold"
             >
               Preencher saldo total ({formatCurrencyBrl(receivable.remainingBalance)})
             </button>
@@ -229,7 +229,7 @@ export const ReceivablePaymentModal: React.FC<ReceivablePaymentModalProps> = ({
             <div>
               <label
                 htmlFor="rcv-pay-amount"
-                className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                className="block text-xs font-semibold text-slate-300 mb-1"
               >
                 Valor Recebido (R$) *
               </label>
@@ -241,10 +241,10 @@ export const ReceivablePaymentModal: React.FC<ReceivablePaymentModalProps> = ({
                 onChange={(e) => handleAmountChange(e.target.value)}
                 placeholder="0,00"
                 required
-                className={`w-full px-3 py-2 text-sm rounded-xl border bg-white dark:bg-slate-800 text-slate-800 dark:text-white focus:outline-none focus:ring-2 ${
+                className={`w-full px-3 py-2 text-sm rounded-xl border bg-slate-950 text-white placeholder:text-slate-500 focus:outline-none ${
                   isOverpayment
-                    ? 'border-rose-400 focus:ring-rose-500/30'
-                    : 'border-slate-200 dark:border-slate-700 focus:ring-blue-500/30'
+                    ? 'border-rose-500 focus:border-rose-400'
+                    : 'border-slate-800 focus:border-blue-500'
                 }`}
               />
             </div>
@@ -252,7 +252,7 @@ export const ReceivablePaymentModal: React.FC<ReceivablePaymentModalProps> = ({
             <div>
               <label
                 htmlFor="rcv-pay-date"
-                className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                className="block text-xs font-semibold text-slate-300 mb-1"
               >
                 <span className="inline-flex items-center gap-1">
                   <Calendar className="w-3.5 h-3.5" />
@@ -268,7 +268,7 @@ export const ReceivablePaymentModal: React.FC<ReceivablePaymentModalProps> = ({
                   setClientRequestId(generateReceivableClientRequestId('pay'));
                 }}
                 required
-                className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                className="w-full px-3 py-2 text-sm rounded-xl border border-slate-800 bg-slate-950 text-white focus:outline-none focus:border-blue-500"
               />
             </div>
           </div>
@@ -278,10 +278,10 @@ export const ReceivablePaymentModal: React.FC<ReceivablePaymentModalProps> = ({
             <div
               className={`rounded-xl border px-3 py-2 text-xs flex items-center gap-2 ${
                 isOverpayment
-                  ? 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300'
+                  ? 'border-rose-500/30 bg-rose-500/10 text-rose-300'
                   : postPaymentRemainingCents === 0
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300'
-                  : 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300'
+                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                  : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
               }`}
             >
               {isOverpayment ? (
@@ -315,7 +315,7 @@ export const ReceivablePaymentModal: React.FC<ReceivablePaymentModalProps> = ({
             <div>
               <label
                 htmlFor="rcv-pay-method"
-                className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                className="block text-xs font-semibold text-slate-300 mb-1"
               >
                 <span className="inline-flex items-center gap-1">
                   <CreditCard className="w-3.5 h-3.5" />
@@ -329,7 +329,7 @@ export const ReceivablePaymentModal: React.FC<ReceivablePaymentModalProps> = ({
                   setPaymentMethod(e.target.value as ReceivablePaymentMethod);
                   setClientRequestId(generateReceivableClientRequestId('pay'));
                 }}
-                className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                className="w-full px-3 py-2 text-sm rounded-xl border border-slate-800 bg-slate-950 text-white focus:outline-none focus:border-blue-500"
               >
                 {VALID_RECEIVABLE_PAYMENT_METHODS.map((method) => (
                   <option key={method} value={method}>
@@ -342,7 +342,7 @@ export const ReceivablePaymentModal: React.FC<ReceivablePaymentModalProps> = ({
             <div>
               <label
                 htmlFor="rcv-pay-ref"
-                className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                className="block text-xs font-semibold text-slate-300 mb-1"
               >
                 Comprovante / Referência (opcional)
               </label>
@@ -352,7 +352,7 @@ export const ReceivablePaymentModal: React.FC<ReceivablePaymentModalProps> = ({
                 value={referenceCode}
                 onChange={(e) => setReferenceCode(e.target.value)}
                 placeholder="Ex: E2E PIX, NSU, nº boleto..."
-                className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                className="w-full px-3 py-2 text-sm rounded-xl border border-slate-800 bg-slate-950 text-white placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
               />
             </div>
           </div>
@@ -361,7 +361,7 @@ export const ReceivablePaymentModal: React.FC<ReceivablePaymentModalProps> = ({
           <div>
             <label
               htmlFor="rcv-pay-notes"
-              className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+              className="block text-xs font-semibold text-slate-300 mb-1"
             >
               Observações (opcional)
             </label>
@@ -371,14 +371,14 @@ export const ReceivablePaymentModal: React.FC<ReceivablePaymentModalProps> = ({
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Detalhes do recebimento..."
-              className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/30 resize-none"
+              className="w-full px-3 py-2 text-sm rounded-xl border border-slate-800 bg-slate-950 text-white placeholder:text-slate-500 focus:outline-none focus:border-blue-500 resize-none"
             />
           </div>
 
           {errorMsg && (
             <div
               role="alert"
-              className="rounded-xl border border-rose-200 dark:border-rose-500/30 bg-rose-50 dark:bg-rose-500/10 px-3 py-2.5 text-xs text-rose-700 dark:text-rose-300 flex items-start gap-2"
+              className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-300 flex items-start gap-2"
             >
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{errorMsg}</span>
@@ -386,19 +386,19 @@ export const ReceivablePaymentModal: React.FC<ReceivablePaymentModalProps> = ({
           )}
 
           {/* Ações */}
-          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-800">
             <button
               type="button"
               onClick={onClose}
               disabled={isSubmitting}
-              className="px-4 py-2 text-xs font-semibold rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors disabled:opacity-50"
+              className="px-4 py-2 text-xs font-semibold rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition-colors disabled:opacity-50"
             >
               Cancelar
             </button>
             <button
               type="submit"
               disabled={isSubmitting || isInvalidAmount || isOverpayment}
-              className="px-4 py-2 text-xs font-semibold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm flex items-center gap-1.5 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+              className="px-4 py-2 text-xs font-semibold rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg shadow-emerald-600/20 flex items-center gap-1.5 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {isSubmitting ? (
                 <>

@@ -144,45 +144,45 @@ export const RecurringExpensesView: React.FC<RecurringExpensesViewProps> = ({
   return (
     <div className="space-y-5 animate-in fade-in duration-200">
       {/* Top Banner & Generation Trigger */}
-      <div className="p-5 bg-gradient-to-r from-blue-600 to-indigo-700 rounded-2xl text-white shadow-md flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+      <div className="p-5 bg-slate-900 rounded-2xl border border-slate-800 shadow-xl flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2">
-            <span className="p-1.5 rounded-lg bg-white/10 backdrop-blur-md">
+          <div className="flex items-center gap-2.5">
+            <span className="p-2 rounded-xl bg-blue-600/20 text-blue-400 border border-blue-500/30">
               <Repeat className="w-5 h-5" />
             </span>
-            <h3 className="text-base font-bold">Gestão de Despesas Recorrentes Fixas</h3>
+            <h3 className="text-base font-bold text-white">Gestão de Despesas Recorrentes Fixas</h3>
           </div>
-          <p className="text-xs text-blue-100 mt-1 max-w-xl">
+          <p className="text-xs text-slate-400 mt-1.5 max-w-xl">
             Automatize o lançamento de compromissos fixos mensais (Aluguel, Internet, DAS-MEI, Água, Contabilidade). O sistema prevê os pagamentos sem duplicidade.
           </p>
-          <div className="mt-3 flex items-center gap-3 text-xs font-semibold">
-            <span className="bg-white/15 px-3 py-1 rounded-full">
+          <div className="mt-3 flex flex-wrap items-center gap-2.5 text-xs font-semibold">
+            <span className="bg-slate-950/80 border border-slate-800 text-blue-400 px-3 py-1 rounded-full">
               {recurringRules.filter((r) => r.active).length} Regras Ativas
             </span>
-            <span className="bg-white/15 px-3 py-1 rounded-full">
+            <span className="bg-slate-950/80 border border-slate-800 text-emerald-400 px-3 py-1 rounded-full">
               Previsão Mensal: {hideValues ? '••••••' : `R$ ${totalMonthlyCommitment.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
             </span>
           </div>
         </div>
 
         {/* Bloco de Ação: Gerar Lançamentos */}
-        <div className="bg-white/10 backdrop-blur-md border border-white/20 p-3 rounded-xl flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full md:w-auto">
+        <div className="bg-slate-950/80 border border-slate-800 p-3 rounded-xl flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full md:w-auto shrink-0">
           <div className="flex flex-col">
-            <label className="text-[10px] uppercase font-bold text-blue-100 tracking-wider">
+            <label className="text-[10px] uppercase font-bold text-slate-400 tracking-wider mb-1">
               Mês Alvo
             </label>
             <input
               type="month"
               value={targetMonth}
               onChange={(e) => setTargetMonth(e.target.value)}
-              className="h-8 px-2 text-xs font-bold rounded-lg bg-white text-slate-800 border-none outline-none"
+              className="h-9 px-2.5 text-xs font-bold rounded-xl bg-slate-900 text-white border border-slate-700 focus:outline-none focus:border-blue-500 transition-colors"
             />
           </div>
 
           <button
             onClick={handleGenerateMonth}
             disabled={isGenerating || recurringRules.filter((r) => r.active).length === 0}
-            className="h-8 px-3.5 bg-emerald-500 hover:bg-emerald-600 active:scale-95 text-white font-bold text-xs rounded-lg shadow-sm flex items-center justify-center gap-1.5 transition-all disabled:opacity-50 mt-auto"
+            className="h-9 px-4 bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-bold text-xs rounded-xl shadow-lg shadow-emerald-600/20 flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-all disabled:opacity-50 mt-auto"
           >
             {isGenerating ? (
               <>
@@ -204,10 +204,10 @@ export const RecurringExpensesView: React.FC<RecurringExpensesViewProps> = ({
         <div
           className={`p-4 rounded-xl text-xs flex items-center justify-between gap-3 border ${
             generationFeedback.type === 'success'
-              ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
+              ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
               : generationFeedback.type === 'info'
-              ? 'bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/30'
-              : 'bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/30'
+              ? 'bg-blue-500/10 text-blue-400 border-blue-500/30'
+              : 'bg-rose-500/10 text-rose-400 border-rose-500/30'
           }`}
         >
           <div className="flex items-center gap-2">
@@ -220,7 +220,7 @@ export const RecurringExpensesView: React.FC<RecurringExpensesViewProps> = ({
           </div>
           <button
             onClick={() => setGenerationFeedback(null)}
-            className="text-slate-400 hover:text-slate-600 font-bold"
+            className="text-slate-400 hover:text-white font-bold"
           >
             ✕
           </button>
@@ -228,19 +228,19 @@ export const RecurringExpensesView: React.FC<RecurringExpensesViewProps> = ({
       )}
 
       {/* Header com botão de Adicionar Regra */}
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-3">
         <div>
-          <h4 className="text-sm font-bold text-slate-800 dark:text-slate-100">
+          <h4 className="text-sm font-bold text-white">
             Regras de Recorrência Cadastradas
           </h4>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
+          <p className="text-xs text-slate-400">
             Contas geradas mensalmente de forma idempotente sem duplicação
           </p>
         </div>
 
         <button
           onClick={() => setIsModalOpen(true)}
-          className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-semibold text-xs rounded-xl shadow-sm shadow-blue-500/20 flex items-center gap-1.5 transition-all"
+          className="px-3.5 py-2 bg-blue-600 hover:bg-blue-500 active:scale-95 text-white font-bold text-xs rounded-xl shadow-lg shadow-blue-600/30 flex items-center gap-1.5 transition-all shrink-0"
         >
           <Plus className="w-4 h-4" />
           Nova Regra Recorrente
@@ -249,17 +249,17 @@ export const RecurringExpensesView: React.FC<RecurringExpensesViewProps> = ({
 
       {/* Lista de Regras */}
       {recurringRules.length === 0 ? (
-        <div className="p-12 text-center bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800">
-          <Repeat className="w-10 h-10 text-slate-300 dark:text-slate-700 mx-auto mb-3" />
-          <h4 className="text-sm font-bold text-slate-700 dark:text-slate-300">
+        <div className="p-12 text-center bg-slate-900 rounded-2xl border border-slate-800 shadow-xl">
+          <Repeat className="w-10 h-10 text-slate-700 mx-auto mb-3" />
+          <h4 className="text-sm font-bold text-slate-300">
             Nenhuma despesa recorrente cadastrada
           </h4>
-          <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto mb-4">
+          <p className="text-xs text-slate-400 mt-1 max-w-sm mx-auto mb-4">
             Cadastre seus gastos fixos mensais para gerar os compromissos com 1 clique no início de cada mês.
           </p>
           <button
             onClick={() => setIsModalOpen(true)}
-            className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs rounded-xl shadow-sm transition-all"
+            className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs rounded-xl shadow-lg shadow-blue-600/30 transition-all"
           >
             Cadastrar Primeira Regra
           </button>
@@ -275,17 +275,17 @@ export const RecurringExpensesView: React.FC<RecurringExpensesViewProps> = ({
                 key={rule.id}
                 className={`p-4 rounded-2xl border transition-all ${
                   rule.active
-                    ? 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 shadow-sm'
-                    : 'bg-slate-50 dark:bg-slate-900/40 border-slate-200/60 dark:border-slate-800/60 opacity-60'
+                    ? 'bg-slate-900 border-slate-800 shadow-xl'
+                    : 'bg-slate-950/60 border-slate-800/70 opacity-60'
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2.5">
-                    <div className={`w-9 h-9 rounded-xl flex items-center justify-center ${catDef?.bgColor || 'bg-blue-500/10'} ${catDef?.color || 'text-blue-600'}`}>
+                    <div className={`w-9 h-9 rounded-xl flex items-center justify-center ${catDef?.bgColor || 'bg-blue-500/10'} ${catDef?.color || 'text-blue-400'}`}>
                       <CatIcon className="w-4 h-4" />
                     </div>
                     <div>
-                      <h5 className="text-xs font-bold text-slate-800 dark:text-slate-100 line-clamp-1">
+                      <h5 className="text-xs font-bold text-white line-clamp-1">
                         {rule.description}
                       </h5>
                       <span className="text-[10px] text-slate-400">
@@ -294,46 +294,46 @@ export const RecurringExpensesView: React.FC<RecurringExpensesViewProps> = ({
                     </div>
                   </div>
 
-                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${rule.active ? 'bg-emerald-500/10 text-emerald-600' : 'bg-slate-200 dark:bg-slate-800 text-slate-500'}`}>
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${rule.active ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : 'bg-slate-800 text-slate-400 border-slate-700'}`}>
                     {rule.active ? 'Ativa' : 'Pausada'}
                   </span>
                 </div>
 
-                <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-xs">
+                <div className="mt-3 pt-3 border-t border-slate-800 flex items-center justify-between text-xs">
                   <div>
                     <span className="text-[10px] text-slate-400 block">Vencimento</span>
-                    <strong className="text-slate-700 dark:text-slate-300">
+                    <strong className="text-slate-200">
                       Todo dia {rule.dueDay}
                     </strong>
                   </div>
 
                   <div className="text-right">
                     <span className="text-[10px] text-slate-400 block">Valor Previsto</span>
-                    <strong className="text-sm font-black text-slate-900 dark:text-white">
+                    <strong className="text-sm font-black text-white">
                       {hideValues ? '••••••' : `R$ ${resolveRecurringRuleAmount(rule).toFixed(2)}`}
                     </strong>
                   </div>
                 </div>
 
                 {rule.supplierName && (
-                  <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">
-                    Fornecedor: <span className="font-semibold text-slate-700 dark:text-slate-300">{rule.supplierName}</span>
+                  <p className="mt-2 text-[11px] text-slate-400">
+                    Fornecedor: <span className="font-semibold text-slate-200">{rule.supplierName}</span>
                   </p>
                 )}
 
-                <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
+                <div className="mt-3 pt-2.5 border-t border-slate-800 flex items-center justify-between">
                   <button
                     onClick={() => handleToggleActive(rule.id)}
-                    className="text-[11px] font-semibold text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 flex items-center gap-1 transition-colors"
+                    className="text-[11px] font-semibold text-slate-400 hover:text-blue-400 flex items-center gap-1 transition-colors"
                   >
                     {rule.active ? (
                       <>
-                        <PauseCircle className="w-3.5 h-3.5 text-amber-500" />
+                        <PauseCircle className="w-3.5 h-3.5 text-amber-400" />
                         Pausar
                       </>
                     ) : (
                       <>
-                        <PlayCircle className="w-3.5 h-3.5 text-emerald-500" />
+                        <PlayCircle className="w-3.5 h-3.5 text-emerald-400" />
                         Ativar
                       </>
                     )}
@@ -341,7 +341,7 @@ export const RecurringExpensesView: React.FC<RecurringExpensesViewProps> = ({
 
                   <button
                     onClick={() => handleDeleteRule(rule.id)}
-                    className="p-1 rounded-lg text-slate-400 hover:text-rose-600 transition-colors"
+                    className="p-1 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-slate-800 transition-colors"
                     title="Excluir regra"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
@@ -355,16 +355,16 @@ export const RecurringExpensesView: React.FC<RecurringExpensesViewProps> = ({
 
       {/* Modal de Criação de Regra Recorrente */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-md overflow-hidden">
-            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30">
-              <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
-                <Repeat className="w-4 h-4 text-blue-500" />
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in duration-200">
+          <div className="bg-slate-900 rounded-2xl shadow-2xl border border-slate-800 w-full max-w-md overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800 bg-slate-950/60">
+              <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                <Repeat className="w-4 h-4 text-blue-400" />
                 Nova Regra de Despesa Recorrente
               </h3>
               <button
                 onClick={() => setIsModalOpen(false)}
-                className="text-slate-400 hover:text-slate-600 p-1"
+                className="text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg p-1 transition-colors"
               >
                 ✕
               </button>
@@ -372,7 +372,7 @@ export const RecurringExpensesView: React.FC<RecurringExpensesViewProps> = ({
 
             <form onSubmit={handleCreateRule} className="p-5 space-y-3.5">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
                   Descrição do Gasto Fixo *
                 </label>
                 <input
@@ -381,13 +381,13 @@ export const RecurringExpensesView: React.FC<RecurringExpensesViewProps> = ({
                   onChange={(e) => setDescription(e.target.value)}
                   placeholder="Ex: Aluguel do Ponto Comercial, Link Fibra"
                   required
-                  className="w-full h-9 px-3 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                  className="w-full h-9 px-3 text-xs rounded-xl border border-slate-800 bg-slate-950 text-white placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
                     Valor Previsto (R$) *
                   </label>
                   <input
@@ -398,12 +398,12 @@ export const RecurringExpensesView: React.FC<RecurringExpensesViewProps> = ({
                     onChange={(e) => setExpectedAmount(e.target.value)}
                     placeholder="0,00"
                     required
-                    className="w-full h-9 px-3 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                    className="w-full h-9 px-3 text-xs font-bold rounded-xl border border-slate-800 bg-slate-950 text-white placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
                     Dia do Vencimento *
                   </label>
                   <input
@@ -413,20 +413,20 @@ export const RecurringExpensesView: React.FC<RecurringExpensesViewProps> = ({
                     value={dueDay}
                     onChange={(e) => setDueDay(parseInt(e.target.value, 10))}
                     required
-                    className="w-full h-9 px-3 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                    className="w-full h-9 px-3 text-xs font-bold rounded-xl border border-slate-800 bg-slate-950 text-white focus:outline-none focus:border-blue-500"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
                     Categoria *
                   </label>
                   <select
                     value={category}
                     onChange={(e) => setCategory(e.target.value)}
-                    className="w-full h-9 px-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                    className="w-full h-9 px-2 text-xs rounded-xl border border-slate-800 bg-slate-950 text-white focus:outline-none focus:border-blue-500"
                   >
                     {DEFAULT_EXPENSE_CATEGORIES.map((cat) => (
                       <option key={cat.id} value={cat.id}>
@@ -437,13 +437,13 @@ export const RecurringExpensesView: React.FC<RecurringExpensesViewProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
                     Periodicidade
                   </label>
                   <select
                     value={frequency}
                     onChange={(e) => setFrequency(e.target.value as RecurringFrequency)}
-                    className="w-full h-9 px-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                    className="w-full h-9 px-2 text-xs rounded-xl border border-slate-800 bg-slate-950 text-white focus:outline-none focus:border-blue-500"
                   >
                     <option value="mensal">Mensal</option>
                     <option value="semanal">Semanal</option>
@@ -455,7 +455,7 @@ export const RecurringExpensesView: React.FC<RecurringExpensesViewProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
                   Fornecedor / Beneficiário (Opcional)
                 </label>
                 <input
@@ -463,21 +463,21 @@ export const RecurringExpensesView: React.FC<RecurringExpensesViewProps> = ({
                   value={supplierName}
                   onChange={(e) => setSupplierName(e.target.value)}
                   placeholder="Ex: Imobiliária Central, Enel"
-                  className="w-full h-9 px-3 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                  className="w-full h-9 px-3 text-xs rounded-xl border border-slate-800 bg-slate-950 text-white placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
                 />
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-800">
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
-                  className="px-3.5 py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 rounded-lg hover:bg-slate-100"
+                  className="px-3.5 py-1.5 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl transition-colors"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm"
+                  className="px-4 py-1.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-500 rounded-xl shadow-lg shadow-blue-600/20 transition-all"
                 >
                   Salvar Regra
                 </button>

@@ -376,14 +376,14 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
   // Sem permissão financeira (expenses)
   if (!perms.canViewReceivables) {
     return (
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center space-y-3 shadow-sm">
-        <div className="w-12 h-12 rounded-2xl bg-rose-50 dark:bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center justify-center mx-auto">
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center space-y-3 shadow-xl">
+        <div className="w-12 h-12 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-400 flex items-center justify-center mx-auto">
           <Lock className="w-6 h-6" />
         </div>
-        <h3 className="text-base font-bold text-slate-800 dark:text-white">
+        <h3 className="text-base font-bold text-white">
           Acesso restrito a Contas a Receber
         </h3>
-        <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+        <p className="text-xs text-slate-400 max-w-md mx-auto">
           Seu usuário não possui permissão do módulo Financeiro/Despesas para consultar ou baixar
           cobranças.
         </p>
@@ -394,18 +394,18 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
   return (
     <div className="space-y-4">
       {/* Cabeçalho da Sub-aba */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-bold text-slate-800 dark:text-white flex items-center gap-2">
-            <Receipt className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+          <h2 className="text-lg font-bold text-white flex items-center gap-2">
+            <Receipt className="w-5 h-5 text-blue-400" />
             Contas a Receber de Contratos
           </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+          <p className="text-xs text-slate-400 mt-0.5">
             Faturamento contratual manual com pré-visualização, pagamentos parciais/totais,
             estornos e histórico auditável.
           </p>
           {!perms.canGenerateBilling && (
-            <p className="text-[11px] text-amber-700 dark:text-amber-300 mt-1 flex items-center gap-1">
+            <p className="text-[11px] text-amber-400 mt-1 flex items-center gap-1">
               <Lock className="w-3 h-3" />
               Modo Financeiro: geração de novas cobranças requer permissão comercial (Empresas).
             </p>
@@ -417,7 +417,7 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
             type="button"
             onClick={loadReceivablesData}
             disabled={isLoading}
-            className="px-3 py-2 text-xs font-semibold rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5 transition-all disabled:opacity-50"
+            className="px-3 py-2 text-xs font-semibold rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 flex items-center gap-1.5 transition-all disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
             Atualizar
@@ -427,7 +427,7 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
             <button
               type="button"
               onClick={() => setIsGenerateModalOpen(true)}
-              className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-95 text-white shadow-sm shadow-blue-500/20 flex items-center gap-1.5 transition-all"
+              className="px-3.5 py-2 text-xs font-bold rounded-xl bg-blue-600 hover:bg-blue-500 active:scale-95 text-white shadow-lg shadow-blue-600/30 flex items-center gap-1.5 transition-all"
             >
               <PlusCircle className="w-4 h-4" />
               Gerar Cobranças
@@ -442,8 +442,8 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
           role={actionBanner.type === 'error' ? 'alert' : 'status'}
           className={`rounded-2xl border px-4 py-3 text-xs flex items-center justify-between gap-3 ${
             actionBanner.type === 'success'
-              ? 'border-emerald-200 dark:border-emerald-500/30 bg-emerald-50 dark:bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
-              : 'border-rose-200 dark:border-rose-500/30 bg-rose-50 dark:bg-rose-500/10 text-rose-800 dark:text-rose-200'
+              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+              : 'border-rose-500/30 bg-rose-500/10 text-rose-300'
           }`}
         >
           <div className="flex items-center gap-2 font-medium">
@@ -457,7 +457,7 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
           <button
             type="button"
             onClick={() => setActionBanner(null)}
-            className="p-1 rounded-lg hover:bg-black/5 dark:hover:bg-white/10"
+            className="p-1 rounded-lg hover:bg-slate-800/60"
             title="Fechar aviso"
           >
             <X className="w-3.5 h-3.5" />
@@ -467,50 +467,50 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
 
       {/* KPIs de Contas a Receber (excluindo canceladas) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm">
-          <div className="text-[11px] font-bold uppercase tracking-wide text-blue-600 dark:text-blue-400">
+        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-xl">
+          <div className="text-[11px] font-bold uppercase tracking-wide text-blue-400">
             Total em aberto
           </div>
-          <div className="text-xl font-black text-slate-800 dark:text-white mt-1">
+          <div className="text-xl font-black text-white mt-1">
             {formatCurrencyBrl(kpis.totalOpenAmount, hideValues)}
           </div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+          <div className="text-[11px] text-slate-400 mt-1">
             {kpis.totalOpenCount} cobrança(s) com saldo pendente
           </div>
         </div>
 
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm">
-          <div className="text-[11px] font-bold uppercase tracking-wide text-emerald-600 dark:text-emerald-400">
+        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-xl">
+          <div className="text-[11px] font-bold uppercase tracking-wide text-emerald-400">
             Total recebido
           </div>
-          <div className="text-xl font-black text-emerald-700 dark:text-emerald-300 mt-1">
+          <div className="text-xl font-black text-emerald-400 mt-1">
             {formatCurrencyBrl(kpis.totalReceivedAmount, hideValues)}
           </div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+          <div className="text-[11px] text-slate-400 mt-1">
             {kpis.totalPaidCount} quitada(s) • {kpis.totalPartiallyPaidCount} parcial(is)
           </div>
         </div>
 
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm">
-          <div className="text-[11px] font-bold uppercase tracking-wide text-rose-600 dark:text-rose-400">
+        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-xl">
+          <div className="text-[11px] font-bold uppercase tracking-wide text-rose-400">
             Total vencido
           </div>
-          <div className="text-xl font-black text-rose-600 dark:text-rose-400 mt-1">
+          <div className="text-xl font-black text-rose-400 mt-1">
             {formatCurrencyBrl(kpis.totalOverdueAmount, hideValues)}
           </div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+          <div className="text-[11px] text-slate-400 mt-1">
             {kpis.totalOverdueCount} título(s) vencido(s) em aberto
           </div>
         </div>
 
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm">
-          <div className="text-[11px] font-bold uppercase tracking-wide text-amber-600 dark:text-amber-400">
+        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-xl">
+          <div className="text-[11px] font-bold uppercase tracking-wide text-amber-400">
             Total parcialmente pago
           </div>
-          <div className="text-xl font-black text-amber-700 dark:text-amber-300 mt-1">
+          <div className="text-xl font-black text-amber-400 mt-1">
             {formatCurrencyBrl(kpis.totalPartiallyPaidAmount, hideValues)}
           </div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+          <div className="text-[11px] text-slate-400 mt-1">
             {kpis.totalPartiallyPaidCount} título(s) • Restante{' '}
             {formatCurrencyBrl(kpis.totalPartiallyPaidRemainingAmount, hideValues)}
           </div>
@@ -518,9 +518,9 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
       </div>
 
       {/* Filtros */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm space-y-3">
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-xl space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+          <span className="text-xs font-bold uppercase tracking-wide text-slate-400 flex items-center gap-1.5">
             <Filter className="w-3.5 h-3.5" />
             Filtros
           </span>
@@ -529,7 +529,7 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
             <button
               type="button"
               onClick={() => setFilters(createDefaultReceivableFilters())}
-              className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1"
+              className="text-xs font-semibold text-blue-400 hover:underline flex items-center gap-1"
             >
               <X className="w-3.5 h-3.5" />
               Limpar filtros
@@ -547,7 +547,7 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
               onChange={(e) => setFilters((prev) => ({ ...prev, searchTerm: e.target.value }))}
               placeholder="Buscar código, empresa ou contrato..."
               aria-label="Buscar cobrança"
-              className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+              className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-slate-800 bg-slate-950 text-white placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
             />
           </div>
 
@@ -558,7 +558,7 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
               setFilters((prev) => ({ ...prev, companyId: e.target.value, contractId: '' }))
             }
             aria-label="Filtrar por empresa"
-            className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+            className="w-full px-3 py-2 text-xs rounded-xl border border-slate-800 bg-slate-950 text-white focus:outline-none focus:border-blue-500"
           >
             <option value="">Todas as empresas</option>
             {companyFilterOptions.map((c) => (
@@ -573,7 +573,7 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
             value={filters.contractId}
             onChange={(e) => setFilters((prev) => ({ ...prev, contractId: e.target.value }))}
             aria-label="Filtrar por contrato"
-            className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+            className="w-full px-3 py-2 text-xs rounded-xl border border-slate-800 bg-slate-950 text-white focus:outline-none focus:border-blue-500"
           >
             <option value="">Todos os contratos</option>
             {contractFilterOptions.map((c) => (
@@ -593,7 +593,7 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
               }))
             }
             aria-label="Filtrar por situação"
-            className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+            className="w-full px-3 py-2 text-xs rounded-xl border border-slate-800 bg-slate-950 text-white focus:outline-none focus:border-blue-500"
           >
             <option value="">Todas as situações</option>
             {VALID_RECEIVABLE_STATUSES.map((st) => (
@@ -615,7 +615,7 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
                 setFilters((prev) => ({ ...prev, referenceMonth: e.target.value }))
               }
               aria-label="Filtrar por competência"
-              className="w-full px-3 py-1.5 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+              className="w-full px-3 py-1.5 text-xs rounded-xl border border-slate-800 bg-slate-950 text-white focus:outline-none focus:border-blue-500"
             />
           </div>
 
@@ -629,7 +629,7 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
               value={filters.dueDateFrom}
               onChange={(e) => setFilters((prev) => ({ ...prev, dueDateFrom: e.target.value }))}
               aria-label="Vencimento inicial"
-              className="w-full px-3 py-1.5 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+              className="w-full px-3 py-1.5 text-xs rounded-xl border border-slate-800 bg-slate-950 text-white focus:outline-none focus:border-blue-500"
             />
           </div>
 
@@ -643,22 +643,22 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
               value={filters.dueDateTo}
               onChange={(e) => setFilters((prev) => ({ ...prev, dueDateTo: e.target.value }))}
               aria-label="Vencimento final"
-              className="w-full px-3 py-1.5 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+              className="w-full px-3 py-1.5 text-xs rounded-xl border border-slate-800 bg-slate-950 text-white focus:outline-none focus:border-blue-500"
             />
           </div>
 
           {/* Somente Vencidas */}
           <div className="flex items-end pb-0.5">
-            <label className="w-full flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 cursor-pointer text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/60 transition-colors">
+            <label className="w-full flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-800 bg-slate-950 cursor-pointer text-xs font-semibold text-slate-200 hover:bg-slate-800 transition-colors">
               <input
                 type="checkbox"
                 checked={filters.overdueOnly}
                 onChange={(e) =>
                   setFilters((prev) => ({ ...prev, overdueOnly: e.target.checked }))
                 }
-                className="rounded border-slate-300 text-rose-600 focus:ring-rose-500"
+                className="rounded border-slate-700 bg-slate-900 text-rose-500 focus:ring-rose-500"
               />
-              <Clock className="w-3.5 h-3.5 text-rose-500" />
+              <Clock className="w-3.5 h-3.5 text-rose-400" />
               Somente vencidas
             </label>
           </div>
@@ -669,7 +669,7 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
       {loadError && (
         <div
           role="alert"
-          className="rounded-2xl border border-rose-200 dark:border-rose-500/30 bg-rose-50 dark:bg-rose-500/10 p-4 flex flex-wrap items-center justify-between gap-3 text-xs text-rose-700 dark:text-rose-300"
+          className="rounded-2xl border border-rose-500/30 bg-rose-500/10 p-4 flex flex-wrap items-center justify-between gap-3 text-xs text-rose-300"
         >
           <div className="flex items-center gap-2">
             <AlertCircle className="w-4 h-4 shrink-0" />
@@ -678,7 +678,7 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
           <button
             type="button"
             onClick={loadReceivablesData}
-            className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-semibold"
+            className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-semibold"
           >
             Tentar novamente
           </button>
@@ -686,24 +686,24 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
       )}
 
       {/* Listagem */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden">
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl shadow-xl overflow-hidden">
         {isLoading && receivables.length === 0 ? (
-          <div className="p-10 text-center space-y-2 text-slate-500 dark:text-slate-400">
-            <Loader2 className="w-6 h-6 animate-spin mx-auto text-blue-600" />
+          <div className="p-10 text-center space-y-2 text-slate-400">
+            <Loader2 className="w-6 h-6 animate-spin mx-auto text-blue-400" />
             <p className="text-xs font-medium">Carregando cobranças de Contas a Receber...</p>
           </div>
         ) : paginated.totalItems === 0 ? (
           <div className="p-10 text-center space-y-3">
-            <div className="w-11 h-11 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-400 flex items-center justify-center mx-auto">
+            <div className="w-11 h-11 rounded-2xl bg-slate-800 border border-slate-700 text-slate-400 flex items-center justify-center mx-auto">
               <Receipt className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-sm font-bold text-slate-800 dark:text-white">
+              <h3 className="text-sm font-bold text-white">
                 {receivables.length === 0
                   ? 'Nenhuma cobrança gerada ainda'
                   : 'Nenhuma cobrança encontrada com os filtros aplicados'}
               </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+              <p className="text-xs text-slate-400 mt-1">
                 {receivables.length === 0
                   ? 'Utilize a pré-visualização e geração manual de cobranças para faturar contratos ativos.'
                   : 'Ajuste ou limpe os filtros para visualizar os títulos cadastrados.'}
@@ -713,7 +713,7 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
               <button
                 type="button"
                 onClick={() => setIsGenerateModalOpen(true)}
-                className="px-4 py-2 text-xs font-semibold rounded-xl bg-blue-600 hover:bg-blue-700 text-white inline-flex items-center gap-1.5"
+                className="px-4 py-2 text-xs font-bold rounded-xl bg-blue-600 hover:bg-blue-500 text-white inline-flex items-center gap-1.5 shadow-lg shadow-blue-600/30"
               >
                 <PlusCircle className="w-3.5 h-3.5" />
                 Gerar Cobranças
@@ -723,7 +723,7 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
               <button
                 type="button"
                 onClick={() => setFilters(createDefaultReceivableFilters())}
-                className="px-4 py-2 text-xs font-semibold rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
+                className="px-4 py-2 text-xs font-semibold rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 inline-flex items-center gap-1.5"
               >
                 <X className="w-3.5 h-3.5" />
                 Limpar filtros
@@ -736,7 +736,7 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
             <div className="hidden lg:block overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
-                  <tr className="border-b border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  <tr className="border-b border-slate-800 bg-slate-950/80 text-[10px] font-bold uppercase tracking-wider text-slate-400">
                     <th className="px-4 py-3">Código</th>
                     <th className="px-4 py-3">Empresa / Contrato</th>
                     <th className="px-4 py-3">Competência</th>
@@ -748,7 +748,7 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
                     <th className="px-4 py-3 text-right">Ações</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+                <tbody className="divide-y divide-slate-800/60 text-xs">
                   {paginated.items.map((rcv) => {
                     const { effectiveStatus, isOverdue } = computeReceivableEffectiveStatus(rcv);
                     const companyDisplay = rcv.currentCompanyName || rcv.companyNameSnapshot;
@@ -762,37 +762,37 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
                     return (
                       <tr
                         key={rcv.id}
-                        className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
+                        className="hover:bg-slate-800/40 transition-colors"
                       >
-                        <td className="px-4 py-3 font-bold text-slate-800 dark:text-white whitespace-nowrap">
+                        <td className="px-4 py-3 font-bold text-white whitespace-nowrap">
                           {rcv.code}
                         </td>
                         <td className="px-4 py-3 min-w-[200px]">
-                          <div className="font-semibold text-slate-800 dark:text-slate-100">
+                          <div className="font-semibold text-slate-100">
                             {companyDisplay}
                           </div>
-                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                          <div className="text-[11px] text-slate-400">
                             {rcv.contractCodeSnapshot} — {rcv.contractTitleSnapshot}
                           </div>
                         </td>
-                        <td className="px-4 py-3 font-medium text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                        <td className="px-4 py-3 font-medium text-slate-300 whitespace-nowrap">
                           {formatReferenceMonthBr(rcv.referenceMonth)}
                         </td>
                         <td className="px-4 py-3 whitespace-nowrap">
-                          <div className="font-semibold text-slate-800 dark:text-slate-200">
+                          <div className="font-semibold text-slate-200">
                             Venc: {formatIsoDateBr(rcv.dueDate)}
                           </div>
                           <div className="text-[11px] text-slate-400">
                             Emissão: {formatIsoDateBr(rcv.issueDate)}
                           </div>
                         </td>
-                        <td className="px-4 py-3 text-right font-semibold text-slate-800 dark:text-slate-200 whitespace-nowrap">
+                        <td className="px-4 py-3 text-right font-semibold text-slate-200 whitespace-nowrap">
                           {formatCurrencyBrl(rcv.originalAmount, hideValues)}
                         </td>
-                        <td className="px-4 py-3 text-right font-semibold text-emerald-700 dark:text-emerald-300 whitespace-nowrap">
+                        <td className="px-4 py-3 text-right font-semibold text-emerald-400 whitespace-nowrap">
                           {formatCurrencyBrl(rcv.paidAmount, hideValues)}
                         </td>
-                        <td className="px-4 py-3 text-right font-bold text-slate-900 dark:text-white whitespace-nowrap">
+                        <td className="px-4 py-3 text-right font-bold text-white whitespace-nowrap">
                           {formatCurrencyBrl(rcv.remainingBalance, hideValues)}
                         </td>
                         <td className="px-4 py-3 whitespace-nowrap">
@@ -804,7 +804,7 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
                             {RECEIVABLE_STATUS_LABELS[effectiveStatus]}
                           </span>
                           {isOverdue && effectiveStatus !== 'vencido' && (
-                            <span className="ml-1 text-[10px] font-bold text-rose-600 dark:text-rose-400">
+                            <span className="ml-1 text-[10px] font-bold text-rose-400">
                               (Vencida)
                             </span>
                           )}
@@ -814,7 +814,7 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
                             <button
                               type="button"
                               onClick={() => handleOpenDetail(rcv)}
-                              className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold text-[11px] inline-flex items-center gap-1 transition-colors"
+                              className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-semibold text-[11px] inline-flex items-center gap-1 transition-colors"
                               title="Ver detalhes, histórico e estornos"
                             >
                               <Eye className="w-3.5 h-3.5" />
@@ -825,7 +825,7 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() => setPaymentModalReceivable(rcv)}
-                                className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-[11px] inline-flex items-center gap-1 shadow-sm transition-all"
+                                className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-[11px] inline-flex items-center gap-1 shadow-sm transition-all"
                                 title="Registrar pagamento"
                               >
                                 <DollarSign className="w-3.5 h-3.5" />
@@ -837,7 +837,7 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() => openCancelReceivablePrompt(rcv)}
-                                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition-colors"
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
                                 title="Cancelar cobrança"
                               >
                                 <Ban className="w-3.5 h-3.5" />
@@ -853,7 +853,7 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
             </div>
 
             {/* Cards Responsivos Mobile / Tablet (< lg) */}
-            <div className="lg:hidden divide-y divide-slate-100 dark:divide-slate-800">
+            <div className="lg:hidden divide-y divide-slate-800/60">
               {paginated.items.map((rcv) => {
                 const { effectiveStatus } = computeReceivableEffectiveStatus(rcv);
                 const companyDisplay = rcv.currentCompanyName || rcv.companyNameSnapshot;
@@ -867,11 +867,11 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
                   <div key={rcv.id} className="p-4 space-y-3 text-xs">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <div className="font-bold text-slate-800 dark:text-white">{rcv.code}</div>
-                        <div className="font-semibold text-slate-700 dark:text-slate-200 truncate">
+                        <div className="font-bold text-white">{rcv.code}</div>
+                        <div className="font-semibold text-slate-200 truncate">
                           {companyDisplay}
                         </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                        <div className="text-[11px] text-slate-400 truncate">
                           {rcv.contractCodeSnapshot} — {rcv.contractTitleSnapshot}
                         </div>
                       </div>
@@ -884,31 +884,31 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-50 dark:bg-slate-800/50 p-2.5 text-[11px]">
+                    <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-950/80 border border-slate-800 p-2.5 text-[11px]">
                       <div>
                         <span className="text-slate-400 block">Competência</span>
-                        <span className="font-semibold text-slate-700 dark:text-slate-200">
+                        <span className="font-semibold text-slate-200">
                           {formatReferenceMonthBr(rcv.referenceMonth)}
                         </span>
                       </div>
                       <div>
                         <span className="text-slate-400 block">Vencimento</span>
-                        <span className="font-semibold text-slate-700 dark:text-slate-200">
+                        <span className="font-semibold text-slate-200">
                           {formatIsoDateBr(rcv.dueDate)}
                         </span>
                       </div>
                       <div>
                         <span className="text-slate-400 block">Original / Recebido</span>
-                        <span className="font-semibold text-slate-700 dark:text-slate-200">
+                        <span className="font-semibold text-slate-200">
                           {formatCurrencyBrl(rcv.originalAmount, hideValues)} /{' '}
-                          <span className="text-emerald-600 dark:text-emerald-400">
+                          <span className="text-emerald-400">
                             {formatCurrencyBrl(rcv.paidAmount, hideValues)}
                           </span>
                         </span>
                       </div>
                       <div>
                         <span className="text-slate-400 block">Saldo Pendente</span>
-                        <span className="font-bold text-slate-900 dark:text-white">
+                        <span className="font-bold text-white">
                           {formatCurrencyBrl(rcv.remainingBalance, hideValues)}
                         </span>
                       </div>
@@ -918,7 +918,7 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
                       <button
                         type="button"
                         onClick={() => handleOpenDetail(rcv)}
-                        className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-semibold text-xs inline-flex items-center gap-1"
+                        className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-semibold text-xs inline-flex items-center gap-1"
                       >
                         <Eye className="w-3.5 h-3.5" />
                         Detalhes
@@ -928,7 +928,7 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
                         <button
                           type="button"
                           onClick={() => setPaymentModalReceivable(rcv)}
-                          className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs inline-flex items-center gap-1"
+                          className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs inline-flex items-center gap-1"
                         >
                           <DollarSign className="w-3.5 h-3.5" />
                           Pagar
@@ -939,7 +939,7 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
                         <button
                           type="button"
                           onClick={() => openCancelReceivablePrompt(rcv)}
-                          className="px-3 py-1.5 rounded-xl border border-rose-200 dark:border-rose-500/40 text-rose-600 dark:text-rose-400 font-semibold text-xs inline-flex items-center gap-1"
+                          className="px-3 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-400 font-semibold text-xs inline-flex items-center gap-1"
                         >
                           <Ban className="w-3.5 h-3.5" />
                           Cancelar
@@ -952,10 +952,10 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
             </div>
 
             {/* Paginação */}
-            <div className="px-4 py-3 border-t border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600 dark:text-slate-400">
+            <div className="px-4 py-3 border-t border-slate-800 bg-slate-950/60 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-400">
               <span>
                 Mostrando {paginated.startIndex + 1}–{paginated.endIndex} de{' '}
-                <strong>{paginated.totalItems}</strong> cobrança(s)
+                <strong className="text-slate-200">{paginated.totalItems}</strong> cobrança(s)
               </span>
 
               <div className="flex items-center gap-2">
@@ -963,19 +963,19 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
                   type="button"
                   onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
                   disabled={paginated.page <= 1}
-                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold inline-flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed"
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold inline-flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   <ChevronLeft className="w-3.5 h-3.5" />
                   Anterior
                 </button>
-                <span className="font-semibold text-slate-700 dark:text-slate-200">
+                <span className="font-semibold text-slate-200">
                   Página {paginated.page} de {paginated.totalPages}
                 </span>
                 <button
                   type="button"
                   onClick={() => setCurrentPage((p) => Math.min(paginated.totalPages, p + 1))}
                   disabled={paginated.page >= paginated.totalPages}
-                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold inline-flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed"
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold inline-flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   Próxima
                   <ChevronRight className="w-3.5 h-3.5" />
@@ -1027,16 +1027,16 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
       {/* Modal de Motivo Obrigatório antes da Autorização Administrativa (Estorno / Cancelamento) */}
       {pendingAdminAction && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="receivable-reason-modal-title"
         >
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl w-full max-w-md overflow-hidden animate-in fade-in zoom-in-95 duration-200">
-            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100 dark:border-slate-800 bg-rose-50/70 dark:bg-rose-500/10">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl w-full max-w-md overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800 bg-rose-500/10">
               <h3
                 id="receivable-reason-modal-title"
-                className="text-sm font-bold text-rose-800 dark:text-rose-200 flex items-center gap-2"
+                className="text-sm font-bold text-rose-300 flex items-center gap-2"
               >
                 {pendingAdminAction.type === 'reverse_payment' ? (
                   <>
@@ -1053,14 +1053,14 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
               <button
                 type="button"
                 onClick={() => setPendingAdminAction(null)}
-                className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-100 dark:hover:bg-rose-500/20"
+                className="p-1.5 rounded-lg text-rose-400 hover:bg-rose-500/20 transition-colors"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             <form onSubmit={handleProceedToAdminAuth} className="p-5 space-y-3.5 text-xs">
-              <div className="rounded-xl border border-amber-200 dark:border-amber-500/30 bg-amber-50/70 dark:bg-amber-500/10 p-3 text-amber-800 dark:text-amber-300 flex items-start gap-2">
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-amber-300 flex items-start gap-2">
                 <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
                 <div>
                   {pendingAdminAction.type === 'reverse_payment' ? (
@@ -1092,7 +1092,7 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
                 <div>
                   <label
                     htmlFor="rcv-admin-reversal-date"
-                    className="block font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                    className="block font-semibold text-slate-300 mb-1"
                   >
                     Data Contábil do Estorno
                   </label>
@@ -1101,7 +1101,7 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
                     type="date"
                     value={adminReversalDate}
                     onChange={(e) => setAdminReversalDate(e.target.value)}
-                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-rose-500/30"
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-800 bg-slate-950 text-white focus:outline-none focus:border-rose-500"
                   />
                 </div>
               )}
@@ -1109,7 +1109,7 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
               <div>
                 <label
                   htmlFor="rcv-admin-reason"
-                  className="block font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                  className="block font-semibold text-slate-300 mb-1"
                 >
                   Motivo / Justificativa Obrigatória *
                 </label>
@@ -1123,14 +1123,14 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
                   }}
                   placeholder="Descreva claramente o motivo desta operação..."
                   required
-                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-rose-500/30 resize-none"
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-800 bg-slate-950 text-white placeholder:text-slate-500 focus:outline-none focus:border-rose-500 resize-none"
                 />
               </div>
 
               <div>
                 <label
                   htmlFor="rcv-admin-notes"
-                  className="block font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                  className="block font-semibold text-slate-300 mb-1"
                 >
                   Observações Complementares (opcional)
                 </label>
@@ -1140,30 +1140,30 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
                   value={adminNotes}
                   onChange={(e) => setAdminNotes(e.target.value)}
                   placeholder="Informações extras para auditoria..."
-                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-rose-500/30"
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-800 bg-slate-950 text-white placeholder:text-slate-500 focus:outline-none focus:border-rose-500"
                 />
               </div>
 
               {adminReasonError && (
                 <div
                   role="alert"
-                  className="rounded-xl border border-rose-200 dark:border-rose-500/30 bg-rose-50 dark:bg-rose-500/10 px-3 py-2 text-rose-700 dark:text-rose-300"
+                  className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-rose-300"
                 >
                   {adminReasonError}
                 </div>
               )}
 
-              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
                 <button
                   type="button"
                   onClick={() => setPendingAdminAction(null)}
-                  className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
+                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-semibold transition-colors"
                 >
                   Voltar
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-semibold shadow-sm flex items-center gap-1.5"
+                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-semibold shadow-sm flex items-center gap-1.5"
                 >
                   <Lock className="w-3.5 h-3.5" />
                   Autorizar com Senha Admin

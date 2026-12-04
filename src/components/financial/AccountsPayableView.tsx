@@ -136,23 +136,23 @@ export const AccountsPayableView: React.FC<AccountsPayableViewProps> = ({
           onClick={() => setStatusFilter('atrasadas')}
           className={`cursor-pointer p-4 rounded-2xl border transition-all ${
             statusFilter === 'atrasadas'
-              ? 'bg-rose-500/10 border-rose-500 shadow-sm dark:bg-rose-950/20'
-              : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-rose-300 dark:hover:border-rose-800'
+              ? 'bg-rose-500/10 border-rose-500 shadow-lg shadow-rose-500/10'
+              : 'bg-slate-900 border-slate-800 hover:border-rose-500/40 shadow-xl'
           }`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-rose-600 dark:text-rose-400 uppercase tracking-wider flex items-center gap-1.5">
+            <span className="text-xs font-semibold text-rose-400 uppercase tracking-wider flex items-center gap-1.5">
               <AlertTriangle className="w-3.5 h-3.5" />
               Contas Vencidas
             </span>
-            <span className="px-2 py-0.5 text-[11px] font-bold rounded-full bg-rose-500/15 text-rose-700 dark:text-rose-300">
+            <span className="px-2 py-0.5 text-[11px] font-bold rounded-full bg-rose-500/15 text-rose-400 border border-rose-500/20">
               {summary.overdueCount} {summary.overdueCount === 1 ? 'conta' : 'contas'}
             </span>
           </div>
-          <p className="mt-2 text-xl font-black text-rose-600 dark:text-rose-400">
+          <p className="mt-2 text-xl font-black text-rose-400">
             {hideValues ? '••••••' : `R$ ${summary.overdueTotal.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
           </p>
-          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+          <p className="mt-1 text-[11px] text-slate-400">
             Requerem liquidação prioritária
           </p>
         </div>
@@ -162,23 +162,23 @@ export const AccountsPayableView: React.FC<AccountsPayableViewProps> = ({
           onClick={() => setStatusFilter('pendentes')}
           className={`cursor-pointer p-4 rounded-2xl border transition-all ${
             statusFilter === 'pendentes'
-              ? 'bg-amber-500/10 border-amber-500 shadow-sm dark:bg-amber-950/20'
-              : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-amber-300 dark:hover:border-amber-800'
+              ? 'bg-amber-500/10 border-amber-500 shadow-lg shadow-amber-500/10'
+              : 'bg-slate-900 border-slate-800 hover:border-amber-500/40 shadow-xl'
           }`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-amber-600 dark:text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
+            <span className="text-xs font-semibold text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
               <Clock className="w-3.5 h-3.5" />
               A Vencer (No Prazo)
             </span>
-            <span className="px-2 py-0.5 text-[11px] font-bold rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300">
+            <span className="px-2 py-0.5 text-[11px] font-bold rounded-full bg-amber-500/15 text-amber-400 border border-amber-500/20">
               {summary.pendingCount}
             </span>
           </div>
-          <p className="mt-2 text-xl font-black text-amber-600 dark:text-amber-400">
+          <p className="mt-2 text-xl font-black text-amber-400">
             {hideValues ? '••••••' : `R$ ${summary.pendingTotal.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
           </p>
-          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+          <p className="mt-1 text-[11px] text-slate-400">
             Compromissos agendados futuros
           </p>
         </div>
@@ -188,23 +188,23 @@ export const AccountsPayableView: React.FC<AccountsPayableViewProps> = ({
           onClick={() => setStatusFilter('todas')}
           className={`cursor-pointer p-4 rounded-2xl border transition-all ${
             statusFilter === 'todas'
-              ? 'bg-blue-500/10 border-blue-500 shadow-sm dark:bg-blue-950/20'
-              : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-blue-300 dark:hover:border-blue-800'
+              ? 'bg-blue-500/10 border-blue-500 shadow-lg shadow-blue-500/10'
+              : 'bg-slate-900 border-slate-800 hover:border-blue-500/40 shadow-xl'
           }`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-blue-600 dark:text-blue-400 uppercase tracking-wider flex items-center gap-1.5">
+            <span className="text-xs font-semibold text-blue-400 uppercase tracking-wider flex items-center gap-1.5">
               <DollarSign className="w-3.5 h-3.5" />
               Total Pendente Geral
             </span>
-            <span className="px-2 py-0.5 text-[11px] font-bold rounded-full bg-blue-500/15 text-blue-700 dark:text-blue-300">
+            <span className="px-2 py-0.5 text-[11px] font-bold rounded-full bg-blue-500/15 text-blue-400 border border-blue-500/20">
               {summary.overdueCount + summary.pendingCount}
             </span>
           </div>
-          <p className="mt-2 text-xl font-black text-blue-600 dark:text-blue-400">
+          <p className="mt-2 text-xl font-black text-blue-400">
             {hideValues ? '••••••' : `R$ ${summary.totalPendingCombined.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
           </p>
-          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+          <p className="mt-1 text-[11px] text-slate-400">
             Soma de vencidas e a vencer
           </p>
         </div>
@@ -214,38 +214,38 @@ export const AccountsPayableView: React.FC<AccountsPayableViewProps> = ({
           onClick={() => setStatusFilter('pagas')}
           className={`cursor-pointer p-4 rounded-2xl border transition-all ${
             statusFilter === 'pagas'
-              ? 'bg-emerald-500/10 border-emerald-500 shadow-sm dark:bg-emerald-950/20'
-              : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-emerald-300 dark:hover:border-emerald-800'
+              ? 'bg-emerald-500/10 border-emerald-500 shadow-lg shadow-emerald-500/10'
+              : 'bg-slate-900 border-slate-800 hover:border-emerald-500/40 shadow-xl'
           }`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider flex items-center gap-1.5">
+            <span className="text-xs font-semibold text-emerald-400 uppercase tracking-wider flex items-center gap-1.5">
               <CheckCircle2 className="w-3.5 h-3.5" />
               Pagas Este Mês
             </span>
-            <span className="px-2 py-0.5 text-[11px] font-bold rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+            <span className="px-2 py-0.5 text-[11px] font-bold rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/20">
               {summary.paidThisMonthCount}
             </span>
           </div>
-          <p className="mt-2 text-xl font-black text-emerald-600 dark:text-emerald-400">
+          <p className="mt-2 text-xl font-black text-emerald-400">
             {hideValues ? '••••••' : `R$ ${summary.paidThisMonthTotal.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
           </p>
-          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+          <p className="mt-1 text-[11px] text-slate-400">
             Despesas já liquidadas
           </p>
         </div>
       </div>
 
       {/* Barra de Filtros e Busca */}
-      <div className="p-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-3">
+      <div className="p-4 bg-slate-900 rounded-2xl border border-slate-800 space-y-3 shadow-xl">
         {/* Status Pills */}
-        <div className="flex flex-wrap items-center gap-1.5 pb-3 border-b border-slate-100 dark:border-slate-800">
+        <div className="flex flex-wrap items-center gap-1.5 pb-3 border-b border-slate-800">
           <button
             onClick={() => setStatusFilter('todas')}
             className={`px-3 py-1.5 text-xs font-semibold rounded-xl transition-all ${
               statusFilter === 'todas'
-                ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-sm'
-                : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                ? 'bg-blue-600 text-white shadow-sm shadow-blue-600/20'
+                : 'text-slate-400 hover:text-white hover:bg-slate-800'
             }`}
           >
             Todas as Contas
@@ -255,7 +255,7 @@ export const AccountsPayableView: React.FC<AccountsPayableViewProps> = ({
             className={`px-3 py-1.5 text-xs font-semibold rounded-xl transition-all flex items-center gap-1.5 ${
               statusFilter === 'atrasadas'
                 ? 'bg-rose-600 text-white shadow-sm shadow-rose-500/20'
-                : 'text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30'
+                : 'text-rose-400 hover:bg-rose-500/10'
             }`}
           >
             <AlertTriangle className="w-3 h-3" />
@@ -266,7 +266,7 @@ export const AccountsPayableView: React.FC<AccountsPayableViewProps> = ({
             className={`px-3 py-1.5 text-xs font-semibold rounded-xl transition-all flex items-center gap-1.5 ${
               statusFilter === 'pendentes'
                 ? 'bg-amber-600 text-white shadow-sm shadow-amber-500/20'
-                : 'text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/30'
+                : 'text-amber-400 hover:bg-amber-500/10'
             }`}
           >
             <Clock className="w-3 h-3" />
@@ -277,7 +277,7 @@ export const AccountsPayableView: React.FC<AccountsPayableViewProps> = ({
             className={`px-3 py-1.5 text-xs font-semibold rounded-xl transition-all flex items-center gap-1.5 ${
               statusFilter === 'pagas'
                 ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-500/20'
-                : 'text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30'
+                : 'text-emerald-400 hover:bg-emerald-500/10'
             }`}
           >
             <CheckCircle2 className="w-3 h-3" />
@@ -294,7 +294,7 @@ export const AccountsPayableView: React.FC<AccountsPayableViewProps> = ({
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               placeholder="Buscar por descrição, fornecedor..."
-              className="w-full h-10 pl-9 pr-3 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
+              className="w-full h-10 pl-9 pr-3 text-xs rounded-xl border border-slate-800 bg-slate-950 text-white placeholder:text-slate-500 focus:outline-none focus:border-blue-500 transition-all"
             />
           </div>
 
@@ -302,7 +302,7 @@ export const AccountsPayableView: React.FC<AccountsPayableViewProps> = ({
             <select
               value={categoryFilter}
               onChange={(e) => setCategoryFilter(e.target.value)}
-              className="w-full h-10 px-3 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all font-medium"
+              className="w-full h-10 px-3 text-xs rounded-xl border border-slate-800 bg-slate-950 text-white focus:outline-none focus:border-blue-500 transition-all font-medium"
             >
               <option value="todas">Todas as Categorias</option>
               {DEFAULT_EXPENSE_CATEGORIES.map((cat) => (
@@ -317,7 +317,7 @@ export const AccountsPayableView: React.FC<AccountsPayableViewProps> = ({
             <select
               value={selectedCostCenter}
               onChange={(e) => setSelectedCostCenter(e.target.value)}
-              className="flex-1 h-10 px-3 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all font-medium"
+              className="flex-1 h-10 px-3 text-xs rounded-xl border border-slate-800 bg-slate-950 text-white focus:outline-none focus:border-blue-500 transition-all font-medium"
             >
               <option value="todos">Todos Centros de Custo</option>
               <option value="LOJA">LOJA</option>
@@ -329,7 +329,7 @@ export const AccountsPayableView: React.FC<AccountsPayableViewProps> = ({
 
             <button
               onClick={onOpenCreateModal}
-              className="h-10 px-3.5 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-semibold text-xs rounded-xl shadow-sm shadow-blue-500/20 flex items-center gap-1.5 transition-all shrink-0"
+              className="h-10 px-3.5 bg-blue-600 hover:bg-blue-500 active:scale-95 text-white font-bold text-xs rounded-xl shadow-lg shadow-blue-600/30 flex items-center gap-1.5 transition-all shrink-0"
             >
               <Plus className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Nova Conta</span>
@@ -339,14 +339,14 @@ export const AccountsPayableView: React.FC<AccountsPayableViewProps> = ({
       </div>
 
       {/* Tabela de Contas */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-sm">
+      <div className="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden shadow-xl">
         {filteredExpenses.length === 0 ? (
           <div className="p-12 text-center">
-            <Clock className="w-10 h-10 text-slate-300 dark:text-slate-700 mx-auto mb-3" />
-            <h4 className="text-sm font-bold text-slate-700 dark:text-slate-300">
+            <Clock className="w-10 h-10 text-slate-700 mx-auto mb-3" />
+            <h4 className="text-sm font-bold text-slate-300">
               Nenhuma conta encontrada
             </h4>
-            <p className="text-xs text-slate-500 dark:text-slate-500 mt-1 max-w-sm mx-auto">
+            <p className="text-xs text-slate-400 mt-1 max-w-sm mx-auto">
               {searchTerm || categoryFilter !== 'todas'
                 ? 'Tente ajustar os filtros aplicados para localizar os lançamentos.'
                 : 'Não há contas registradas nesta visualização.'}
@@ -356,7 +356,7 @@ export const AccountsPayableView: React.FC<AccountsPayableViewProps> = ({
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-slate-100 dark:border-slate-800 bg-slate-50/75 dark:bg-slate-800/40 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                <tr className="border-b border-slate-800 bg-slate-950/80 text-[11px] font-bold text-slate-400 uppercase tracking-wider">
                   <th className="py-3 px-4">Status</th>
                   <th className="py-3 px-4">Descrição & Fornecedor</th>
                   <th className="py-3 px-4">Categoria / Centro</th>
@@ -365,7 +365,7 @@ export const AccountsPayableView: React.FC<AccountsPayableViewProps> = ({
                   <th className="py-3 px-4 text-center">Ações</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+              <tbody className="divide-y divide-slate-800/60 text-xs">
                 {filteredExpenses.map((expense) => {
                   const catDef = DEFAULT_EXPENSE_CATEGORIES.find((c) => c.id === expense.category);
                   const CatIcon = resolveCategoryIcon(catDef?.iconName);
@@ -375,26 +375,26 @@ export const AccountsPayableView: React.FC<AccountsPayableViewProps> = ({
                   return (
                     <tr
                       key={expense.id}
-                      className="hover:bg-slate-50/60 dark:hover:bg-slate-800/40 transition-colors"
+                      className="hover:bg-slate-800/40 transition-colors"
                     >
                       {/* Status */}
                       <td className="py-3 px-4 whitespace-nowrap">
                         {isPaid ? (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
                             <CheckCircle2 className="w-3 h-3" />
                             Pago
                           </span>
                         ) : isPastDue ? (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20 animate-pulse">
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-rose-500/10 text-rose-400 border border-rose-500/20 animate-pulse">
                             <AlertTriangle className="w-3 h-3" />
                             Vencido
                           </span>
                         ) : expense.status === 'cancelado' ? (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-500">
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-800 text-slate-400 border border-slate-700">
                             Cancelado
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-500/10 text-amber-400 border border-amber-500/20">
                             <Clock className="w-3 h-3" />
                             A Vencer
                           </span>
@@ -403,10 +403,10 @@ export const AccountsPayableView: React.FC<AccountsPayableViewProps> = ({
 
                       {/* Descrição & Fornecedor */}
                       <td className="py-3 px-4">
-                        <div className="font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                        <div className="font-bold text-white flex items-center gap-1.5">
                           <span>{expense.description}</span>
                           {expense.isInstallment && (
-                            <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-purple-500/15 text-purple-700 dark:text-purple-300">
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-purple-500/15 text-purple-300 border border-purple-500/20">
                               {expense.installmentNumber}/{expense.totalInstallments}
                             </span>
                           )}
@@ -416,15 +416,15 @@ export const AccountsPayableView: React.FC<AccountsPayableViewProps> = ({
                               target="_blank"
                               rel="noopener noreferrer"
                               title="Comprovante anexo"
-                              className="text-blue-500 hover:text-blue-600 p-0.5"
+                              className="text-blue-400 hover:text-blue-300 p-0.5"
                             >
                               <FileText className="w-3.5 h-3.5" />
                             </a>
                           )}
                         </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-2 mt-0.5">
+                        <div className="text-[11px] text-slate-400 flex items-center gap-2 mt-0.5">
                           {expense.supplierName && (
-                            <span>Fornecedor: <strong className="text-slate-700 dark:text-slate-300">{expense.supplierName}</strong></span>
+                            <span>Fornecedor: <strong className="text-slate-200">{expense.supplierName}</strong></span>
                           )}
                           {expense.paymentMethod && <span>• {expense.paymentMethod}</span>}
                         </div>
@@ -434,12 +434,12 @@ export const AccountsPayableView: React.FC<AccountsPayableViewProps> = ({
                       <td className="py-3 px-4 whitespace-nowrap">
                         <div className="flex items-center gap-1.5">
                           <CatIcon className={`w-3.5 h-3.5 ${catDef?.color || 'text-slate-400'}`} />
-                          <span className="font-medium text-slate-700 dark:text-slate-300">
+                          <span className="font-medium text-slate-200">
                             {catDef?.shortLabel || expense.category}
                           </span>
                         </div>
                         {expense.costCenter && (
-                          <div className="text-[10px] text-slate-400 dark:text-slate-500 font-semibold uppercase mt-0.5">
+                          <div className="text-[10px] text-slate-400 font-semibold uppercase mt-0.5">
                             {expense.costCenter}
                           </div>
                         )}
@@ -447,11 +447,11 @@ export const AccountsPayableView: React.FC<AccountsPayableViewProps> = ({
 
                       {/* Vencimento */}
                       <td className="py-3 px-4 whitespace-nowrap">
-                        <div className={`font-semibold ${isPastDue ? 'text-rose-600 dark:text-rose-400 font-bold' : 'text-slate-700 dark:text-slate-300'}`}>
+                        <div className={`font-semibold ${isPastDue ? 'text-rose-400 font-bold' : 'text-slate-200'}`}>
                           {expense.dueDate ? new Date(expense.dueDate + 'T12:00:00').toLocaleDateString('pt-BR') : 'Não definido'}
                         </div>
                         {isPaid && expense.paidDate && (
-                          <div className="text-[10px] text-emerald-600 dark:text-emerald-400 font-medium">
+                          <div className="text-[10px] text-emerald-400 font-medium">
                             Pago em: {new Date(expense.paidDate + 'T12:00:00').toLocaleDateString('pt-BR')}
                           </div>
                         )}
@@ -459,7 +459,7 @@ export const AccountsPayableView: React.FC<AccountsPayableViewProps> = ({
 
                       {/* Valor */}
                       <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <div className="font-black text-sm text-slate-900 dark:text-white">
+                        <div className="font-black text-sm text-white">
                           {hideValues ? '••••••' : `R$ ${Number(expense.amount || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                         </div>
                         {isPaid && expense.paidAmount !== undefined && expense.paidAmount !== expense.amount && (
@@ -475,7 +475,7 @@ export const AccountsPayableView: React.FC<AccountsPayableViewProps> = ({
                           {!isPaid && expense.status !== 'cancelado' && (
                             <button
                               onClick={() => onOpenPaymentModal(expense)}
-                              className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white font-semibold text-[11px] rounded-lg shadow-sm shadow-emerald-500/20 flex items-center gap-1 transition-all"
+                              className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-semibold text-[11px] rounded-lg shadow-sm shadow-emerald-600/20 flex items-center gap-1 transition-all"
                               title="Dar baixa / Marcar como pago"
                             >
                               <CheckCircle2 className="w-3 h-3" />
@@ -484,14 +484,14 @@ export const AccountsPayableView: React.FC<AccountsPayableViewProps> = ({
                           )}
                           <button
                             onClick={() => onOpenEditModal(expense)}
-                            className="p-1.5 rounded-lg text-slate-500 hover:text-blue-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-blue-400 hover:bg-slate-800 transition-colors"
                             title="Editar lançamento"
                           >
                             <Edit2 className="w-3.5 h-3.5" />
                           </button>
                           <button
                             onClick={() => onDeleteExpense(expense)}
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-slate-800 transition-colors"
                             title="Excluir"
                           >
                             <Trash2 className="w-3.5 h-3.5" />

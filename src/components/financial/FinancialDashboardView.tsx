@@ -257,11 +257,11 @@ export const FinancialDashboardView: React.FC<FinancialDashboardViewProps> = ({
       {/* 1. 6 Indicadores / Cards Executivos */}
       <div className="grid grid-cols-2 lg:grid-cols-6 gap-3">
         {/* Total do Mês */}
-        <div className="p-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm col-span-2 sm:col-span-1 lg:col-span-1">
-          <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block">
+        <div className="p-4 bg-slate-900 rounded-2xl border border-slate-800 shadow-xl col-span-2 sm:col-span-1 lg:col-span-1">
+          <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block">
             Gastos no Mês
           </span>
-          <p className="mt-1 text-lg font-black text-slate-900 dark:text-white">
+          <p className="mt-1 text-lg font-black text-white">
             {hideValues ? '••••••' : `R$ ${kpis.currentTotal.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
           </p>
           <span className="text-[10px] text-slate-400 mt-1 block">
@@ -270,27 +270,27 @@ export const FinancialDashboardView: React.FC<FinancialDashboardViewProps> = ({
         </div>
 
         {/* Total Efetivamente Pago */}
-        <div className="p-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm col-span-2 sm:col-span-1 lg:col-span-1">
-          <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider block">
+        <div className="p-4 bg-slate-900 rounded-2xl border border-slate-800 shadow-xl col-span-2 sm:col-span-1 lg:col-span-1">
+          <span className="text-[11px] font-semibold text-emerald-400 uppercase tracking-wider block">
             Total Pago
           </span>
-          <p className="mt-1 text-lg font-black text-emerald-600 dark:text-emerald-400">
+          <p className="mt-1 text-lg font-black text-emerald-400">
             {hideValues ? '••••••' : `R$ ${kpis.currentPaid.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
           </p>
-          <span className="text-[10px] text-emerald-600 font-semibold mt-1 block">
+          <span className="text-[10px] text-emerald-400/90 font-semibold mt-1 block">
             {kpis.paidPercent}% do total liquidado
           </span>
         </div>
 
         {/* Total Pendente a Pagar */}
-        <div className="p-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm col-span-2 sm:col-span-1 lg:col-span-1">
-          <span className="text-[11px] font-semibold text-amber-600 dark:text-amber-400 uppercase tracking-wider block">
+        <div className="p-4 bg-slate-900 rounded-2xl border border-slate-800 shadow-xl col-span-2 sm:col-span-1 lg:col-span-1">
+          <span className="text-[11px] font-semibold text-amber-400 uppercase tracking-wider block">
             A Pagar no Mês
           </span>
-          <p className="mt-1 text-lg font-black text-amber-600 dark:text-amber-400">
+          <p className="mt-1 text-lg font-black text-amber-400">
             {hideValues ? '••••••' : `R$ ${kpis.currentPending.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
           </p>
-          <span className="text-[10px] text-amber-600 font-medium mt-1 block">
+          <span className="text-[10px] text-amber-400/90 font-medium mt-1 block">
             Dentro do vencimento
           </span>
         </div>
@@ -298,26 +298,26 @@ export const FinancialDashboardView: React.FC<FinancialDashboardViewProps> = ({
         {/* Total em Atraso */}
         <div
           onClick={() => onNavigateToTab && onNavigateToTab('contas_pagar')}
-          className="cursor-pointer p-4 bg-white dark:bg-slate-900 rounded-2xl border border-rose-200 dark:border-rose-900/60 shadow-sm col-span-2 sm:col-span-1 lg:col-span-1 hover:border-rose-400 transition-all"
+          className="cursor-pointer p-4 bg-slate-900 rounded-2xl border border-rose-500/30 hover:border-rose-500/60 shadow-xl col-span-2 sm:col-span-1 lg:col-span-1 transition-all"
         >
-          <span className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 uppercase tracking-wider flex items-center gap-1">
+          <span className="text-[11px] font-semibold text-rose-400 uppercase tracking-wider flex items-center gap-1">
             <AlertTriangle className="w-3 h-3" />
             Em Atraso
           </span>
-          <p className="mt-1 text-lg font-black text-rose-600 dark:text-rose-400">
+          <p className="mt-1 text-lg font-black text-rose-400">
             {hideValues ? '••••••' : `R$ ${kpis.currentOverdue.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
           </p>
-          <span className="text-[10px] text-rose-600 font-semibold mt-1 block underline">
+          <span className="text-[10px] text-rose-400 font-semibold mt-1 block underline">
             Ver contas atrasadas →
           </span>
         </div>
 
         {/* Média Mensal */}
-        <div className="p-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm col-span-2 sm:col-span-1 lg:col-span-1">
-          <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block">
+        <div className="p-4 bg-slate-900 rounded-2xl border border-slate-800 shadow-xl col-span-2 sm:col-span-1 lg:col-span-1">
+          <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block">
             Média Mensal
           </span>
-          <p className="mt-1 text-lg font-black text-slate-800 dark:text-slate-100">
+          <p className="mt-1 text-lg font-black text-white">
             {hideValues ? '••••••' : `R$ ${kpis.monthlyAvg.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
           </p>
           <span className="text-[10px] text-slate-400 mt-1 block">
@@ -326,17 +326,17 @@ export const FinancialDashboardView: React.FC<FinancialDashboardViewProps> = ({
         </div>
 
         {/* Comparativo Mês Anterior */}
-        <div className="p-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm col-span-2 sm:col-span-1 lg:col-span-1">
-          <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block">
+        <div className="p-4 bg-slate-900 rounded-2xl border border-slate-800 shadow-xl col-span-2 sm:col-span-1 lg:col-span-1">
+          <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block">
             Vs. Mês Anterior
           </span>
           <div className="mt-1 flex items-center gap-1">
             {kpis.percentChange <= 0 ? (
-              <TrendingDown className="w-4 h-4 text-emerald-500 shrink-0" />
+              <TrendingDown className="w-4 h-4 text-emerald-400 shrink-0" />
             ) : (
-              <TrendingUp className="w-4 h-4 text-rose-500 shrink-0" />
+              <TrendingUp className="w-4 h-4 text-rose-400 shrink-0" />
             )}
-            <p className={`text-lg font-black ${kpis.percentChange <= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+            <p className={`text-lg font-black ${kpis.percentChange <= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
               {Math.abs(kpis.percentChange).toFixed(1)}%
             </p>
           </div>
@@ -349,25 +349,25 @@ export const FinancialDashboardView: React.FC<FinancialDashboardViewProps> = ({
       {/* 2. Grid de Gráficos: Linha 1 (Evolução Mensal + Donut Categoria) */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         {/* Gráfico A: Evolução Mensal (Colunas SVG Nativas) */}
-        <div className="lg:col-span-2 bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col justify-between">
-          <div className="flex items-center justify-between mb-4">
+        <div className="lg:col-span-2 bg-slate-900 p-5 rounded-2xl border border-slate-800 shadow-xl flex flex-col justify-between">
+          <div className="flex items-center justify-between gap-3 mb-4">
             <div>
-              <h4 className="text-sm font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
-                <BarChart2 className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+              <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                <BarChart2 className="w-4 h-4 text-blue-400" />
                 Evolução Mensal de Gastos
               </h4>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-slate-400">
                 Histórico de compromissos pagos vs. pendentes
               </p>
             </div>
 
-            <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl text-xs font-semibold">
+            <div className="flex items-center gap-1 bg-slate-950 border border-slate-800 p-1 rounded-xl text-xs font-semibold shrink-0">
               <button
                 onClick={() => setSelectedPeriodMonths(6)}
                 className={`px-2.5 py-1 rounded-lg transition-all ${
                   selectedPeriodMonths === 6
-                    ? 'bg-white dark:bg-slate-700 text-blue-600 dark:text-blue-400 shadow-sm'
-                    : 'text-slate-500 hover:text-slate-900'
+                    ? 'bg-blue-600 text-white shadow-sm'
+                    : 'text-slate-400 hover:text-white'
                 }`}
               >
                 6 Meses
@@ -376,8 +376,8 @@ export const FinancialDashboardView: React.FC<FinancialDashboardViewProps> = ({
                 onClick={() => setSelectedPeriodMonths(12)}
                 className={`px-2.5 py-1 rounded-lg transition-all ${
                   selectedPeriodMonths === 12
-                    ? 'bg-white dark:bg-slate-700 text-blue-600 dark:text-blue-400 shadow-sm'
-                    : 'text-slate-500 hover:text-slate-900'
+                    ? 'bg-blue-600 text-white shadow-sm'
+                    : 'text-slate-400 hover:text-white'
                 }`}
               >
                 12 Meses
@@ -389,10 +389,10 @@ export const FinancialDashboardView: React.FC<FinancialDashboardViewProps> = ({
           <div className="h-56 w-full pt-4">
             <svg className="w-full h-full overflow-visible" viewBox="0 0 500 200" preserveAspectRatio="none">
               {/* Linhas de Grade Horizontais */}
-              <line x1="0" y1="20" x2="500" y2="20" stroke="currentColor" className="text-slate-100 dark:text-slate-800" strokeDasharray="3 3" />
-              <line x1="0" y1="70" x2="500" y2="70" stroke="currentColor" className="text-slate-100 dark:text-slate-800" strokeDasharray="3 3" />
-              <line x1="0" y1="120" x2="500" y2="120" stroke="currentColor" className="text-slate-100 dark:text-slate-800" strokeDasharray="3 3" />
-              <line x1="0" y1="170" x2="500" y2="170" stroke="currentColor" className="text-slate-200 dark:text-slate-700" />
+              <line x1="0" y1="20" x2="500" y2="20" stroke="currentColor" className="text-slate-800" strokeDasharray="3 3" />
+              <line x1="0" y1="70" x2="500" y2="70" stroke="currentColor" className="text-slate-800" strokeDasharray="3 3" />
+              <line x1="0" y1="120" x2="500" y2="120" stroke="currentColor" className="text-slate-800" strokeDasharray="3 3" />
+              <line x1="0" y1="170" x2="500" y2="170" stroke="currentColor" className="text-slate-700" />
 
               {monthlyEvolution.list.map((m, idx) => {
                 const totalBars = monthlyEvolution.list.length;
@@ -440,7 +440,7 @@ export const FinancialDashboardView: React.FC<FinancialDashboardViewProps> = ({
                       x={x + barWidth / 2}
                       y={188}
                       textAnchor="middle"
-                      className="text-[10px] font-medium fill-slate-400 dark:fill-slate-500"
+                      className="text-[10px] font-medium fill-slate-400"
                     >
                       {m.label}
                     </text>
@@ -451,7 +451,7 @@ export const FinancialDashboardView: React.FC<FinancialDashboardViewProps> = ({
                         x={x + barWidth / 2}
                         y={yBase - totalHeight - 5}
                         textAnchor="middle"
-                        className="text-[9px] font-bold fill-slate-700 dark:fill-slate-300 opacity-0 group-hover:opacity-100 transition-opacity"
+                        className="text-[9px] font-bold fill-slate-200 opacity-0 group-hover:opacity-100 transition-opacity"
                       >
                         {hideValues ? '••' : `R$ ${m.total.toFixed(0)}`}
                       </text>
@@ -463,26 +463,26 @@ export const FinancialDashboardView: React.FC<FinancialDashboardViewProps> = ({
           </div>
 
           {/* Legenda do Gráfico */}
-          <div className="flex items-center justify-center gap-6 pt-3 border-t border-slate-100 dark:border-slate-800 text-xs">
+          <div className="flex items-center justify-center gap-6 pt-3 border-t border-slate-800 text-xs">
             <div className="flex items-center gap-2">
               <span className="w-3 h-3 rounded-full bg-blue-600" />
-              <span className="text-slate-600 dark:text-slate-400 font-medium">Pago / Liquidado</span>
+              <span className="text-slate-400 font-medium">Pago / Liquidado</span>
             </div>
             <div className="flex items-center gap-2">
               <span className="w-3 h-3 rounded-full bg-amber-400" />
-              <span className="text-slate-600 dark:text-slate-400 font-medium">Pendente / Agendado</span>
+              <span className="text-slate-400 font-medium">Pendente / Agendado</span>
             </div>
           </div>
         </div>
 
         {/* Gráfico B: Despesas por Categoria (Rosca / Donut SVG) */}
-        <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col justify-between">
+        <div className="bg-slate-900 p-5 rounded-2xl border border-slate-800 shadow-xl flex flex-col justify-between">
           <div>
-            <h4 className="text-sm font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
-              <PieChartIcon className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+            <h4 className="text-sm font-bold text-white flex items-center gap-2">
+              <PieChartIcon className="w-4 h-4 text-indigo-400" />
               Gastos por Categoria
             </h4>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
+            <p className="text-xs text-slate-400">
               Distribuição percentual deste mês
             </p>
           </div>
@@ -494,7 +494,7 @@ export const FinancialDashboardView: React.FC<FinancialDashboardViewProps> = ({
                 cx="80"
                 cy="80"
                 r="60"
-                className="stroke-slate-100 dark:stroke-slate-800"
+                className="stroke-slate-800"
                 strokeWidth="20"
                 fill="transparent"
               />
@@ -528,24 +528,24 @@ export const FinancialDashboardView: React.FC<FinancialDashboardViewProps> = ({
             {/* Centro do Donut */}
             <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
               <span className="text-[10px] uppercase font-bold text-slate-400">Total</span>
-              <span className="text-sm font-black text-slate-900 dark:text-white">
+              <span className="text-sm font-black text-white">
                 {hideValues ? '••••••' : `R$ ${categoryData.totalAll.toFixed(0)}`}
               </span>
             </div>
           </div>
 
           {/* Lista das 4 principais categorias */}
-          <div className="space-y-1.5 text-xs pt-2 border-t border-slate-100 dark:border-slate-800">
+          <div className="space-y-1.5 text-xs pt-2 border-t border-slate-800">
             {categoryData.items.slice(0, 4).map((c) => (
               <div key={c.catId} className="flex items-center justify-between py-0.5">
                 <div className="flex items-center gap-2 overflow-hidden">
                   <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: c.color }} />
-                  <span className="text-slate-600 dark:text-slate-300 font-medium truncate max-w-[130px]">
+                  <span className="text-slate-300 font-medium truncate max-w-[130px]">
                     {c.label}
                   </span>
                 </div>
                 <div className="flex items-center gap-2 text-right">
-                  <span className="font-bold text-slate-800 dark:text-slate-100">
+                  <span className="font-bold text-white">
                     {c.percent.toFixed(0)}%
                   </span>
                   <span className="text-[11px] text-slate-400">
@@ -561,20 +561,20 @@ export const FinancialDashboardView: React.FC<FinancialDashboardViewProps> = ({
       {/* 3. Grid de Gráficos: Linha 2 (Formas de Pagamento + Previsão 30/60/90 dias) */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         {/* Gráfico C: Formas de Pagamento */}
-        <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col justify-between">
+        <div className="bg-slate-900 p-5 rounded-2xl border border-slate-800 shadow-xl flex flex-col justify-between">
           <div>
-            <h4 className="text-sm font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
-              <CreditCard className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+            <h4 className="text-sm font-bold text-white flex items-center gap-2">
+              <CreditCard className="w-4 h-4 text-emerald-400" />
               Distribuição por Meio de Pagamento
             </h4>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
+            <p className="text-xs text-slate-400">
               Canais financeiros utilizados nos gastos deste mês
             </p>
           </div>
 
           {/* Barra Horizontal Colorida Proporcional */}
           <div className="my-5">
-            <div className="h-4 rounded-full overflow-hidden flex bg-slate-100 dark:bg-slate-800">
+            <div className="h-4 rounded-full overflow-hidden flex bg-slate-950 border border-slate-800">
               {paymentMethodsData.map((pm) => (
                 <div
                   key={pm.method}
@@ -589,14 +589,14 @@ export const FinancialDashboardView: React.FC<FinancialDashboardViewProps> = ({
           {/* Lista com porcentagens e valores */}
           <div className="grid grid-cols-2 gap-2 text-xs">
             {paymentMethodsData.slice(0, 6).map((pm) => (
-              <div key={pm.method} className="flex items-center justify-between p-2 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-700/50">
+              <div key={pm.method} className="flex items-center justify-between p-2 rounded-xl bg-slate-950/80 border border-slate-800">
                 <div className="flex items-center gap-1.5 overflow-hidden">
                   <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: pm.color }} />
-                  <span className="font-semibold text-slate-700 dark:text-slate-300 truncate text-[11px]">
+                  <span className="font-semibold text-slate-300 truncate text-[11px]">
                     {pm.method}
                   </span>
                 </div>
-                <span className="font-bold text-slate-900 dark:text-white text-[11px]">
+                <span className="font-bold text-white text-[11px]">
                   {pm.percent.toFixed(0)}%
                 </span>
               </div>
@@ -605,18 +605,18 @@ export const FinancialDashboardView: React.FC<FinancialDashboardViewProps> = ({
         </div>
 
         {/* Gráfico D: Linha do Tempo de Compromissos Futuros (30, 60, 90+ dias) */}
-        <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col justify-between">
-          <div className="flex items-center justify-between">
+        <div className="bg-slate-900 p-5 rounded-2xl border border-slate-800 shadow-xl flex flex-col justify-between">
+          <div className="flex items-center justify-between gap-2">
             <div>
-              <h4 className="text-sm font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
-                <Clock className="w-4 h-4 text-purple-600 dark:text-purple-400" />
+              <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                <Clock className="w-4 h-4 text-purple-400" />
                 Compromissos Futuros (30 / 60 / 90 dias)
               </h4>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-slate-400">
                 Previsão de saída de caixa para as próximas contas a vencer
               </p>
             </div>
-            <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-purple-500/10 text-purple-700 dark:text-purple-300">
+            <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-purple-500/15 text-purple-300 border border-purple-500/20 shrink-0">
               Total: {hideValues ? '••••••' : `R$ ${futureCommitments.totalFuture.toFixed(2)}`}
             </span>
           </div>
@@ -624,54 +624,54 @@ export const FinancialDashboardView: React.FC<FinancialDashboardViewProps> = ({
           {/* 4 Blocos de Horizonte Temporal */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 my-4">
             {/* Próximos 30 dias */}
-            <div className="p-3 rounded-xl bg-purple-500/5 border border-purple-500/20 text-center">
-              <span className="text-[10px] font-bold text-purple-600 dark:text-purple-400 uppercase tracking-wider block">
+            <div className="p-3 rounded-xl bg-purple-500/10 border border-purple-500/20 text-center">
+              <span className="text-[10px] font-bold text-purple-400 uppercase tracking-wider block">
                 Até 30 dias
               </span>
-              <p className="text-base font-black text-slate-900 dark:text-white mt-1">
+              <p className="text-base font-black text-white mt-1">
                 {hideValues ? '••••••' : `R$ ${futureCommitments.next30.toFixed(0)}`}
               </p>
             </div>
 
             {/* 31 a 60 dias */}
-            <div className="p-3 rounded-xl bg-blue-500/5 border border-blue-500/20 text-center">
-              <span className="text-[10px] font-bold text-blue-600 dark:text-blue-400 uppercase tracking-wider block">
+            <div className="p-3 rounded-xl bg-blue-500/10 border border-blue-500/20 text-center">
+              <span className="text-[10px] font-bold text-blue-400 uppercase tracking-wider block">
                 31 a 60 dias
               </span>
-              <p className="text-base font-black text-slate-900 dark:text-white mt-1">
+              <p className="text-base font-black text-white mt-1">
                 {hideValues ? '••••••' : `R$ ${futureCommitments.next60.toFixed(0)}`}
               </p>
             </div>
 
             {/* 61 a 90 dias */}
-            <div className="p-3 rounded-xl bg-indigo-500/5 border border-indigo-500/20 text-center">
-              <span className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 uppercase tracking-wider block">
+            <div className="p-3 rounded-xl bg-indigo-500/10 border border-indigo-500/20 text-center">
+              <span className="text-[10px] font-bold text-indigo-400 uppercase tracking-wider block">
                 61 a 90 dias
               </span>
-              <p className="text-base font-black text-slate-900 dark:text-white mt-1">
+              <p className="text-base font-black text-white mt-1">
                 {hideValues ? '••••••' : `R$ ${futureCommitments.next90.toFixed(0)}`}
               </p>
             </div>
 
             {/* Acima de 90 dias */}
-            <div className="p-3 rounded-xl bg-slate-500/5 border border-slate-500/20 text-center">
-              <span className="text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider block">
+            <div className="p-3 rounded-xl bg-slate-950/80 border border-slate-800 text-center">
+              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
                 Acima de 90 d
               </span>
-              <p className="text-base font-black text-slate-900 dark:text-white mt-1">
+              <p className="text-base font-black text-white mt-1">
                 {hideValues ? '••••••' : `R$ ${futureCommitments.over90.toFixed(0)}`}
               </p>
             </div>
           </div>
 
           {/* Dica de Gestão */}
-          <div className="p-3 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-200/60 dark:border-slate-700/60 flex items-center justify-between text-xs">
-            <span className="text-slate-600 dark:text-slate-400 font-medium">
+          <div className="p-3 bg-slate-950/80 rounded-xl border border-slate-800 flex items-center justify-between gap-3 text-xs">
+            <span className="text-slate-400 font-medium">
               Controle contas parceladas e despesas fixas com antecedência.
             </span>
             <button
               onClick={() => onNavigateToTab && onNavigateToTab('contas_pagar')}
-              className="text-blue-600 hover:text-blue-700 font-semibold flex items-center gap-1 shrink-0"
+              className="text-blue-400 hover:text-blue-300 font-semibold flex items-center gap-1 shrink-0 transition-colors"
             >
               Abrir Contas a Pagar
               <ArrowRight className="w-3.5 h-3.5" />

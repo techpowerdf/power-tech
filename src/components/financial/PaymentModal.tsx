@@ -70,19 +70,19 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-lg overflow-hidden flex flex-col">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in duration-200">
+      <div className="bg-slate-900 rounded-2xl shadow-2xl border border-slate-800 w-full max-w-lg overflow-hidden flex flex-col">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-slate-950/60">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 flex items-center justify-center font-bold">
+            <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 flex items-center justify-center font-bold">
               <CheckCircle2 className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-base font-semibold text-slate-800 dark:text-slate-100">
+              <h3 className="text-base font-bold text-white">
                 Dar Baixa / Registrar Pagamento
               </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-slate-400">
                 Confirme as informações da liquidação desta conta
               </p>
             </div>
@@ -90,7 +90,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           <button
             onClick={onClose}
             disabled={isSubmitting}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
@@ -98,18 +98,18 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
 
         {/* Resumo da Despesa */}
         <div className="p-6 space-y-4">
-          <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-4 border border-slate-200 dark:border-slate-700/60 flex flex-col gap-2">
+          <div className="bg-slate-950/80 rounded-xl p-4 border border-slate-800 flex flex-col gap-2">
             <div className="flex items-start justify-between gap-2">
               <div>
                 <span className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
                   Despesa
                 </span>
-                <h4 className="text-sm font-bold text-slate-800 dark:text-slate-100 line-clamp-1">
+                <h4 className="text-sm font-bold text-white line-clamp-1">
                   {expense.description}
                 </h4>
                 {expense.supplierName && (
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Fornecedor: <span className="font-medium text-slate-700 dark:text-slate-300">{expense.supplierName}</span>
+                  <p className="text-xs text-slate-400">
+                    Fornecedor: <span className="font-medium text-slate-200">{expense.supplierName}</span>
                   </p>
                 )}
               </div>
@@ -117,20 +117,20 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                 <span className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
                   Valor Original
                 </span>
-                <p className="text-base font-black text-slate-900 dark:text-white">
+                <p className="text-base font-black text-white">
                   R$ {originalAmount.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </p>
               </div>
             </div>
 
-            <div className="flex items-center gap-4 text-xs text-slate-500 dark:text-slate-400 pt-2 border-t border-slate-200/60 dark:border-slate-700/60">
-              <span>Vencimento: <strong>{expense.dueDate ? new Date(expense.dueDate + 'T12:00:00').toLocaleDateString('pt-BR') : 'Não definido'}</strong></span>
-              {expense.costCenter && <span>Centro de Custo: <strong>{expense.costCenter}</strong></span>}
+            <div className="flex items-center gap-4 text-xs text-slate-400 pt-2 border-t border-slate-800">
+              <span>Vencimento: <strong className="text-slate-200">{expense.dueDate ? new Date(expense.dueDate + 'T12:00:00').toLocaleDateString('pt-BR') : 'Não definido'}</strong></span>
+              {expense.costCenter && <span>Centro de Custo: <strong className="text-slate-200">{expense.costCenter}</strong></span>}
             </div>
           </div>
 
           {errorMsg && (
-            <div className="p-3 bg-rose-500/10 border border-rose-500/30 rounded-xl flex items-center gap-2 text-xs text-rose-600 dark:text-rose-400">
+            <div className="p-3 bg-rose-500/10 border border-rose-500/30 rounded-xl flex items-center gap-2 text-xs text-rose-400">
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{errorMsg}</span>
             </div>
@@ -140,8 +140,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {/* Data do Pagamento */}
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center gap-1.5">
-                  <Calendar className="w-3.5 h-3.5 text-blue-500" />
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5 flex items-center gap-1.5">
+                  <Calendar className="w-3.5 h-3.5 text-blue-400" />
                   Data da Baixa / Pagamento *
                 </label>
                 <input
@@ -149,14 +149,14 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                   value={paidDate}
                   onChange={(e) => setPaidDate(e.target.value)}
                   required
-                  className="w-full h-10 px-3 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
+                  className="w-full h-10 px-3 text-sm rounded-xl border border-slate-800 bg-slate-950 text-white focus:outline-none focus:border-blue-500 transition-all"
                 />
               </div>
 
               {/* Valor Efetivamente Pago */}
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center gap-1.5">
-                  <DollarSign className="w-3.5 h-3.5 text-emerald-500" />
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5 flex items-center gap-1.5">
+                  <DollarSign className="w-3.5 h-3.5 text-emerald-400" />
                   Valor Pago (R$) *
                 </label>
                 <input
@@ -166,10 +166,10 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                   value={paidAmount}
                   onChange={(e) => setPaidAmount(e.target.value)}
                   required
-                  className="w-full h-10 px-3 text-sm font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
+                  className="w-full h-10 px-3 text-sm font-bold rounded-xl border border-slate-800 bg-slate-950 text-white focus:outline-none focus:border-blue-500 transition-all"
                 />
                 {Math.abs(difference) > 0.009 && (
-                  <p className={`text-[11px] mt-1 font-medium ${difference > 0 ? 'text-rose-500' : 'text-emerald-500'}`}>
+                  <p className={`text-[11px] mt-1 font-medium ${difference > 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
                     {difference > 0
                       ? `+ R$ ${difference.toFixed(2)} (Juros / Multa)`
                       : `- R$ ${Math.abs(difference).toFixed(2)} (Desconto obtido)`}
@@ -180,14 +180,14 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
 
             {/* Forma de Pagamento */}
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center gap-1.5">
-                <CreditCard className="w-3.5 h-3.5 text-blue-500" />
+              <label className="block text-xs font-semibold text-slate-300 mb-1.5 flex items-center gap-1.5">
+                <CreditCard className="w-3.5 h-3.5 text-blue-400" />
                 Forma de Pagamento Utilizada *
               </label>
               <select
                 value={paymentMethod}
                 onChange={(e) => setPaymentMethod(e.target.value)}
-                className="w-full h-10 px-3 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all font-medium"
+                className="w-full h-10 px-3 text-sm rounded-xl border border-slate-800 bg-slate-950 text-white focus:outline-none focus:border-blue-500 transition-all font-medium"
               >
                 <option value="PIX">PIX</option>
                 <option value="DINHEIRO">DINHEIRO</option>
@@ -201,7 +201,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
 
             {/* Observações da Liquidação */}
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center gap-1.5">
+              <label className="block text-xs font-semibold text-slate-300 mb-1.5 flex items-center gap-1.5">
                 <FileText className="w-3.5 h-3.5 text-slate-400" />
                 Observações da Baixa (Opcional)
               </label>
@@ -210,19 +210,19 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder="Ex: Pago com desconto no Pix pelo app Santander"
-                className="w-full h-10 px-3 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
+                className="w-full h-10 px-3 text-sm rounded-xl border border-slate-800 bg-slate-950 text-white placeholder:text-slate-500 focus:outline-none focus:border-blue-500 transition-all"
               />
             </div>
           </form>
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30">
+        <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-slate-800 bg-slate-950/60">
           <button
             type="button"
             onClick={onClose}
             disabled={isSubmitting}
-            className="px-4 py-2 text-sm font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800 rounded-xl transition-colors"
+            className="px-4 py-2 text-sm font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl transition-colors"
           >
             Cancelar
           </button>
@@ -230,7 +230,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             type="submit"
             form="payment-form"
             disabled={isSubmitting}
-            className="px-5 py-2 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 active:scale-95 rounded-xl shadow-md shadow-emerald-500/20 flex items-center gap-2 transition-all disabled:opacity-50"
+            className="px-5 py-2 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-500 active:scale-95 rounded-xl shadow-lg shadow-emerald-600/20 flex items-center gap-2 transition-all disabled:opacity-50"
           >
             {isSubmitting ? (
               <>

@@ -345,19 +345,19 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
   const subcategoryOptions = CATEGORY_SUGGESTIONS[category] || [];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/70 backdrop-blur-sm animate-in fade-in duration-200">
+      <div className="bg-slate-900 rounded-2xl shadow-2xl border border-slate-800 w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-slate-950/60">
           <div className="flex items-center gap-3">
-            <div className={`w-10 h-10 rounded-xl flex items-center justify-center font-bold ${currentCategoryDef?.bgColor || 'bg-blue-500/10'} ${currentCategoryDef?.color || 'text-blue-600'}`}>
+            <div className={`w-10 h-10 rounded-xl flex items-center justify-center font-bold ${currentCategoryDef?.bgColor || 'bg-blue-500/10'} ${currentCategoryDef?.color || 'text-blue-400'}`}>
               <CurrentIcon className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-base font-semibold text-slate-800 dark:text-slate-100">
+              <h3 className="text-base font-bold text-white">
                 {expense ? 'Editar Lançamento Financeiro' : 'Novo Lançamento Financeiro'}
               </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-slate-400">
                 {expense ? 'Atualize os dados e comprovantes desta despesa' : 'Cadastre gastos avulsos, contas a pagar ou compras parceladas'}
               </p>
             </div>
@@ -365,7 +365,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
           <button
             onClick={onClose}
             disabled={isSaving}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
@@ -374,7 +374,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
         {/* Form Body */}
         <div className="p-6 overflow-y-auto space-y-5 flex-1">
           {errorMsg && (
-            <div className="p-3 bg-rose-500/10 border border-rose-500/30 rounded-xl flex items-center gap-2 text-xs text-rose-600 dark:text-rose-400">
+            <div className="p-3 bg-rose-500/10 border border-rose-500/30 rounded-xl flex items-center gap-2 text-xs text-rose-400">
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{errorMsg}</span>
             </div>
@@ -382,7 +382,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
 
           {/* Seletor de Tipo de Lançamento (Apenas no cadastro) */}
           {!expense && (
-            <div className="flex p-1 bg-slate-100 dark:bg-slate-800 rounded-xl">
+            <div className="flex p-1 bg-slate-950 border border-slate-800 rounded-xl">
               <button
                 type="button"
                 onClick={() => {
@@ -391,8 +391,8 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
                 }}
                 className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-1.5 ${
                   entryMode === 'single' && status === 'pago'
-                    ? 'bg-white dark:bg-slate-700 text-blue-600 dark:text-blue-400 shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                    ? 'bg-slate-800 text-blue-400 border border-slate-700 shadow-sm'
+                    : 'text-slate-400 hover:text-white'
                 }`}
               >
                 <CheckCircle2 className="w-3.5 h-3.5" />
@@ -406,8 +406,8 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
                 }}
                 className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-1.5 ${
                   entryMode === 'single' && status === 'pendente'
-                    ? 'bg-white dark:bg-slate-700 text-amber-600 dark:text-amber-400 shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                    ? 'bg-slate-800 text-amber-400 border border-slate-700 shadow-sm'
+                    : 'text-slate-400 hover:text-white'
                 }`}
               >
                 <Calendar className="w-3.5 h-3.5" />
@@ -421,8 +421,8 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
                 }}
                 className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-1.5 ${
                   entryMode === 'installment'
-                    ? 'bg-white dark:bg-slate-700 text-purple-600 dark:text-purple-400 shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                    ? 'bg-slate-800 text-purple-400 border border-slate-700 shadow-sm'
+                    : 'text-slate-400 hover:text-white'
                 }`}
               >
                 <Layers className="w-3.5 h-3.5" />
@@ -435,7 +435,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
             {/* Linha 1: Descrição e Valor */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="sm:col-span-2">
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
                   Descrição da Despesa *
                 </label>
                 <input
@@ -444,12 +444,12 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
                   onChange={(e) => setDescription(e.target.value)}
                   placeholder="Ex: Compra de Telas iPhone 13, Conta de Luz"
                   required
-                  className="w-full h-10 px-3 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all font-medium"
+                  className="w-full h-10 px-3 text-sm rounded-xl border border-slate-800 bg-slate-950 text-white placeholder:text-slate-500 focus:outline-none focus:border-blue-500 transition-all font-medium"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
                   {entryMode === 'installment' ? 'Valor Total (R$) *' : 'Valor (R$) *'}
                 </label>
                 <div className="relative">
@@ -462,7 +462,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
                     onChange={(e) => setAmount(e.target.value)}
                     placeholder="0,00"
                     required
-                    className="w-full h-10 pl-9 pr-3 text-sm font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
+                    className="w-full h-10 pl-9 pr-3 text-sm font-bold rounded-xl border border-slate-800 bg-slate-950 text-white placeholder:text-slate-500 focus:outline-none focus:border-blue-500 transition-all"
                   />
                 </div>
               </div>
@@ -471,7 +471,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
             {/* Linha 2: Categoria e Subcategoria */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
                   Categoria Principal *
                 </label>
                 <select
@@ -481,7 +481,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
                     setCategory(newCat);
                     setSubcategory('');
                   }}
-                  className="w-full h-10 px-3 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all font-medium"
+                  className="w-full h-10 px-3 text-sm rounded-xl border border-slate-800 bg-slate-950 text-white focus:outline-none focus:border-blue-500 transition-all font-medium"
                 >
                   {DEFAULT_EXPENSE_CATEGORIES.map((cat) => (
                     <option key={cat.id} value={cat.id}>
@@ -492,7 +492,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
                   Subcategoria (Opcional)
                 </label>
                 <input
@@ -501,7 +501,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
                   value={subcategory}
                   onChange={(e) => setSubcategory(e.target.value)}
                   placeholder="Ex: Peças de Reposição, Limpeza"
-                  className="w-full h-10 px-3 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
+                  className="w-full h-10 px-3 text-sm rounded-xl border border-slate-800 bg-slate-950 text-white placeholder:text-slate-500 focus:outline-none focus:border-blue-500 transition-all"
                 />
                 <datalist id="subcategory-suggestions">
                   {subcategoryOptions.map((sub, idx) => (
@@ -514,7 +514,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
             {/* Linha 3: Fornecedor e Centro de Custo */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
                   Fornecedor / Beneficiário
                 </label>
                 <input
@@ -522,18 +522,18 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
                   value={supplierName}
                   onChange={(e) => setSupplierName(e.target.value)}
                   placeholder="Ex: Distribuidora Central, Enel, Sabesp"
-                  className="w-full h-10 px-3 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
+                  className="w-full h-10 px-3 text-sm rounded-xl border border-slate-800 bg-slate-950 text-white placeholder:text-slate-500 focus:outline-none focus:border-blue-500 transition-all"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
                   Centro de Custo
                 </label>
                 <select
                   value={costCenter}
                   onChange={(e) => setCostCenter(e.target.value)}
-                  className="w-full h-10 px-3 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all font-medium"
+                  className="w-full h-10 px-3 text-sm rounded-xl border border-slate-800 bg-slate-950 text-white focus:outline-none focus:border-blue-500 transition-all font-medium"
                 >
                   {COST_CENTERS.map((cc) => (
                     <option key={cc} value={cc}>
@@ -546,21 +546,21 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
 
             {/* SE FOR PARCELAMENTO */}
             {entryMode === 'installment' && (
-              <div className="p-4 bg-purple-500/5 border border-purple-500/20 rounded-xl space-y-3">
-                <div className="flex items-center gap-2 text-xs font-bold text-purple-700 dark:text-purple-400">
+              <div className="p-4 bg-purple-500/10 border border-purple-500/20 rounded-xl space-y-3">
+                <div className="flex items-center gap-2 text-xs font-bold text-purple-400">
                   <Layers className="w-4 h-4" />
                   <span>Configuração de Parcelas</span>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">
                       Quantidade de Parcelas (2 a 60) *
                     </label>
                     <select
                       value={installmentsCount}
                       onChange={(e) => setInstallmentsCount(parseInt(e.target.value, 10))}
-                      className="w-full h-10 px-3 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-medium"
+                      className="w-full h-10 px-3 text-sm rounded-xl border border-slate-800 bg-slate-950 text-white font-medium focus:outline-none focus:border-blue-500"
                     >
                       {Array.from({ length: 59 }, (_, i) => i + 2).map((num) => (
                         <option key={num} value={num}>
@@ -571,7 +571,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">
                       Data do 1º Vencimento *
                     </label>
                     <input
@@ -579,30 +579,30 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
                       value={firstDueDate}
                       onChange={(e) => setFirstDueDate(e.target.value)}
                       required
-                      className="w-full h-10 px-3 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                      className="w-full h-10 px-3 text-sm rounded-xl border border-slate-800 bg-slate-950 text-white focus:outline-none focus:border-blue-500"
                     />
                   </div>
                 </div>
 
                 {/* Prévia das parcelas */}
                 {installmentPreview.length > 0 && (
-                  <div className="pt-2 border-t border-purple-500/10">
-                    <p className="text-[11px] font-semibold text-slate-500 mb-2">
+                  <div className="pt-2 border-t border-purple-500/20">
+                    <p className="text-[11px] font-semibold text-slate-400 mb-2">
                       Prévia dos Lançamentos no Contas a Pagar:
                     </p>
                     <div className="max-h-28 overflow-y-auto space-y-1 pr-1">
                       {installmentPreview.map((item) => (
                         <div
                           key={item.number}
-                          className="flex items-center justify-between text-xs py-1 px-2.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-100 dark:border-slate-700/50"
+                          className="flex items-center justify-between text-xs py-1.5 px-2.5 rounded-lg bg-slate-950/80 border border-slate-800"
                         >
-                          <span className="font-medium text-slate-600 dark:text-slate-300">
+                          <span className="font-medium text-slate-300">
                             Parcela {item.number}/{installmentsCount}
                           </span>
                           <span className="text-slate-400 text-[11px]">
                             Vence em: {new Date(item.dueDate + 'T12:00:00').toLocaleDateString('pt-BR')}
                           </span>
-                          <span className="font-bold text-slate-900 dark:text-white">
+                          <span className="font-bold text-white">
                             R$ {item.amount.toFixed(2)}
                           </span>
                         </div>
@@ -617,13 +617,13 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
             {entryMode === 'single' && (
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
                     Status do Pagamento *
                   </label>
                   <select
                     value={status}
                     onChange={(e) => handleStatusChange(e.target.value as ExpenseStatus)}
-                    className="w-full h-10 px-3 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all font-semibold"
+                    className="w-full h-10 px-3 text-sm rounded-xl border border-slate-800 bg-slate-950 text-white focus:outline-none focus:border-blue-500 transition-all font-semibold"
                   >
                     <option value="pago">PAGO (LIQUIDADO)</option>
                     <option value="pendente">PENDENTE (A PAGAR)</option>
@@ -633,7 +633,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
                     Data de Vencimento *
                   </label>
                   <input
@@ -641,12 +641,12 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
                     value={dueDate}
                     onChange={(e) => setDueDate(e.target.value)}
                     required
-                    className="w-full h-10 px-3 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
+                    className="w-full h-10 px-3 text-sm rounded-xl border border-slate-800 bg-slate-950 text-white focus:outline-none focus:border-blue-500 transition-all"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
                     Data de Pagamento {status === 'pago' ? '*' : '(Opcional)'}
                   </label>
                   <input
@@ -655,7 +655,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
                     onChange={(e) => setPaidDate(e.target.value)}
                     disabled={status === 'pendente' || status === 'cancelado'}
                     required={status === 'pago'}
-                    className="w-full h-10 px-3 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all disabled:opacity-50"
+                    className="w-full h-10 px-3 text-sm rounded-xl border border-slate-800 bg-slate-950 text-white focus:outline-none focus:border-blue-500 transition-all disabled:opacity-50"
                   />
                 </div>
               </div>
@@ -664,13 +664,13 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
             {/* Linha 4: Forma de Pagamento e Vendedor/Responsável */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
                   Forma de Pagamento
                 </label>
                 <select
                   value={paymentMethod}
                   onChange={(e) => setPaymentMethod(e.target.value)}
-                  className="w-full h-10 px-3 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all font-medium"
+                  className="w-full h-10 px-3 text-sm rounded-xl border border-slate-800 bg-slate-950 text-white focus:outline-none focus:border-blue-500 transition-all font-medium"
                 >
                   {PAYMENT_METHODS.map((pm) => (
                     <option key={pm} value={pm}>
@@ -681,13 +681,13 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
                   Responsável / Vendedor (Opcional)
                 </label>
                 <select
                   value={sellerId}
                   onChange={(e) => setSellerId(e.target.value)}
-                  className="w-full h-10 px-3 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all font-medium"
+                  className="w-full h-10 px-3 text-sm rounded-xl border border-slate-800 bg-slate-950 text-white focus:outline-none focus:border-blue-500 transition-all font-medium"
                 >
                   <option value="">Nenhum / Loja Geral</option>
                   {sellers.map((s) => (
@@ -700,20 +700,20 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
             </div>
 
             {/* Comprovante / Anexo */}
-            <div className="p-3.5 bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700/60 rounded-xl space-y-2">
+            <div className="p-3.5 bg-slate-950/80 border border-slate-800 rounded-xl space-y-2">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                  <Paperclip className="w-3.5 h-3.5 text-blue-500" />
+                <span className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
+                  <Paperclip className="w-3.5 h-3.5 text-blue-400" />
                   Comprovante / Nota / Recibo
                 </span>
                 <span className="text-[11px] text-slate-400">PDF ou Imagem (Máx 4MB)</span>
               </div>
 
               {receiptUrl ? (
-                <div className="flex items-center justify-between p-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg">
+                <div className="flex items-center justify-between p-2.5 bg-slate-900 border border-slate-700 rounded-lg">
                   <div className="flex items-center gap-2 overflow-hidden">
-                    <FileText className="w-4 h-4 text-emerald-500 shrink-0" />
-                    <span className="text-xs font-medium text-slate-700 dark:text-slate-200 truncate">
+                    <FileText className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span className="text-xs font-medium text-slate-200 truncate">
                       {receiptUrl.split('/').pop()}
                     </span>
                   </div>
@@ -722,7 +722,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
                       href={receiptUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="p-1 text-blue-600 hover:text-blue-700 dark:text-blue-400 text-xs font-medium flex items-center gap-1"
+                      className="p-1 text-blue-400 hover:text-blue-300 text-xs font-medium flex items-center gap-1"
                     >
                       <Eye className="w-3.5 h-3.5" />
                       Visualizar
@@ -730,7 +730,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setReceiptUrl('')}
-                      className="p-1 text-rose-500 hover:text-rose-600 transition-colors"
+                      className="p-1 text-rose-400 hover:text-rose-300 transition-colors"
                       title="Remover comprovante"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -739,7 +739,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
                 </div>
               ) : (
                 <div className="flex items-center gap-3">
-                  <label className="flex-1 flex items-center justify-center gap-2 px-3 py-2 border border-dashed border-slate-300 dark:border-slate-700 hover:border-blue-500 dark:hover:border-blue-400 rounded-xl cursor-pointer text-xs font-medium text-slate-600 dark:text-slate-400 transition-colors bg-white dark:bg-slate-800">
+                  <label className="flex-1 flex items-center justify-center gap-2 px-3 py-2 border border-dashed border-slate-700 hover:border-blue-500 rounded-xl cursor-pointer text-xs font-medium text-slate-300 transition-colors bg-slate-900">
                     <Upload className="w-3.5 h-3.5" />
                     <span>{isUploading ? 'Fazendo upload seguro...' : 'Anexar Comprovante (Imagem/PDF)'}</span>
                     <input
@@ -756,30 +756,30 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
 
             {/* Opção de Salvar como Recorrência Fixa (Apenas no cadastro simples) */}
             {!expense && entryMode === 'single' && (
-              <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
+              <div className="pt-2 border-t border-slate-800">
                 <label className="flex items-center gap-2 cursor-pointer select-none">
                   <input
                     type="checkbox"
                     checked={createRecurringRule}
                     onChange={(e) => setCreateRecurringRule(e.target.checked)}
-                    className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500 dark:bg-slate-800 dark:border-slate-700"
+                    className="w-4 h-4 rounded text-blue-500 focus:ring-blue-500 bg-slate-950 border-slate-700"
                   />
-                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                    <Repeat className="w-3.5 h-3.5 text-blue-500" />
+                  <span className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
+                    <Repeat className="w-3.5 h-3.5 text-blue-400" />
                     Cadastrar também como Despesa Recorrente Fixa (Aluguel, Internet, etc.)
                   </span>
                 </label>
 
                 {createRecurringRule && (
-                  <div className="mt-3 p-3 bg-blue-500/5 border border-blue-500/20 rounded-xl grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="mt-3 p-3 bg-blue-500/10 border border-blue-500/20 rounded-xl grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                      <label className="block text-[11px] font-semibold text-slate-300 mb-1">
                         Periodicidade
                       </label>
                       <select
                         value={recurringFrequency}
                         onChange={(e) => setRecurringFrequency(e.target.value as RecurringFrequency)}
-                        className="w-full h-9 px-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-medium"
+                        className="w-full h-9 px-2 text-xs rounded-lg border border-slate-800 bg-slate-950 text-white font-medium focus:outline-none focus:border-blue-500"
                       >
                         <option value="mensal">Mensal (Todo mês)</option>
                         <option value="semanal">Semanal</option>
@@ -790,7 +790,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                      <label className="block text-[11px] font-semibold text-slate-300 mb-1">
                         Dia do Vencimento Todo Mês
                       </label>
                       <input
@@ -799,7 +799,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
                         max="31"
                         value={recurringDueDay}
                         onChange={(e) => setRecurringDueDay(parseInt(e.target.value, 10))}
-                        className="w-full h-9 px-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-bold"
+                        className="w-full h-9 px-2 text-xs rounded-lg border border-slate-800 bg-slate-950 text-white font-bold focus:outline-none focus:border-blue-500"
                       />
                     </div>
                   </div>
@@ -809,7 +809,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
 
             {/* Observações */}
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              <label className="block text-xs font-semibold text-slate-300 mb-1">
                 Observações Gerais
               </label>
               <textarea
@@ -817,19 +817,19 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder="Detalhes adicionais, número de série, condições acordadas..."
                 rows={2}
-                className="w-full p-2.5 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all resize-none"
+                className="w-full p-2.5 text-xs rounded-xl border border-slate-800 bg-slate-950 text-white placeholder:text-slate-500 focus:outline-none focus:border-blue-500 transition-all resize-none"
               />
             </div>
           </form>
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30">
+        <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-slate-800 bg-slate-950/60">
           <button
             type="button"
             onClick={onClose}
             disabled={isSaving}
-            className="px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800 rounded-xl transition-colors"
+            className="px-4 py-2 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl transition-colors"
           >
             Cancelar
           </button>
@@ -837,7 +837,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
             type="submit"
             form="expense-modal-form"
             disabled={isSaving || isUploading}
-            className="px-5 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 active:scale-95 rounded-xl shadow-md shadow-blue-500/20 flex items-center gap-2 transition-all disabled:opacity-50"
+            className="px-5 py-2 text-xs font-bold text-white bg-blue-600 hover:bg-blue-500 active:scale-95 rounded-xl shadow-lg shadow-blue-600/30 flex items-center gap-2 transition-all disabled:opacity-50"
           >
             {isSaving ? (
               <>

@@ -41,18 +41,18 @@ export const FinancialHeader: React.FC<FinancialHeaderProps> = ({
   onToggleHideValues
 }) => {
   return (
-    <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-sm space-y-4">
+    <div className="space-y-4">
       {/* Top row: Title and Action Buttons */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-4">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-2xl bg-blue-600 text-white flex items-center justify-center shadow-md shadow-blue-500/20">
-            <TrendingDown className="w-5 h-5" />
+          <div className="p-2.5 rounded-xl bg-blue-600/20 text-blue-400 border border-blue-500/30 shrink-0">
+            <TrendingDown className="w-6 h-6" />
           </div>
           <div>
-            <h2 className="text-lg font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
+            <h1 className="text-xl md:text-2xl font-black text-white tracking-tight flex items-center gap-2">
               Gestão Financeira & Despesas
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
+            </h1>
+            <p className="text-xs text-slate-400">
               Controle de contas a pagar, gastos operacionais, fluxo de caixa e compromissos futuros
             </p>
           </div>
@@ -62,7 +62,7 @@ export const FinancialHeader: React.FC<FinancialHeaderProps> = ({
           {onToggleHideValues && (
             <button
               onClick={onToggleHideValues}
-              className="p-2 rounded-xl text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              className="h-10 w-10 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 flex items-center justify-center transition-colors shrink-0"
               title={hideValues ? 'Mostrar valores monetários' : 'Ocultar valores monetários'}
             >
               {hideValues ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -71,7 +71,7 @@ export const FinancialHeader: React.FC<FinancialHeaderProps> = ({
 
           <button
             onClick={onOpenCreateModal}
-            className="flex-1 sm:flex-initial h-10 px-4 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-semibold text-xs rounded-xl shadow-md shadow-blue-500/25 flex items-center justify-center gap-2 transition-all"
+            className="flex-1 sm:flex-initial h-10 px-4 bg-blue-600 hover:bg-blue-500 active:scale-95 text-white font-bold text-xs rounded-xl shadow-lg shadow-blue-600/30 flex items-center justify-center gap-2 transition-all"
           >
             <Plus className="w-4 h-4" />
             Nova Despesa / Conta
@@ -79,49 +79,47 @@ export const FinancialHeader: React.FC<FinancialHeaderProps> = ({
         </div>
       </div>
 
-      {/* Internal Navigation Tabs (5 Areas) */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-t border-slate-100 dark:border-slate-800 pt-3">
+      {/* Internal Navigation Tabs (6 Areas) */}
+      <div className="flex items-center gap-1 border-b border-slate-800 overflow-x-auto whitespace-nowrap pb-1">
         {/* Visão Geral */}
         <button
           onClick={() => onSelectTab('visao_geral')}
-          className={`px-3.5 py-2 text-xs font-semibold rounded-xl whitespace-nowrap transition-all flex items-center gap-2 ${
+          className={`flex items-center gap-2 px-4 py-2.5 text-xs font-bold border-b-2 transition-all shrink-0 ${
             currentTab === 'visao_geral'
-              ? 'bg-blue-600 text-white shadow-sm shadow-blue-500/20'
-              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+              ? 'border-blue-500 text-blue-400 bg-blue-500/10 rounded-t-lg'
+              : 'border-transparent text-slate-400 hover:text-white hover:bg-slate-800/40 rounded-t-lg'
           }`}
         >
-          <LayoutDashboard className="w-3.5 h-3.5" />
+          <LayoutDashboard className="w-4 h-4" />
           Visão Geral
         </button>
 
         {/* Despesas */}
         <button
           onClick={() => onSelectTab('despesas')}
-          className={`px-3.5 py-2 text-xs font-semibold rounded-xl whitespace-nowrap transition-all flex items-center gap-2 ${
+          className={`flex items-center gap-2 px-4 py-2.5 text-xs font-bold border-b-2 transition-all shrink-0 ${
             currentTab === 'despesas'
-              ? 'bg-blue-600 text-white shadow-sm shadow-blue-500/20'
-              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+              ? 'border-blue-500 text-blue-400 bg-blue-500/10 rounded-t-lg'
+              : 'border-transparent text-slate-400 hover:text-white hover:bg-slate-800/40 rounded-t-lg'
           }`}
         >
-          <Receipt className="w-3.5 h-3.5" />
+          <Receipt className="w-4 h-4" />
           Despesas & Lançamentos
         </button>
 
         {/* Contas a Pagar */}
         <button
           onClick={() => onSelectTab('contas_pagar')}
-          className={`px-3.5 py-2 text-xs font-semibold rounded-xl whitespace-nowrap transition-all flex items-center gap-2 ${
+          className={`flex items-center gap-2 px-4 py-2.5 text-xs font-bold border-b-2 transition-all shrink-0 ${
             currentTab === 'contas_pagar'
-              ? 'bg-blue-600 text-white shadow-sm shadow-blue-500/20'
-              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+              ? 'border-blue-500 text-blue-400 bg-blue-500/10 rounded-t-lg'
+              : 'border-transparent text-slate-400 hover:text-white hover:bg-slate-800/40 rounded-t-lg'
           }`}
         >
-          <Clock className="w-3.5 h-3.5" />
+          <Clock className="w-4 h-4" />
           Contas a Pagar
           {overdueCount > 0 && (
-            <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
-              currentTab === 'contas_pagar' ? 'bg-white text-rose-600' : 'bg-rose-500 text-white'
-            }`}>
+            <span className="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-rose-500/20 text-rose-400 border border-rose-500/30">
               {overdueCount}
             </span>
           )}
@@ -130,31 +128,29 @@ export const FinancialHeader: React.FC<FinancialHeaderProps> = ({
         {/* Contas a Receber */}
         <button
           onClick={() => onSelectTab('contas_receber')}
-          className={`px-3.5 py-2 text-xs font-semibold rounded-xl whitespace-nowrap transition-all flex items-center gap-2 ${
+          className={`flex items-center gap-2 px-4 py-2.5 text-xs font-bold border-b-2 transition-all shrink-0 ${
             currentTab === 'contas_receber'
-              ? 'bg-blue-600 text-white shadow-sm shadow-blue-500/20'
-              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+              ? 'border-blue-500 text-blue-400 bg-blue-500/10 rounded-t-lg'
+              : 'border-transparent text-slate-400 hover:text-white hover:bg-slate-800/40 rounded-t-lg'
           }`}
         >
-          <DollarSign className="w-3.5 h-3.5" />
+          <DollarSign className="w-4 h-4" />
           Contas a Receber
         </button>
 
         {/* Recorrentes */}
         <button
           onClick={() => onSelectTab('recorrentes')}
-          className={`px-3.5 py-2 text-xs font-semibold rounded-xl whitespace-nowrap transition-all flex items-center gap-2 ${
+          className={`flex items-center gap-2 px-4 py-2.5 text-xs font-bold border-b-2 transition-all shrink-0 ${
             currentTab === 'recorrentes'
-              ? 'bg-blue-600 text-white shadow-sm shadow-blue-500/20'
-              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+              ? 'border-blue-500 text-blue-400 bg-blue-500/10 rounded-t-lg'
+              : 'border-transparent text-slate-400 hover:text-white hover:bg-slate-800/40 rounded-t-lg'
           }`}
         >
-          <Repeat className="w-3.5 h-3.5" />
+          <Repeat className="w-4 h-4" />
           Despesas Recorrentes
           {recurringActiveCount > 0 && (
-            <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
-              currentTab === 'recorrentes' ? 'bg-white text-blue-600' : 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300'
-            }`}>
+            <span className="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-blue-500/20 text-blue-400 border border-blue-500/30">
               {recurringActiveCount}
             </span>
           )}
@@ -163,13 +159,13 @@ export const FinancialHeader: React.FC<FinancialHeaderProps> = ({
         {/* Relatórios */}
         <button
           onClick={() => onSelectTab('relatorios')}
-          className={`px-3.5 py-2 text-xs font-semibold rounded-xl whitespace-nowrap transition-all flex items-center gap-2 ${
+          className={`flex items-center gap-2 px-4 py-2.5 text-xs font-bold border-b-2 transition-all shrink-0 ${
             currentTab === 'relatorios'
-              ? 'bg-blue-600 text-white shadow-sm shadow-blue-500/20'
-              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+              ? 'border-blue-500 text-blue-400 bg-blue-500/10 rounded-t-lg'
+              : 'border-transparent text-slate-400 hover:text-white hover:bg-slate-800/40 rounded-t-lg'
           }`}
         >
-          <FileText className="w-3.5 h-3.5" />
+          <FileText className="w-4 h-4" />
           Relatórios & Extratos
         </button>
       </div>

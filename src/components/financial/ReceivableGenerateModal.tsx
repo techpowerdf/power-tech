@@ -227,23 +227,23 @@ export const ReceivableGenerateModal: React.FC<ReceivableGenerateModalProps> = (
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="receivable-generate-modal-title"
     >
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl w-full max-w-3xl overflow-hidden animate-in fade-in zoom-in-95 duration-200 flex flex-col max-h-[90vh]">
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl w-full max-w-3xl overflow-hidden animate-in fade-in zoom-in-95 duration-200 flex flex-col max-h-[90vh]">
         {/* Cabeçalho */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 shrink-0">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800 bg-slate-950/60 shrink-0">
           <div>
             <h3
               id="receivable-generate-modal-title"
-              className="text-base font-bold text-slate-800 dark:text-white flex items-center gap-2"
+              className="text-base font-bold text-white flex items-center gap-2"
             >
-              <CalendarClock className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+              <CalendarClock className="w-4 h-4 text-blue-400" />
               Gerar Cobranças Contratuais
             </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            <p className="text-xs text-slate-400 mt-0.5">
               Pré-visualização obrigatória de elegibilidade antes da emissão definitiva.
             </p>
           </div>
@@ -251,7 +251,7 @@ export const ReceivableGenerateModal: React.FC<ReceivableGenerateModalProps> = (
             type="button"
             onClick={onClose}
             disabled={isPreviewLoading || isGenerating}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition-colors disabled:opacity-50"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors disabled:opacity-50"
             title="Fechar"
           >
             <X className="w-4 h-4" />
@@ -272,8 +272,8 @@ export const ReceivableGenerateModal: React.FC<ReceivableGenerateModalProps> = (
                 }}
                 className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition-all ${
                   mode === 'batch'
-                    ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
-                    : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700/60'
+                    ? 'bg-blue-600 text-white border-blue-500 shadow-lg shadow-blue-600/20'
+                    : 'bg-slate-950 text-slate-300 border-slate-800 hover:bg-slate-800'
                 }`}
               >
                 <Layers className="w-3.5 h-3.5" />
@@ -287,8 +287,8 @@ export const ReceivableGenerateModal: React.FC<ReceivableGenerateModalProps> = (
                 }}
                 className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition-all ${
                   mode === 'individual'
-                    ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
-                    : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700/60'
+                    ? 'bg-blue-600 text-white border-blue-500 shadow-lg shadow-blue-600/20'
+                    : 'bg-slate-950 text-slate-300 border-slate-800 hover:bg-slate-800'
                 }`}
               >
                 <FileCheck2 className="w-3.5 h-3.5" />
@@ -300,7 +300,7 @@ export const ReceivableGenerateModal: React.FC<ReceivableGenerateModalProps> = (
               <div>
                 <label
                   htmlFor="rcv-gen-month"
-                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                  className="block text-xs font-semibold text-slate-300 mb-1"
                 >
                   Competência Alvo (AAAA-MM) *
                 </label>
@@ -313,14 +313,14 @@ export const ReceivableGenerateModal: React.FC<ReceivableGenerateModalProps> = (
                     invalidatePreview();
                   }}
                   required
-                  className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                  className="w-full px-3 py-2 text-sm rounded-xl border border-slate-800 bg-slate-950 text-white focus:outline-none focus:border-blue-500"
                 />
               </div>
 
               <div>
                 <label
                   htmlFor="rcv-gen-company"
-                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                  className="block text-xs font-semibold text-slate-300 mb-1"
                 >
                   Filtrar por Empresa (opcional)
                 </label>
@@ -334,7 +334,7 @@ export const ReceivableGenerateModal: React.FC<ReceivableGenerateModalProps> = (
                     }
                     invalidatePreview();
                   }}
-                  className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                  className="w-full px-3 py-2 text-sm rounded-xl border border-slate-800 bg-slate-950 text-white focus:outline-none focus:border-blue-500"
                 >
                   <option value="">Todas as empresas</option>
                   {sortedCompanies.map((comp) => (
@@ -350,7 +350,7 @@ export const ReceivableGenerateModal: React.FC<ReceivableGenerateModalProps> = (
                 <div>
                   <label
                     htmlFor="rcv-gen-contract"
-                    className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                    className="block text-xs font-semibold text-slate-300 mb-1"
                   >
                     Contrato *
                   </label>
@@ -361,7 +361,7 @@ export const ReceivableGenerateModal: React.FC<ReceivableGenerateModalProps> = (
                       setContractId(e.target.value);
                       invalidatePreview();
                     }}
-                    className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                    className="w-full px-3 py-2 text-sm rounded-xl border border-slate-800 bg-slate-950 text-white focus:outline-none focus:border-blue-500"
                   >
                     <option value="">Selecione um contrato...</option>
                     {filteredContractsForSelect.map((c) => (
@@ -375,7 +375,7 @@ export const ReceivableGenerateModal: React.FC<ReceivableGenerateModalProps> = (
                 <div>
                   <label
                     htmlFor="rcv-gen-issue-date"
-                    className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                    className="block text-xs font-semibold text-slate-300 mb-1"
                   >
                     Data de Emissão (opcional)
                   </label>
@@ -384,7 +384,7 @@ export const ReceivableGenerateModal: React.FC<ReceivableGenerateModalProps> = (
                     type="date"
                     value={issueDate}
                     onChange={(e) => setIssueDate(e.target.value)}
-                    className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                    className="w-full px-3 py-2 text-sm rounded-xl border border-slate-800 bg-slate-950 text-white focus:outline-none focus:border-blue-500"
                   />
                 </div>
               )}
@@ -395,7 +395,7 @@ export const ReceivableGenerateModal: React.FC<ReceivableGenerateModalProps> = (
                 <div>
                   <label
                     htmlFor="rcv-gen-issue-date-ind"
-                    className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                    className="block text-xs font-semibold text-slate-300 mb-1"
                   >
                     Data de Emissão (opcional)
                   </label>
@@ -404,13 +404,13 @@ export const ReceivableGenerateModal: React.FC<ReceivableGenerateModalProps> = (
                     type="date"
                     value={issueDate}
                     onChange={(e) => setIssueDate(e.target.value)}
-                    className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                    className="w-full px-3 py-2 text-sm rounded-xl border border-slate-800 bg-slate-950 text-white focus:outline-none focus:border-blue-500"
                   />
                 </div>
                 <div>
                   <label
                     htmlFor="rcv-gen-notes-ind"
-                    className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                    className="block text-xs font-semibold text-slate-300 mb-1"
                   >
                     Observações na Emissão (opcional)
                   </label>
@@ -420,7 +420,7 @@ export const ReceivableGenerateModal: React.FC<ReceivableGenerateModalProps> = (
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
                     placeholder="Obs. para o histórico da cobrança..."
-                    className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                    className="w-full px-3 py-2 text-sm rounded-xl border border-slate-800 bg-slate-950 text-white placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
                   />
                 </div>
               </div>
@@ -430,7 +430,7 @@ export const ReceivableGenerateModal: React.FC<ReceivableGenerateModalProps> = (
               <div>
                 <label
                   htmlFor="rcv-gen-notes-batch"
-                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                  className="block text-xs font-semibold text-slate-300 mb-1"
                 >
                   Observações do Lote (opcional)
                 </label>
@@ -440,7 +440,7 @@ export const ReceivableGenerateModal: React.FC<ReceivableGenerateModalProps> = (
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                   placeholder="Obs. registrada nas cobranças emitidas neste lote..."
-                  className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                  className="w-full px-3 py-2 text-sm rounded-xl border border-slate-800 bg-slate-950 text-white placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
                 />
               </div>
             )}
@@ -449,7 +449,7 @@ export const ReceivableGenerateModal: React.FC<ReceivableGenerateModalProps> = (
               <button
                 type="submit"
                 disabled={isPreviewLoading || isGenerating}
-                className="px-4 py-2 text-xs font-semibold rounded-xl bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-700 text-white shadow-sm flex items-center gap-1.5 transition-all disabled:opacity-50"
+                className="px-4 py-2 text-xs font-bold rounded-xl bg-blue-600 hover:bg-blue-500 text-white shadow-lg shadow-blue-600/30 flex items-center gap-1.5 transition-all disabled:opacity-50"
               >
                 {isPreviewLoading ? (
                   <>
@@ -469,7 +469,7 @@ export const ReceivableGenerateModal: React.FC<ReceivableGenerateModalProps> = (
           {errorMsg && (
             <div
               role="alert"
-              className="rounded-xl border border-rose-200 dark:border-rose-500/30 bg-rose-50 dark:bg-rose-500/10 px-3 py-2.5 text-xs text-rose-700 dark:text-rose-300 flex items-start gap-2"
+              className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-300 flex items-start gap-2"
             >
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{errorMsg}</span>
@@ -478,38 +478,38 @@ export const ReceivableGenerateModal: React.FC<ReceivableGenerateModalProps> = (
 
           {/* Resultado da Pré-visualização */}
           {preview && (
-            <div className="space-y-4 pt-3 border-t border-slate-200 dark:border-slate-800">
+            <div className="space-y-4 pt-3 border-t border-slate-800">
               {/* Resumo da Prévia */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 p-2.5">
-                  <div className="text-[10px] font-semibold uppercase text-slate-500 dark:text-slate-400">
+                <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-2.5">
+                  <div className="text-[10px] font-semibold uppercase text-slate-400">
                     Avaliados
                   </div>
-                  <div className="text-base font-bold text-slate-800 dark:text-white mt-0.5">
+                  <div className="text-base font-bold text-white mt-0.5">
                     {preview.summary.totalEvaluated}
                   </div>
                 </div>
-                <div className="rounded-xl border border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/70 dark:bg-emerald-500/10 p-2.5">
-                  <div className="text-[10px] font-semibold uppercase text-emerald-700 dark:text-emerald-300">
+                <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-2.5">
+                  <div className="text-[10px] font-semibold uppercase text-emerald-400">
                     Elegíveis
                   </div>
-                  <div className="text-base font-bold text-emerald-700 dark:text-emerald-300 mt-0.5">
+                  <div className="text-base font-bold text-emerald-400 mt-0.5">
                     {preview.summary.eligibleCount}
                   </div>
                 </div>
-                <div className="rounded-xl border border-amber-200 dark:border-amber-500/30 bg-amber-50/70 dark:bg-amber-500/10 p-2.5">
-                  <div className="text-[10px] font-semibold uppercase text-amber-700 dark:text-amber-300">
+                <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-2.5">
+                  <div className="text-[10px] font-semibold uppercase text-amber-400">
                     Ignorados
                   </div>
-                  <div className="text-base font-bold text-amber-700 dark:text-amber-300 mt-0.5">
+                  <div className="text-base font-bold text-amber-400 mt-0.5">
                     {preview.summary.skippedCount}
                   </div>
                 </div>
-                <div className="rounded-xl border border-blue-200 dark:border-blue-500/30 bg-blue-50/70 dark:bg-blue-500/10 p-2.5">
-                  <div className="text-[10px] font-semibold uppercase text-blue-700 dark:text-blue-300">
+                <div className="rounded-xl border border-blue-500/30 bg-blue-500/10 p-2.5">
+                  <div className="text-[10px] font-semibold uppercase text-blue-400">
                     Total Selecionado
                   </div>
-                  <div className="text-base font-bold text-blue-700 dark:text-blue-300 mt-0.5">
+                  <div className="text-base font-bold text-blue-400 mt-0.5">
                     {formatCurrencyBrl(selectedTotalAmount)}
                   </div>
                 </div>
@@ -518,7 +518,7 @@ export const ReceivableGenerateModal: React.FC<ReceivableGenerateModalProps> = (
               {/* Lista de Elegíveis */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-bold uppercase tracking-wide text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
+                  <h4 className="text-xs font-bold uppercase tracking-wide text-emerald-400 flex items-center gap-1.5">
                     <CheckCircle2 className="w-3.5 h-3.5" />
                     Cobranças Elegíveis ({preview.eligibleItems.length})
                   </h4>
@@ -526,7 +526,7 @@ export const ReceivableGenerateModal: React.FC<ReceivableGenerateModalProps> = (
                     <button
                       type="button"
                       onClick={handleToggleSelectAll}
-                      className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+                      className="text-xs font-semibold text-blue-400 hover:underline"
                     >
                       {selectedContractIds.length === preview.eligibleItems.length
                         ? 'Desmarcar todos'
@@ -536,9 +536,9 @@ export const ReceivableGenerateModal: React.FC<ReceivableGenerateModalProps> = (
                 </div>
 
                 {preview.eligibleItems.length === 0 ? (
-                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-3 text-xs text-slate-600 dark:text-slate-400">
+                  <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-xs text-slate-400">
                     Nenhum contrato elegível para a competência{' '}
-                    <strong>{formatReferenceMonthBr(preview.targetMonth)}</strong> com os filtros
+                    <strong className="text-slate-200">{formatReferenceMonthBr(preview.targetMonth)}</strong> com os filtros
                     selecionados.
                   </div>
                 ) : (
@@ -550,8 +550,8 @@ export const ReceivableGenerateModal: React.FC<ReceivableGenerateModalProps> = (
                           key={item.contractId}
                           className={`flex items-start justify-between gap-3 p-3 rounded-xl border transition-all ${
                             checked
-                              ? 'border-emerald-300 dark:border-emerald-500/40 bg-emerald-50/50 dark:bg-emerald-500/10'
-                              : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-800/40 opacity-75'
+                              ? 'border-emerald-500/40 bg-emerald-500/10'
+                              : 'border-slate-800 bg-slate-950/60 opacity-75'
                           } ${mode === 'batch' ? 'cursor-pointer' : ''}`}
                         >
                           <div className="flex items-start gap-2.5 min-w-0">
@@ -560,34 +560,34 @@ export const ReceivableGenerateModal: React.FC<ReceivableGenerateModalProps> = (
                                 type="checkbox"
                                 checked={checked}
                                 onChange={() => handleToggleContractSelection(item.contractId)}
-                                className="mt-0.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                                className="mt-0.5 rounded border-slate-700 bg-slate-950 text-blue-500 focus:ring-blue-500"
                               />
                             )}
                             <div className="min-w-0">
-                              <div className="text-xs font-bold text-slate-800 dark:text-white flex flex-wrap items-center gap-1.5">
+                              <div className="text-xs font-bold text-white flex flex-wrap items-center gap-1.5">
                                 <span>{item.contractCode}</span>
-                                <span className="text-slate-400">•</span>
+                                <span className="text-slate-500">•</span>
                                 <span className="truncate">{item.companyName}</span>
                                 {item.isReissueAfterCancel && (
-                                  <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded-md bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+                                  <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/30">
                                     Reemissão após cancelamento
                                   </span>
                                 )}
                               </div>
-                              <div className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
+                              <div className="text-[11px] text-slate-300 mt-0.5">
                                 {item.contractTitle}
                                 {item.planNameSnapshot ? ` • Plano ${item.planNameSnapshot}` : ''}
                               </div>
-                              <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                              <div className="text-[11px] text-slate-400 mt-0.5">
                                 Ciclo:{' '}
                                 {CONTRACT_BILLING_CYCLE_LABELS[item.billingCycle] ||
                                   item.billingCycle}{' '}
                                 • Comp.: {formatReferenceMonthBr(item.referenceMonth)} •
-                                Vencimento: <strong>{formatIsoDateBr(item.dueDate)}</strong>
+                                Vencimento: <strong className="text-slate-200">{formatIsoDateBr(item.dueDate)}</strong>
                               </div>
                             </div>
                           </div>
-                          <div className="text-sm font-bold text-emerald-700 dark:text-emerald-300 whitespace-nowrap">
+                          <div className="text-sm font-bold text-emerald-400 whitespace-nowrap">
                             {formatCurrencyBrl(item.amount)}
                           </div>
                         </label>
@@ -600,7 +600,7 @@ export const ReceivableGenerateModal: React.FC<ReceivableGenerateModalProps> = (
               {/* Lista de Ignorados com Motivos */}
               {preview.skippedItems.length > 0 && (
                 <div className="space-y-2">
-                  <h4 className="text-xs font-bold uppercase tracking-wide text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
+                  <h4 className="text-xs font-bold uppercase tracking-wide text-amber-400 flex items-center gap-1.5">
                     <AlertTriangle className="w-3.5 h-3.5" />
                     Ignorados / Não Elegíveis ({preview.skippedItems.length})
                   </h4>
@@ -608,18 +608,18 @@ export const ReceivableGenerateModal: React.FC<ReceivableGenerateModalProps> = (
                     {preview.skippedItems.map((skip) => (
                       <div
                         key={`${skip.contractId}-${skip.reasonCode}`}
-                        className="rounded-xl border border-amber-200 dark:border-amber-500/30 bg-amber-50/50 dark:bg-amber-500/5 px-3 py-2 text-xs"
+                        className="rounded-xl border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-                            <Ban className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                          <span className="font-semibold text-slate-200 flex items-center gap-1.5">
+                            <Ban className="w-3.5 h-3.5 text-amber-400" />
                             {skip.contractCode} — {skip.companyName}
                           </span>
-                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-slate-300">
                             {CONTRACT_STATUS_LABELS[skip.contractStatus] || skip.contractStatus}
                           </span>
                         </div>
-                        <p className="text-[11px] text-amber-800 dark:text-amber-300 mt-1">
+                        <p className="text-[11px] text-amber-300 mt-1">
                           {skip.reason}
                         </p>
                       </div>
@@ -632,8 +632,8 @@ export const ReceivableGenerateModal: React.FC<ReceivableGenerateModalProps> = (
         </div>
 
         {/* Rodapé */}
-        <div className="px-5 py-3.5 border-t border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 flex flex-wrap items-center justify-between gap-2 shrink-0">
-          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+        <div className="px-5 py-3.5 border-t border-slate-800 bg-slate-950/60 flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div className="text-[11px] text-slate-400">
             {preview
               ? `${selectedEligibleItems.length} item(ns) selecionado(s) para emissão.`
               : 'Execute a pré-visualização para habilitar a emissão.'}
@@ -643,7 +643,7 @@ export const ReceivableGenerateModal: React.FC<ReceivableGenerateModalProps> = (
               type="button"
               onClick={onClose}
               disabled={isPreviewLoading || isGenerating}
-              className="px-4 py-2 text-xs font-semibold rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors disabled:opacity-50"
+              className="px-4 py-2 text-xs font-semibold rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition-colors disabled:opacity-50"
             >
               Fechar
             </button>
@@ -651,7 +651,7 @@ export const ReceivableGenerateModal: React.FC<ReceivableGenerateModalProps> = (
               type="button"
               onClick={handleConfirmGenerate}
               disabled={!preview || selectedEligibleItems.length === 0 || isGenerating || isPreviewLoading}
-              className="px-4 py-2 text-xs font-semibold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm flex items-center gap-1.5 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+              className="px-4 py-2 text-xs font-semibold rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg shadow-emerald-600/20 flex items-center gap-1.5 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {isGenerating ? (
                 <>
