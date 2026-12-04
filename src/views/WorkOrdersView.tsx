@@ -74,6 +74,9 @@ import {
   resolveItemWarrantyDays
 } from '../utils/warrantyHelpers';
 import { getStatusBadgeStyle, STATUS_LABELS } from '../utils/themeCustomizer';
+import { WorkOrdersHeader } from '../components/workOrders/WorkOrdersHeader';
+import { WorkOrdersSummaryCards } from '../components/workOrders/WorkOrdersSummaryCards';
+import { WorkOrderActionsMenu } from '../components/workOrders/WorkOrderActionsMenu';
 
 interface WorkOrdersViewProps {
   workOrders: WorkOrder[];
@@ -1428,180 +1431,131 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Abas Superiores de Navegação da OS */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-slate-800 pb-2 gap-2">
-        <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto pb-1 max-w-full">
-          <button
-            onClick={() => setActiveMainTab('ordens')}
-            className={`flex items-center gap-2 px-3 sm:px-4 py-2 rounded-xl font-bold whitespace-nowrap transition shrink-0 ${
-              activeMainTab === 'ordens'
-                ? 'shadow-md'
-                : 'text-slate-400 hover:text-white hover:bg-slate-850'
-            }`}
-            style={{
-              fontSize: 'var(--app-tab-font-size, 12px)',
-              backgroundColor: activeMainTab === 'ordens' ? 'var(--app-tab-active-color, #2563eb)' : undefined,
-              color: activeMainTab === 'ordens' ? 'var(--app-tab-active-text, #ffffff)' : undefined
-            }}
-          >
-            <Wrench style={{ width: 'var(--app-icon-size, 16px)', height: 'var(--app-icon-size, 16px)' }} />
-            <span>Ordens de Serviço</span>
-            <span
-              className="px-1.5 py-0.2 rounded-full"
-              style={{
-                fontSize: 'calc(var(--app-tab-font-size, 12px) - 2px)',
-                backgroundColor: activeMainTab === 'ordens' ? 'rgba(0,0,0,0.25)' : 'rgba(30,41,59,0.8)',
-                color: activeMainTab === 'ordens' ? '#ffffff' : '#94a3b8'
-              }}
-            >
-              {workOrders.length}
-            </span>
-          </button>
-
-          <button
-            onClick={() => setActiveMainTab('historico')}
-            className={`flex items-center gap-2 px-3 sm:px-4 py-2 rounded-xl font-bold whitespace-nowrap transition shrink-0 ${
-              activeMainTab === 'historico'
-                ? 'shadow-md'
-                : 'text-slate-400 hover:text-white hover:bg-slate-850'
-            }`}
-            style={{
-              fontSize: 'var(--app-tab-font-size, 12px)',
-              backgroundColor: activeMainTab === 'historico' ? 'var(--app-tab-active-color, #2563eb)' : undefined,
-              color: activeMainTab === 'historico' ? 'var(--app-tab-active-text, #ffffff)' : undefined
-            }}
-          >
-            <Calendar style={{ width: 'var(--app-icon-size, 16px)', height: 'var(--app-icon-size, 16px)' }} />
-            <span>Histórico Diário</span>
-            <span
-              className="px-1.5 py-0.2 rounded-full"
-              style={{
-                fontSize: 'calc(var(--app-tab-font-size, 12px) - 2px)',
-                backgroundColor: activeMainTab === 'historico' ? 'rgba(0,0,0,0.25)' : 'rgba(30,41,59,0.8)',
-                color: activeMainTab === 'historico' ? '#ffffff' : '#94a3b8'
-              }}
-            >
-              {
-                workOrders.filter(
-                  (o) =>
-                    (o.deliveredDate || o.completionDate || o.createdAt || '').slice(0, 10) === todayStr
-                ).length
-              }{' '}
-              hoje
-            </span>
-          </button>
-
-          <button
-            onClick={() => setActiveMainTab('relatorio')}
-            className={`flex items-center gap-2 px-3 sm:px-4 py-2 rounded-xl font-bold whitespace-nowrap transition shrink-0 ${
-              activeMainTab === 'relatorio'
-                ? 'shadow-md'
-                : 'text-slate-400 hover:text-white hover:bg-slate-850'
-            }`}
-            style={{
-              fontSize: 'var(--app-tab-font-size, 12px)',
-              backgroundColor: activeMainTab === 'relatorio' ? 'var(--app-tab-active-color, #2563eb)' : undefined,
-              color: activeMainTab === 'relatorio' ? 'var(--app-tab-active-text, #ffffff)' : undefined
-            }}
-          >
-            <BarChart3 style={{ width: 'var(--app-icon-size, 16px)', height: 'var(--app-icon-size, 16px)' }} />
-            <span>Relatório Faturamento</span>
-          </button>
-        </div>
-
-        {activeMainTab === 'relatorio' && (
-          <button
-            onClick={() => window.print()}
-            className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold transition shrink-0"
-          >
-            <Printer className="w-3.5 h-3.5 text-slate-300" />
-            <span>Imprimir Relatório</span>
-          </button>
-        )}
-      </div>
+      {/* Cabeçalho Modernizado & Abas Principais */}
+      <WorkOrdersHeader
+        activeMainTab={activeMainTab}
+        onSelectTab={setActiveMainTab}
+        totalWorkOrders={workOrders.length}
+        todayCount={
+          workOrders.filter(
+            (o) =>
+              (o.deliveredDate || o.completionDate || o.createdAt || '').slice(0, 10) === todayStr
+          ).length
+        }
+        onOpenCreateModal={openNewModal}
+        hideRevenue={hideRevenue}
+        onToggleHideRevenue={onToggleHideRevenue}
+      />
 
       {/* ABA 1: PAINEL DE ORDENS DE SERVIÇO */}
       {activeMainTab === 'ordens' && (
         <div className="space-y-4">
-          {/* Action and Search Header */}
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
-            {/* Search */}
-            <div className="relative w-full sm:w-80">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                placeholder="Buscar por Nº OS, cliente, telefone, modelo..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                className="w-full bg-slate-900 border border-slate-800 rounded-xl pl-9 pr-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
-              />
+          {/* 5 Indicadores Operacionais Compactos (sem dados financeiros) */}
+          <WorkOrdersSummaryCards
+            workOrders={workOrders}
+            selectedStatus={selectedStatus}
+            onSelectStatus={setSelectedStatus}
+          />
+
+          {/* Barra Unificada de Pesquisa e Filtros de Status */}
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3.5 space-y-3 shadow-xl">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="relative flex-1 sm:max-w-md">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  placeholder="Buscar por Nº OS, cliente, telefone, marca, modelo ou S/N..."
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  className="w-full h-9 bg-slate-950 border border-slate-800 rounded-xl pl-9 pr-8 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 transition-colors"
+                />
+                {searchTerm && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchTerm('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-0.5 rounded"
+                    title="Limpar pesquisa"
+                    aria-label="Limpar pesquisa"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center justify-between sm:justify-end gap-2 text-[11px] text-slate-400 shrink-0">
+                <span>
+                  Exibindo <strong className="text-white">{filteredWorkOrders.length}</strong> de{' '}
+                  <strong className="text-slate-200">{workOrders.length}</strong> ordem(ns)
+                </span>
+                {(selectedStatus !== 'todas' || searchTerm.trim() !== '') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedStatus('todas');
+                      setSearchTerm('');
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-500/20 text-blue-400 border border-slate-700 font-semibold transition-colors"
+                  >
+                    Limpar filtros
+                  </button>
+                )}
+              </div>
             </div>
 
-            <button
-              onClick={openNewModal}
-              className="w-full sm:w-auto flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-white font-medium shadow-md transition shrink-0 active:scale-[0.98]"
-              style={{
-                fontSize: 'var(--app-tab-font-size, 12px)',
-                backgroundColor: 'var(--app-primary-color, #2563eb)'
-              }}
-            >
-              <Plus style={{ width: 'var(--app-icon-size, 16px)', height: 'var(--app-icon-size, 16px)' }} />
-              <span>Nova Ordem de Serviço</span>
-            </button>
-          </div>
-
-          {/* Status Filter Tabs */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-slate-800">
-            {STATUS_TABS.map((tab) => {
-              const count =
-                tab.id === 'todas'
-                  ? workOrders.length
-                  : workOrders.filter((o) => o.status === tab.id).length;
-              const isActive = selectedStatus === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  onClick={() => setSelectedStatus(tab.id)}
-                  className={`px-3 py-1.5 rounded-lg font-semibold whitespace-nowrap transition flex items-center gap-1.5 ${
-                    isActive
-                      ? 'shadow-xs'
-                      : 'text-slate-400 hover:text-white hover:bg-slate-900'
-                  }`}
-                  style={{
-                    fontSize: 'var(--app-tab-font-size, 12px)',
-                    backgroundColor: isActive ? 'var(--app-tab-active-color, #2563eb)' : undefined,
-                    color: isActive ? 'var(--app-tab-active-text, #ffffff)' : undefined
-                  }}
-                >
-                  <span>{tab.label}</span>
-                  <span
-                    className="px-1.5 py-0.2 rounded-full"
+            {/* Abas de Status (todas as 11 categorias preservadas) */}
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 pt-2 border-t border-slate-800">
+              {STATUS_TABS.map((tab) => {
+                const count =
+                  tab.id === 'todas'
+                    ? workOrders.length
+                    : workOrders.filter((o) => o.status === tab.id).length;
+                const isActive = selectedStatus === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setSelectedStatus(tab.id)}
+                    className={`px-3 py-1.5 rounded-xl font-semibold whitespace-nowrap transition flex items-center gap-1.5 shrink-0 ${
+                      isActive
+                        ? 'shadow-sm'
+                        : 'text-slate-400 hover:text-white hover:bg-slate-500/10'
+                    }`}
                     style={{
-                      fontSize: 'calc(var(--app-tab-font-size, 12px) - 2px)',
-                      backgroundColor: isActive ? 'rgba(0,0,0,0.25)' : 'rgba(30,41,59,0.8)',
-                      color: isActive ? '#ffffff' : '#94a3b8'
+                      fontSize: 'var(--app-tab-font-size, 12px)',
+                      backgroundColor: isActive ? 'var(--app-tab-active-color, #2563eb)' : undefined,
+                      color: isActive ? 'var(--app-tab-active-text, #ffffff)' : undefined
                     }}
                   >
-                    {count}
-                  </span>
-                </button>
-              );
-            })}
+                    <span>{tab.label}</span>
+                    <span
+                      className="px-1.5 py-0.5 rounded-full font-bold"
+                      style={{
+                        fontSize: 'calc(var(--app-tab-font-size, 12px) - 2px)',
+                        backgroundColor: isActive ? 'rgba(0,0,0,0.25)' : 'rgba(30,41,59,0.8)',
+                        color: isActive ? '#ffffff' : '#94a3b8'
+                      }}
+                    >
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* Work Orders Table & Mobile Cards */}
-          <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-xl">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
             {/* Visualização em Tabela para Computador / Tablet */}
             <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left text-xs text-slate-300">
-                <thead className="bg-slate-950/80 text-[11px] font-bold uppercase text-slate-400 border-b border-slate-800">
+                <thead className="bg-slate-950/80 text-[11px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-800">
                   <tr>
-                    <th className="py-3 px-4">OS Nº</th>
-                    <th className="py-3 px-4">Cliente</th>
-                    <th className="py-3 px-4">Equipamento</th>
-                    <th className="py-3 px-4">Status</th>
-                    <th className="py-3 px-4 text-right">Valor</th>
-                    <th className="py-3 px-4 text-center">Ações</th>
+                    <th className="py-3 px-3">OS Nº</th>
+                    <th className="py-3 px-3">Cliente</th>
+                    <th className="py-3 px-3">Equipamento & Defeito</th>
+                    <th className="py-3 px-3">Status</th>
+                    <th className="py-3 px-3 text-right">Valor</th>
+                    <th className="py-3 px-3 text-center">Ações</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/60 font-medium">
@@ -1611,11 +1565,11 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                         key={os.id}
                         className={`transition ${
                           isDimmedOSStatus(os.status)
-                            ? 'bg-slate-950/95 brightness-[0.55] opacity-75 hover:brightness-75'
+                            ? 'bg-slate-950/60 opacity-70 hover:opacity-100'
                             : 'hover:bg-slate-800/40'
                         }`}
                       >
-                        <td className="py-3 px-4 font-bold text-white whitespace-nowrap">
+                        <td className="py-3 px-3 font-bold text-white whitespace-nowrap align-top">
                           <div className="flex items-center gap-1.5">
                             <button
                               type="button"
@@ -1631,7 +1585,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                             </button>
                             {os.photos && os.photos.length > 0 && (
                               <span
-                                className="inline-flex items-center gap-1 text-[10px] text-sky-400 bg-sky-950/70 border border-sky-800/60 rounded px-1.5 py-0.2 font-normal"
+                                className="inline-flex items-center gap-1 text-[10px] text-blue-400 bg-blue-500/10 border border-blue-500/20 rounded px-1.5 py-0.5 font-semibold"
                                 title={`${os.photos.length} fotografia(s) anexada(s)`}
                               >
                                 <Camera className="w-2.5 h-2.5" />
@@ -1639,78 +1593,85 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                               </span>
                             )}
                           </div>
-                          <span className="text-[10px] text-slate-400 block font-normal">
-                            📥 Entrada: {os.entryDate ? new Date(os.entryDate).toLocaleDateString('pt-BR') : ((os as any).createdAt ? new Date((os as any).createdAt).toLocaleDateString('pt-BR') : '-')}
+                          <span className="text-[10px] text-slate-400 block font-normal mt-1">
+                            Entrada: {os.entryDate ? new Date(os.entryDate).toLocaleDateString('pt-BR') : ((os as any).createdAt ? new Date((os as any).createdAt).toLocaleDateString('pt-BR') : '-')}
                           </span>
                           {os.status === 'entregue' && os.deliveredDate && (
                             <span className="text-[10px] text-emerald-400 block font-semibold">
-                              ✅ Entregue: {new Date(os.deliveredDate).toLocaleDateString('pt-BR')}
+                              Entregue: {new Date(os.deliveredDate).toLocaleDateString('pt-BR')}
                             </span>
                           )}
                         </td>
-                        <td className="py-3 px-4 whitespace-nowrap">
+                        <td className="py-3 px-3 max-w-[190px] align-top">
                           <button
                             type="button"
                             onClick={() => handleOpenHistoryForOS(os)}
-                            className="text-left font-semibold hover:text-blue-400 group flex items-center gap-1.5 transition app-customer-name"
+                            className="text-left font-semibold hover:text-blue-400 group flex items-center gap-1.5 transition app-customer-name max-w-full"
                             style={{
                               fontSize: 'var(--app-customer-name-size, 13px)',
                               color: 'var(--app-customer-name-color, #e2e8f0)'
                             }}
                             title="Clique para ver o histórico de OS e Vendas deste cliente"
                           >
-                            <span className="group-hover:underline">{os.customerName}</span>
+                            <span className="group-hover:underline truncate">{os.customerName}</span>
                             <History className="w-3 h-3 text-blue-400 opacity-60 group-hover:opacity-100 group-hover:scale-110 transition shrink-0" />
                           </button>
-                          <span className="text-[10px] text-slate-400 block">
+                          <span className="text-[10px] text-slate-400 block truncate mt-0.5">
                             {os.customerPhone}
                             {os.customerCpf ? ` • CPF: ${os.customerCpf}` : ''}
                           </span>
                           {os.sellerName && (
-                            <span className="inline-block mt-0.5 text-[9px] font-bold px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/20">
+                            <span className="inline-block mt-1 text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 truncate max-w-full">
                               Vendedor: {os.sellerName}
                             </span>
                           )}
                         </td>
-                        <td className="py-3 px-4">
-                          <div className="flex items-center gap-2.5">
-                            <div className="w-8 h-8 rounded-lg bg-slate-950/80 border border-slate-800 flex items-center justify-center shrink-0">
+                        <td className="py-3 px-3 max-w-[230px] align-top">
+                          <div className="flex items-start gap-2">
+                            <div className="w-8 h-8 rounded-lg bg-slate-950/80 border border-slate-800 flex items-center justify-center shrink-0 mt-0.5">
                               {getEquipmentIcon(os.equipmentType)}
                             </div>
-                            <div>
-                              <span className="font-semibold text-white block">
+                            <div className="min-w-0 flex-1">
+                              <span className="font-semibold text-white block truncate">
                                 {os.brand} {os.model}
                               </span>
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                <span className="text-[10px] text-slate-500 uppercase">
+                              <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
+                                <span className="text-[10px] text-slate-400 uppercase truncate max-w-[180px]">
                                   {os.equipmentType} &bull; S/N: {os.serialNumber || 'N/A'}{os.configuration ? ` • ${os.configuration}` : ''}
                                 </span>
                                 {os.warrantyDays === 0 ? (
-                                  <span className="text-[9px] px-1.5 py-0.2 rounded bg-amber-500/10 text-amber-400 font-bold border border-amber-500/20">
+                                  <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-400 font-bold border border-amber-500/20">
                                     Sem garantia
                                   </span>
                                 ) : (
-                                  <span className="text-[9px] px-1.5 py-0.2 rounded bg-indigo-500/10 text-indigo-400 font-bold border border-indigo-500/20">
+                                  <span className="text-[9px] px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-400 font-bold border border-blue-500/20">
                                     {formatWarrantyShort(os.warrantyDays)}
                                   </span>
                                 )}
                               </div>
+                              {(os.reportedIssue || os.reportedDefect) && (
+                                <p className="text-[10px] text-slate-400 truncate mt-1">
+                                  Defeito: {os.reportedIssue || os.reportedDefect}
+                                </p>
+                              )}
                             </div>
                           </div>
                         </td>
-                        <td className="py-3 px-4 whitespace-nowrap">
+                        <td className="py-3 px-3 whitespace-nowrap align-top">
                           <select
                             value={os.status}
                             onChange={(e) =>
                               handleQuickStatusChange(os, e.target.value as WorkOrderStatus)
                             }
-                            className={`text-[11px] font-bold rounded px-2 py-1 bg-slate-950 border focus:outline-none cursor-pointer ${
+                            className={`text-[11px] font-bold rounded-lg px-2 py-1 bg-slate-950 border focus:outline-none cursor-pointer ${
                               os.status === 'concluida'
                                 ? 'border-emerald-500/50 text-emerald-400'
                                 : isDimmedOSStatus(os.status)
-                                ? 'border-zinc-700 text-zinc-300 bg-zinc-950'
-                                : os.status === 'manutencao'
+                                ? 'border-slate-700 text-slate-400'
+                                : os.status === 'manutencao' || os.status === 'aguardando_peca'
                                 ? 'border-amber-500/50 text-amber-400'
+                                : os.status === 'orcamento'
+                                ? 'border-purple-500/50 text-purple-400'
                                 : 'border-blue-500/50 text-blue-400'
                             }`}
                           >
@@ -1728,90 +1689,44 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                           </select>
                           {os.status === 'entregue' && os.deliveredDate && (
                             <span className="block text-[10px] text-emerald-400 font-semibold mt-1">
-                              📅 Entregue: {new Date(os.deliveredDate).toLocaleDateString('pt-BR')} {new Date(os.deliveredDate).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
+                              Entregue: {new Date(os.deliveredDate).toLocaleDateString('pt-BR')} {new Date(os.deliveredDate).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
                             </span>
                           )}
                         </td>
                         <td
-                          className="py-3 px-4 text-right font-bold whitespace-nowrap"
+                          className="py-3 px-3 text-right font-black whitespace-nowrap align-top text-sm"
                           style={{ color: 'var(--app-price-color, #34d399)' }}
                         >
                           {hideRevenue ? '•••••' : `R$ ${Number(os.total).toFixed(2)}`}
                         </td>
-                        <td className="py-3 px-4 text-center whitespace-nowrap">
-                          <div className="flex items-center justify-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => setViewingOS(os)}
-                              className="p-1.5 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-400 transition"
-                              title="Visualizar Ordem de Serviço"
-                            >
-                              <Eye className="app-action-icon" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setOsForAddingItems(os)}
-                              className="p-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 transition"
-                              title="Adicionar Serviço ou Peça ao Equipamento"
-                            >
-                              <PlusCircle className="app-action-icon" />
-                            </button>
-                            <button
-                              onClick={() => sendWhatsAppNotification(os)}
-                              className="p-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 transition"
-                              title="Enviar Ordem de Serviço pelo WhatsApp"
-                            >
-                              <MessageSquare className="app-action-icon" />
-                            </button>
-                            {storeSettings?.osReviewMessageEnabled !== false && (
-                              <button
-                                type="button"
-                                onClick={() => setReviewModalOS(os)}
-                                className="p-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 border border-amber-500/20 transition active:scale-95"
-                                title="Mensagem de avaliação pelo WhatsApp"
-                              >
-                                <Star className="app-action-icon fill-amber-400/30" />
-                              </button>
-                            )}
-                            <button
-                              onClick={() => onPrintWorkOrder(os)}
-                              className="p-1.5 rounded-lg bg-blue-500/15 hover:bg-blue-500/25 text-blue-400 transition"
-                              title="Imprimir OS (A4 ou Térmica)"
-                            >
-                              <Printer className="app-action-icon" />
-                            </button>
-                            <button
-                              onClick={() => openEditModal(os)}
-                              className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition"
-                              title="Editar OS"
-                            >
-                              <Edit className="app-action-icon" />
-                            </button>
-                            {canDelete && (
-                              <button
-                                onClick={() => {
-                                  requestAdminConfirmation({
-                                    title: 'Excluir Ordem de Serviço',
-                                    itemDescription: `OS #${os.number} - Cliente: ${os.customerName || 'Não identificado'}`,
-                                    actionType: 'delete',
-                                    onConfirm: async (adminPassword) => {
-                                      await onDeleteWorkOrder(os.id, adminPassword);
-                                    }
-                                  });
-                                }}
-                                className="p-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 transition"
-                                title="Excluir OS"
-                              >
-                                <Trash2 className="app-action-icon" />
-                              </button>
-                            )}
-                          </div>
+                        <td className="py-3 px-3 text-center whitespace-nowrap align-top">
+                          <WorkOrderActionsMenu
+                            workOrder={os}
+                            canDelete={canDelete}
+                            showReviewAction={storeSettings?.osReviewMessageEnabled !== false}
+                            onView={(target) => setViewingOS(target)}
+                            onEdit={(target) => openEditModal(target)}
+                            onAddItems={(target) => setOsForAddingItems(target)}
+                            onSendWhatsApp={(target) => sendWhatsAppNotification(target)}
+                            onSendReview={(target) => setReviewModalOS(target)}
+                            onPrint={(target) => onPrintWorkOrder(target)}
+                            onDelete={(target) => {
+                              requestAdminConfirmation({
+                                title: 'Excluir Ordem de Serviço',
+                                itemDescription: `OS #${target.number} - Cliente: ${target.customerName || 'Não identificado'}`,
+                                actionType: 'delete',
+                                onConfirm: async (adminPassword) => {
+                                  await onDeleteWorkOrder(target.id, adminPassword);
+                                }
+                              });
+                            }}
+                          />
                         </td>
                       </tr>
                     ))
                   ) : (
                     <tr>
-                      <td colSpan={6} className="py-8 text-center text-slate-500">
+                      <td colSpan={6} className="py-10 text-center text-slate-400">
                         Nenhuma ordem de serviço encontrada para este filtro.
                       </td>
                     </tr>
@@ -1826,10 +1741,10 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                 filteredWorkOrders.map((os) => (
                   <div
                     key={os.id}
-                    className={`p-3 space-y-2.5 transition ${
+                    className={`p-3.5 space-y-2.5 transition ${
                       isDimmedOSStatus(os.status)
-                        ? 'bg-slate-950/95 brightness-[0.6] opacity-80'
-                        : 'bg-slate-900/90'
+                        ? 'bg-slate-950/60 opacity-75'
+                        : 'bg-slate-900'
                     }`}
                   >
                     {/* Topo do Card: Número OS, Data e Status */}
@@ -1838,14 +1753,18 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                         <button
                           type="button"
                           onClick={() => setViewingOS(os)}
-                          className="font-black text-sm text-sky-400 hover:underline shrink-0"
-                          title="Visualizar OS"
+                          className="font-black text-sm hover:underline shrink-0 app-os-number"
+                          style={{
+                            fontSize: 'var(--app-os-number-size, 14px)',
+                            color: 'var(--app-os-number-color, #38bdf8)'
+                          }}
+                          title="Visualizar Ordem de Serviço"
                         >
                           #{os.number}
                         </button>
                         {os.photos && os.photos.length > 0 && (
                           <span
-                            className="inline-flex items-center gap-0.5 text-[9px] text-sky-400 bg-sky-950/70 border border-sky-800/60 rounded px-1 py-0.2 shrink-0 font-normal"
+                            className="inline-flex items-center gap-0.5 text-[9px] text-blue-400 bg-blue-500/10 border border-blue-500/20 rounded px-1.5 py-0.5 shrink-0 font-semibold"
                             title={`${os.photos.length} fotografia(s) anexada(s)`}
                           >
                             <Camera className="w-2.5 h-2.5" />
@@ -1864,9 +1783,11 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                             os.status === 'concluida'
                               ? 'border-emerald-500/50 text-emerald-400'
                               : isDimmedOSStatus(os.status)
-                              ? 'border-zinc-700 text-zinc-300'
-                              : os.status === 'manutencao'
+                              ? 'border-slate-700 text-slate-400'
+                              : os.status === 'manutencao' || os.status === 'aguardando_peca'
                               ? 'border-amber-500/50 text-amber-400'
+                              : os.status === 'orcamento'
+                              ? 'border-purple-500/50 text-purple-400'
                               : 'border-blue-500/50 text-blue-400'
                           }`}
                         >
@@ -1887,28 +1808,42 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
 
                     {/* Cliente e Valor Total */}
                     <div className="flex items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleOpenHistoryForOS(os)}
-                        className="font-bold text-white hover:text-blue-400 text-left truncate flex items-center gap-1.5 text-xs min-w-0 flex-1"
-                        title="Ver histórico do cliente"
+                      <div className="min-w-0 flex-1">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenHistoryForOS(os)}
+                          className="font-bold text-left truncate flex items-center gap-1.5 text-xs max-w-full app-customer-name"
+                          style={{
+                            fontSize: 'var(--app-customer-name-size, 13px)',
+                            color: 'var(--app-customer-name-color, #e2e8f0)'
+                          }}
+                          title="Ver histórico do cliente"
+                        >
+                          <span className="truncate">{os.customerName}</span>
+                          <History className="w-3 h-3 text-blue-400 opacity-70 shrink-0" />
+                        </button>
+                        {os.sellerName && (
+                          <span className="inline-block mt-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                            Vendedor: {os.sellerName}
+                          </span>
+                        )}
+                      </div>
+                      <span
+                        className="font-black text-xs shrink-0 ml-1"
+                        style={{ color: 'var(--app-price-color, #34d399)' }}
                       >
-                        <span className="truncate">{os.customerName}</span>
-                        <History className="w-3 h-3 text-blue-400 opacity-70 shrink-0" />
-                      </button>
-                      <span className="font-extrabold text-emerald-400 text-xs shrink-0 ml-1">
                         {hideRevenue ? '•••••' : `R$ ${Number(os.total).toFixed(2)}`}
                       </span>
                     </div>
 
                     {/* Equipamento e Informações Técnicas */}
-                    <div className="flex items-center gap-2 text-[11px] text-slate-300 bg-slate-950/50 p-2 rounded-lg border border-slate-800/60">
-                      <div className="w-6 h-6 rounded bg-slate-900 border border-slate-800 flex items-center justify-center shrink-0">
+                    <div className="flex items-center gap-2 text-[11px] text-slate-300 bg-slate-950/80 p-2 rounded-xl border border-slate-800">
+                      <div className="w-7 h-7 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-center shrink-0">
                         {getEquipmentIcon(os.equipmentType, 'w-3.5 h-3.5')}
                       </div>
                       <div className="min-w-0 flex-1">
-                        <span className="font-semibold block truncate">{os.brand} {os.model}</span>
-                        <span className="text-slate-500 text-[10px] uppercase truncate block">
+                        <span className="font-semibold text-white block truncate">{os.brand} {os.model}</span>
+                        <span className="text-slate-400 text-[10px] uppercase truncate block">
                           {os.equipmentType} {os.serialNumber ? `• S/N: ${os.serialNumber}` : ''}
                         </span>
                       </div>
@@ -1916,80 +1851,44 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
 
                     {/* Defeito Relatado */}
                     {(os.reportedIssue || os.reportedDefect) && (
-                      <p className="text-[10px] text-slate-400 line-clamp-2 bg-slate-950/30 px-2 py-1 rounded border border-slate-800/40">
-                        <span className="text-slate-500 font-semibold">Defeito: </span>
+                      <p className="text-[10px] text-slate-400 line-clamp-2 bg-slate-950/60 px-2.5 py-1.5 rounded-lg border border-slate-800">
+                        <span className="text-slate-300 font-semibold">Defeito: </span>
                         {os.reportedIssue || os.reportedDefect}
                       </p>
                     )}
 
-                    {/* Barra de Ações Mobile com Toque Confortável */}
-                    <div className="grid grid-cols-6 gap-1 pt-1.5 border-t border-slate-800/60">
-                      <button
-                        type="button"
-                        onClick={() => setViewingOS(os)}
-                        className="flex flex-col items-center justify-center p-2 rounded-lg bg-indigo-500/15 text-indigo-400 active:scale-95 transition"
-                        title="Ver detalhes da OS"
-                      >
-                        <Eye className="w-4 h-4" />
-                        <span className="text-[8px] mt-0.5 font-bold">Ver</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setOsForAddingItems(os)}
-                        className="flex flex-col items-center justify-center p-2 rounded-lg bg-amber-500/15 text-amber-400 active:scale-95 transition"
-                        title="Adicionar Peças ou Serviços"
-                      >
-                        <PlusCircle className="w-4 h-4" />
-                        <span className="text-[8px] mt-0.5 font-bold">+ Peça</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => sendWhatsAppNotification(os)}
-                        className="flex flex-col items-center justify-center p-2 rounded-lg bg-emerald-500/15 text-emerald-400 active:scale-95 transition"
-                        title="Enviar no WhatsApp"
-                      >
-                        <MessageSquare className="w-4 h-4" />
-                        <span className="text-[8px] mt-0.5 font-bold">Whats</span>
-                      </button>
-
-                      {storeSettings?.osReviewMessageEnabled !== false && (
-                        <button
-                          type="button"
-                          onClick={() => setReviewModalOS(os)}
-                          className="flex flex-col items-center justify-center p-2 rounded-lg bg-amber-500/15 text-amber-400 active:scale-95 transition"
-                          title="Mensagem de avaliação pelo WhatsApp"
-                        >
-                          <Star className="w-4 h-4 fill-amber-400/30" />
-                          <span className="text-[8px] mt-0.5 font-bold">Avaliar</span>
-                        </button>
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={() => onPrintWorkOrder(os)}
-                        className="flex flex-col items-center justify-center p-2 rounded-lg bg-blue-500/15 text-blue-400 active:scale-95 transition"
-                        title="Imprimir OS"
-                      >
-                        <Printer className="w-4 h-4" />
-                        <span className="text-[8px] mt-0.5 font-bold">Imprimir</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => openEditModal(os)}
-                        className="flex flex-col items-center justify-center p-2 rounded-lg bg-slate-800 text-slate-300 active:scale-95 transition"
-                        title="Editar OS"
-                      >
-                        <Edit className="w-4 h-4" />
-                        <span className="text-[8px] mt-0.5 font-bold">Editar</span>
-                      </button>
+                    {/* Rodapé Mobile com Ações Organizadas */}
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
+                      <span className="text-[10px] text-slate-400">
+                        {os.warrantyDays === 0 ? 'Sem garantia' : formatWarrantyShort(os.warrantyDays)}
+                      </span>
+                      <WorkOrderActionsMenu
+                        compact
+                        workOrder={os}
+                        canDelete={canDelete}
+                        showReviewAction={storeSettings?.osReviewMessageEnabled !== false}
+                        onView={(target) => setViewingOS(target)}
+                        onEdit={(target) => openEditModal(target)}
+                        onAddItems={(target) => setOsForAddingItems(target)}
+                        onSendWhatsApp={(target) => sendWhatsAppNotification(target)}
+                        onSendReview={(target) => setReviewModalOS(target)}
+                        onPrint={(target) => onPrintWorkOrder(target)}
+                        onDelete={(target) => {
+                          requestAdminConfirmation({
+                            title: 'Excluir Ordem de Serviço',
+                            itemDescription: `OS #${target.number} - Cliente: ${target.customerName || 'Não identificado'}`,
+                            actionType: 'delete',
+                            onConfirm: async (adminPassword) => {
+                              await onDeleteWorkOrder(target.id, adminPassword);
+                            }
+                          });
+                        }}
+                      />
                     </div>
                   </div>
                 ))
               ) : (
-                <div className="py-8 text-center text-xs text-slate-500">
+                <div className="py-8 text-center text-xs text-slate-400">
                   Nenhuma ordem de serviço encontrada para este filtro.
                 </div>
               )}
@@ -2257,55 +2156,17 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                           )}
                         </td>
                         <td className="p-3 text-center whitespace-nowrap">
-                          <div className="flex items-center justify-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => setViewingOS(os)}
-                              className="p-1.5 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-400 transition"
-                              title="Visualizar Ordem de Serviço"
-                            >
-                              <Eye className="app-action-icon" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setOsForAddingItems(os)}
-                              className="p-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 transition"
-                              title="Adicionar Serviço ou Peça ao Equipamento"
-                            >
-                              <PlusCircle className="app-action-icon" />
-                            </button>
-                            <button
-                              onClick={() => sendWhatsAppNotification(os)}
-                              className="p-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 transition"
-                              title="Enviar Ordem de Serviço pelo WhatsApp"
-                            >
-                              <MessageSquare className="app-action-icon" />
-                            </button>
-                            {storeSettings?.osReviewMessageEnabled !== false && (
-                              <button
-                                type="button"
-                                onClick={() => setReviewModalOS(os)}
-                                className="p-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 border border-amber-500/20 transition active:scale-95"
-                                title="Mensagem de avaliação pelo WhatsApp"
-                              >
-                                <Star className="app-action-icon fill-amber-400/30" />
-                              </button>
-                            )}
-                            <button
-                              onClick={() => onPrintWorkOrder(os)}
-                              className="p-1.5 rounded-lg bg-blue-500/15 hover:bg-blue-500/25 text-blue-400 transition"
-                              title="Imprimir OS / Termo"
-                            >
-                              <Printer className="app-action-icon" />
-                            </button>
-                            <button
-                              onClick={() => openEditModal(os)}
-                              className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition"
-                              title="Editar OS"
-                            >
-                              <Edit className="app-action-icon" />
-                            </button>
-                          </div>
+                          <WorkOrderActionsMenu
+                            workOrder={os}
+                            canDelete={false}
+                            showReviewAction={storeSettings?.osReviewMessageEnabled !== false}
+                            onView={(target) => setViewingOS(target)}
+                            onEdit={(target) => openEditModal(target)}
+                            onAddItems={(target) => setOsForAddingItems(target)}
+                            onSendWhatsApp={(target) => sendWhatsAppNotification(target)}
+                            onSendReview={(target) => setReviewModalOS(target)}
+                            onPrint={(target) => onPrintWorkOrder(target)}
+                          />
                         </td>
                       </tr>
                     ))
@@ -4644,7 +4505,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                     3. Peças do Estoque & Mão de Obra
                   </h4>
                   <span className="text-xs text-slate-400">
-                    Peças: <strong className="text-white">R$ {(viewingOS.partsTotal || 0).toFixed(2)}</strong> | Mão de Obra: <strong className="text-white">R$ {(viewingOS.servicesTotal || 0).toFixed(2)}</strong>
+                    Peças: <strong className="text-white">{hideRevenue ? '•••••' : `R$ ${(viewingOS.partsTotal || 0).toFixed(2)}`}</strong> | Mão de Obra: <strong className="text-white">{hideRevenue ? '•••••' : `R$ ${(viewingOS.servicesTotal || 0).toFixed(2)}`}</strong>
                   </span>
                 </div>
                 <div className="overflow-x-auto rounded-lg border border-slate-800">
@@ -4686,8 +4547,8 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                               )}
                             </td>
                             <td className="py-2 px-3 text-center">{it.quantity}</td>
-                            <td className="py-2 px-3 text-right">R$ {Number(it.unitPrice || 0).toFixed(2)}</td>
-                            <td className="py-2 px-3 text-right font-bold text-white">R$ {Number(it.total || 0).toFixed(2)}</td>
+                            <td className="py-2 px-3 text-right">{hideRevenue ? '•••••' : `R$ ${Number(it.unitPrice || 0).toFixed(2)}`}</td>
+                            <td className="py-2 px-3 text-right font-bold text-white">{hideRevenue ? '•••••' : `R$ ${Number(it.total || 0).toFixed(2)}`}</td>
                           </tr>
                         ))
                       ) : (
@@ -4752,12 +4613,12 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                 )}
                 <div>
                   <span className="text-[10px] text-slate-400 uppercase font-bold block mb-0.5">Desconto Concedido</span>
-                  <strong className="text-rose-400 text-xs">R$ {(viewingOS.discount || 0).toFixed(2)}</strong>
+                  <strong className="text-rose-400 text-xs">{hideRevenue ? '•••••' : `R$ ${(viewingOS.discount || 0).toFixed(2)}`}</strong>
                 </div>
                 <div className="sm:text-right">
                   <span className="text-[10px] text-slate-400 uppercase font-bold block mb-0.5">Total Geral da OS</span>
                   <strong className="text-emerald-400 text-lg font-black leading-tight">
-                    R$ {(viewingOS.total || 0).toFixed(2)}
+                    {hideRevenue ? '•••••' : `R$ ${(viewingOS.total || 0).toFixed(2)}`}
                   </strong>
                 </div>
               </div>
