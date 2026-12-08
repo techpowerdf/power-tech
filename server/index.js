@@ -2730,16 +2730,37 @@ app.post('/api/customers', requireAuth, async (req, res) => {
     const existingCustomers = Array.isArray(db.customers) ? db.customers : [];
     const body = req.body || {};
 
+    const normalizedName = toUpper(body.name);
+    if (!normalizedName) {
+      return res.status(400).json({
+        error: 'Informe o nome ou razão social do cliente.',
+        code: 'CUSTOMER_NAME_REQUIRED'
+      });
+    }
+
+    const personType =
+      body.personType === 'pf' || body.personType === 'pj' ? body.personType : undefined;
+    const rawDoc = body.document !== undefined ? String(body.document || '').trim() : '';
+    const docValidation = validateCustomerDocumentValue(rawDoc, personType);
+    if (!docValidation.valid) {
+      return res.status(400).json({
+        error: docValidation.error,
+        code: docValidation.code
+      });
+    }
+
     let newId = `cust-${Date.now()}`;
     while (existingCustomers.some(c => c && c.id === newId)) {
       newId = `cust-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     }
 
+    const nowIso = new Date().toISOString();
     const newCust = {
       id: newId,
-      name: toUpper(body.name),
+      ...(personType ? { personType } : {}),
+      name: normalizedName,
       tradeName: toUpper(body.tradeName),
-      document: toUpper(body.document),
+      document: docValidation.formatted || '',
       stateRegistration: toUpper(body.stateRegistration),
       status: toUpper(body.status),
       openingDate: toUpper(body.openingDate),
@@ -2759,7 +2780,7 @@ app.post('/api/customers', requireAuth, async (req, res) => {
       state: toUpper(body.state),
       cep: toUpper(body.cep),
       notes: toUpper(body.notes),
-      createdAt: new Date().toISOString()
+      createdAt: nowIso
     };
 
     const nextDb = {
@@ -2792,13 +2813,48 @@ app.put('/api/customers/:id', requireAuth, async (req, res) => {
 
     const current = existingCustomers[index];
     const body = req.body || {};
+
+    if (body.name !== undefined && !toUpper(body.name)) {
+      return res.status(400).json({
+        error: 'Informe o nome ou razão social do cliente.',
+        code: 'CUSTOMER_NAME_REQUIRED'
+      });
+    }
+
+    const nextPersonType =
+      body.personType === 'pf' || body.personType === 'pj'
+        ? body.personType
+        : current.personType;
+
+    let nextDocument = current.document;
+    if (body.document !== undefined) {
+      const incomingRaw = String(body.document || '').trim();
+      const unchangedLegacyDoc =
+        cleanCnpjValue(incomingRaw) === cleanCnpjValue(current.document);
+      if (incomingRaw === '') {
+        nextDocument = '';
+      } else if (!unchangedLegacyDoc) {
+        const docValidation = validateCustomerDocumentValue(incomingRaw, nextPersonType);
+        if (!docValidation.valid) {
+          return res.status(400).json({
+            error: docValidation.error,
+            code: docValidation.code
+          });
+        }
+        nextDocument = docValidation.formatted;
+      } else {
+        nextDocument = toUpper(incomingRaw);
+      }
+    }
+
     const updated = {
       ...current,
       ...body,
       id: current.id,
+      ...(nextPersonType ? { personType: nextPersonType } : {}),
       name: body.name !== undefined ? toUpper(body.name) : current.name,
       tradeName: body.tradeName !== undefined ? toUpper(body.tradeName) : current.tradeName,
-      document: body.document !== undefined ? toUpper(body.document) : current.document,
+      document: nextDocument,
       stateRegistration: body.stateRegistration !== undefined ? toUpper(body.stateRegistration) : current.stateRegistration,
       status: body.status !== undefined ? toUpper(body.status) : current.status,
       openingDate: body.openingDate !== undefined ? toUpper(body.openingDate) : current.openingDate,
@@ -2817,7 +2873,8 @@ app.put('/api/customers/:id', requireAuth, async (req, res) => {
       city: body.city !== undefined ? toUpper(body.city) : current.city,
       state: body.state !== undefined ? toUpper(body.state) : current.state,
       cep: body.cep !== undefined ? toUpper(body.cep) : current.cep,
-      notes: body.notes !== undefined ? toUpper(body.notes) : current.notes
+      notes: body.notes !== undefined ? toUpper(body.notes) : current.notes,
+      updatedAt: new Date().toISOString()
     };
 
     const nextDb = {
@@ -2990,6 +3047,88 @@ function validateCnpjValue(value) {
   }
 
   return { valid: true, normalized, isAlphanumeric };
+}
+
+function validateCpfValue(value) {
+  const raw = String(value || '').trim();
+  if (!raw) {
+    return { valid: false, normalized: '', error: 'Informe o CPF.' };
+  }
+  if (/[A-Za-z]/.test(raw)) {
+    return { valid: false, normalized: '', error: 'CPF inválido: deve conter apenas números.' };
+  }
+  const digits = raw.replace(/\D/g, '');
+  if (digits.length !== 11) {
+    return {
+      valid: false,
+      normalized: digits,
+      error: `CPF inválido: deve conter exatamente 11 dígitos (informado: ${digits.length}).`
+    };
+  }
+  if (/^(\d)\1{10}$/.test(digits)) {
+    return {
+      valid: false,
+      normalized: digits,
+      error: 'CPF inválido: sequência de dígitos repetidos não é permitida.'
+    };
+  }
+  let sum = 0;
+  for (let i = 0; i < 9; i++) {
+    sum += Number(digits[i]) * (10 - i);
+  }
+  let remainder = (sum * 10) % 11;
+  if (remainder === 10 || remainder === 11) remainder = 0;
+  if (remainder !== Number(digits[9])) {
+    return { valid: false, normalized: digits, error: 'CPF inválido: dígitos verificadores não conferem.' };
+  }
+  sum = 0;
+  for (let i = 0; i < 10; i++) {
+    sum += Number(digits[i]) * (11 - i);
+  }
+  remainder = (sum * 10) % 11;
+  if (remainder === 10 || remainder === 11) remainder = 0;
+  if (remainder !== Number(digits[10])) {
+    return { valid: false, normalized: digits, error: 'CPF inválido: dígitos verificadores não conferem.' };
+  }
+  return {
+    valid: true,
+    normalized: digits,
+    formatted: `${digits.slice(0, 3)}.${digits.slice(3, 6)}.${digits.slice(6, 9)}-${digits.slice(9, 11)}`
+  };
+}
+
+function validateCustomerDocumentValue(value, personType) {
+  const raw = String(value || '').trim();
+  if (!raw) {
+    return { valid: true, normalized: '', formatted: '' };
+  }
+  const cleanAlnum = cleanCnpjValue(raw);
+  const hasLetters = /[A-Z]/.test(cleanAlnum);
+  const treatAsCnpj =
+    personType === 'pj' ||
+    (personType !== 'pf' && (hasLetters || cleanAlnum.length > 11));
+
+  if (treatAsCnpj) {
+    const cnpjResult = validateCnpjValue(raw);
+    if (!cnpjResult.valid) {
+      return { valid: false, code: 'INVALID_CNPJ', error: cnpjResult.error };
+    }
+    return {
+      valid: true,
+      normalized: cnpjResult.normalized,
+      formatted: formatCnpjValue(cnpjResult.normalized)
+    };
+  }
+
+  const cpfResult = validateCpfValue(raw);
+  if (!cpfResult.valid) {
+    return { valid: false, code: 'INVALID_CPF', error: cpfResult.error };
+  }
+  return {
+    valid: true,
+    normalized: cpfResult.normalized,
+    formatted: cpfResult.formatted
+  };
 }
 
 app.get('/api/cnpj/:cnpj', requireAuth, async (req, res) => {

@@ -79,6 +79,8 @@ export const App: React.FC = () => {
   const [resetToOverviewTrigger, setResetToOverviewTrigger] = useState<number>(0);
   const [openCreateOSTrigger, setOpenCreateOSTrigger] = useState<number>(0);
   const [openCreateExpenseTrigger, setOpenCreateExpenseTrigger] = useState<number>(0);
+  const [preselectedCustomerForOS, setPreselectedCustomerForOS] = useState<Customer | null>(null);
+  const [preselectedCustomerForSale, setPreselectedCustomerForSale] = useState<Customer | null>(null);
 
   // Opção de Ocultar/Exibir Faturamentos (Modo Privacidade / Balcão)
   const [hideRevenue, setHideRevenue] = useState<boolean>(() => {
@@ -704,6 +706,8 @@ export const App: React.FC = () => {
               onSaveProduct={handleSaveProduct}
               onSaveService={handleSaveService}
               openCreateModalTrigger={openCreateOSTrigger}
+              initialCustomer={preselectedCustomerForOS}
+              onClearInitialCustomer={() => setPreselectedCustomerForOS(null)}
               resetToOverviewTrigger={resetToOverviewTrigger}
               onOpenGeneralReport={() => setCurrentTab('relatorios')}
               hideRevenue={hideRevenue}
@@ -728,6 +732,8 @@ export const App: React.FC = () => {
               onSaveCustomer={handleSaveCustomer}
               onSaveProduct={handleSaveProduct}
               onSaveService={handleSaveService}
+              initialCustomer={preselectedCustomerForSale}
+              onClearInitialCustomer={() => setPreselectedCustomerForSale(null)}
               onOpenGeneralReport={() => setCurrentTab('relatorios')}
               hideRevenue={hideRevenue}
               onToggleHideRevenue={toggleHideRevenue}
@@ -772,16 +778,22 @@ export const App: React.FC = () => {
               customers={customers}
               workOrders={workOrders}
               sales={sales}
+              quotes={quotes}
               storeSettings={storeSettings || undefined}
+              hideRevenue={hideRevenue}
+              onToggleHideRevenue={toggleHideRevenue}
               onSaveCustomer={handleSaveCustomer}
               onDeleteCustomer={handleDeleteCustomer}
               onPrintOS={(os) => setPrintModalData({ type: 'os', data: os })}
               onPrintSale={(sale) => setPrintModalData({ type: 'sale', data: sale })}
+              onPrintQuote={(quote) => setPrintModalData({ type: 'quote', data: quote })}
               onNewOS={(customer) => {
+                setPreselectedCustomerForOS(customer);
                 setCurrentTab('os');
                 setOpenCreateOSTrigger((prev) => prev + 1);
               }}
               onNewSale={(customer) => {
+                setPreselectedCustomerForSale(customer);
                 setCurrentTab('pdv');
               }}
             />

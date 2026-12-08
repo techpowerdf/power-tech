@@ -4,6 +4,12 @@ function cleanDigits(str) {
   return String(str || '').replace(/\D/g, '');
 }
 
+function cleanDocAlnum(str) {
+  return String(str || '')
+    .replace(/[.\-\/\s]/g, '')
+    .toUpperCase();
+}
+
 function normalizeName(str) {
   return String(str || '')
     .normalize('NFD')
@@ -36,14 +42,14 @@ function isGenericName(name) {
 function findMatchingCustomer(customers, { name, document, phone, whatsapp }) {
   if (!Array.isArray(customers)) return null;
 
-  const cleanDoc = cleanDigits(document);
+  const cleanDoc = cleanDocAlnum(document);
   const cleanP = cleanDigits(phone);
   const cleanW = cleanDigits(whatsapp);
   const normName = normalizeName(name);
 
-  // 1. Busca por documento (CPF ou CNPJ) com prioridade máxima
+  // 1. Busca por documento (CPF ou CNPJ numérico/alfanumérico) com prioridade máxima
   if (cleanDoc && cleanDoc.length >= 11) {
-    const byDoc = customers.find(c => cleanDigits(c.document) === cleanDoc);
+    const byDoc = customers.find(c => cleanDocAlnum(c.document) === cleanDoc);
     if (byDoc) return byDoc;
   }
 
@@ -252,6 +258,37 @@ function syncCustomersAndHistory(db) {
     }
   }
 
+  // 3. Preserva e remapeia vínculos em Orçamentos, Empresas e CRM quando houver consolidação de idMap
+  for (const quote of db.quotes || []) {
+    if (quote && quote.customerId && idMap.has(quote.customerId)) {
+      const nextId = idMap.get(quote.customerId);
+      if (quote.customerId !== nextId) {
+        quote.customerId = nextId;
+        modified = true;
+      }
+    }
+  }
+
+  for (const company of db.companies || []) {
+    if (company && company.customerId && idMap.has(company.customerId)) {
+      const nextId = idMap.get(company.customerId);
+      if (company.customerId !== nextId) {
+        company.customerId = nextId;
+        modified = true;
+      }
+    }
+  }
+
+  for (const opp of db.crmOpportunities || []) {
+    if (opp && opp.convertedCustomerId && idMap.has(opp.convertedCustomerId)) {
+      const nextId = idMap.get(opp.convertedCustomerId);
+      if (opp.convertedCustomerId !== nextId) {
+        opp.convertedCustomerId = nextId;
+        modified = true;
+      }
+    }
+  }
+
   if (modified) {
     saveDatabase(db);
     console.log(`[Histórico de Clientes] Clientes e histórico sincronizados com sucesso. Total de clientes: ${db.customers.length}`);
@@ -265,16 +302,17 @@ function getCustomerHistory(db, customerId) {
   const customer = (db.customers || []).find(c => c.id === customerId);
   if (!customer) return null;
 
-  const cleanDoc = cleanDigits(customer.document);
+  const cleanDoc = cleanDocAlnum(customer.document);
   const cleanPhone = cleanDigits(customer.phone);
   const cleanWhatsapp = cleanDigits(customer.whatsapp);
-  const normName = normalizeName(customer.name);
 
-  // Função auxiliar de correspondência com o cliente
+  // Função auxiliar priorizando customerId; fallback restrito a registros sem customerId por documento ou telefone exato
   const matchesCustomer = (record) => {
-    if (record.customerId && record.customerId === customer.id) return true;
+    if (record.customerId) {
+      return record.customerId === customer.id;
+    }
 
-    if (cleanDoc && cleanDoc.length >= 11 && cleanDigits(record.customerCpf) === cleanDoc) {
+    if (cleanDoc && cleanDoc.length >= 11 && cleanDocAlnum(record.customerCpf) === cleanDoc) {
       return true;
     }
 
@@ -282,11 +320,6 @@ function getCustomerHistory(db, customerId) {
     if (rPhone && rPhone.length >= 8) {
       if (cleanPhone && (cleanPhone === rPhone || cleanPhone.endsWith(rPhone) || rPhone.endsWith(cleanPhone))) return true;
       if (cleanWhatsapp && (cleanWhatsapp === rPhone || cleanWhatsapp.endsWith(rPhone) || rPhone.endsWith(cleanWhatsapp))) return true;
-    }
-
-    const rName = normalizeName(record.customerName);
-    if (rName && !isGenericName(rName) && rName === normName) {
-      return true;
     }
 
     return false;
@@ -298,6 +331,10 @@ function getCustomerHistory(db, customerId) {
 
   const sales = (db.sales || [])
     .filter(matchesCustomer)
+    .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+
+  const quotes = (db.quotes || [])
+    .filter(q => q && q.customerId === customer.id)
     .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
 
   // Métricas financeiras e operacionais
@@ -328,9 +365,11 @@ function getCustomerHistory(db, customerId) {
     customer,
     workOrders,
     sales,
+    quotes,
     metrics: {
       totalWorkOrders: workOrders.length,
       totalSales: sales.length,
+      totalQuotes: quotes.length,
       totalSpentWorkOrders,
       totalSpentSales,
       totalSpent,

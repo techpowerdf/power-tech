@@ -88,6 +88,8 @@ interface PosViewProps {
   onSaveCustomer?: (customer: Partial<Customer>) => Promise<Customer | void>;
   onSaveProduct?: (product: Partial<Product>) => Promise<void>;
   onSaveService?: (service: Partial<ServiceItem>) => Promise<void>;
+  initialCustomer?: Customer | null;
+  onClearInitialCustomer?: () => void;
   onOpenGeneralReport?: () => void;
   hideRevenue?: boolean;
   onToggleHideRevenue?: () => void;
@@ -109,6 +111,8 @@ export const PosView: React.FC<PosViewProps> = ({
   onSaveCustomer,
   onSaveProduct,
   onSaveService,
+  initialCustomer = null,
+  onClearInitialCustomer,
   onOpenGeneralReport,
   hideRevenue = false,
   onToggleHideRevenue
@@ -125,6 +129,14 @@ export const PosView: React.FC<PosViewProps> = ({
   const [customerId, setCustomerId] = useState<string>('');
   const [sellerId, setSellerId] = useState<string>('');
   const selectedCustomer = useMemo(() => customers.find(c => c.id === customerId), [customers, customerId]);
+
+  useEffect(() => {
+    if (initialCustomer) {
+      setActiveTab('pdv');
+      setCustomerId(initialCustomer.id);
+      onClearInitialCustomer?.();
+    }
+  }, [initialCustomer]);
   const [discount, setDiscount] = useState<number>(0);
   const [notes, setNotes] = useState<string>('');
 
@@ -3459,6 +3471,7 @@ export const PosView: React.FC<PosViewProps> = ({
         workOrders={workOrders}
         sales={sales}
         storeSettings={storeSettings}
+        hideRevenue={hideRevenue}
         onPrintSale={onPrintSale}
         onPrintOS={onPrintOS}
       />

@@ -8,21 +8,24 @@ import {
   Calendar,
   Phone,
   Mail,
-  MapPin,
   Building2,
   User,
   Printer,
   Search,
-  ExternalLink,
   MessageSquare,
-  Clock,
-  CheckCircle2,
-  AlertCircle,
-  FileText,
-  Plus
+  FileSpreadsheet,
+  Plus,
+  Edit
 } from 'lucide-react';
-import { Customer, WorkOrder, Sale, StoreSettings } from '../types';
-import { formatCNPJ, cleanDigits, cleanCnpj, isCnpjLike } from '../services/cnpj';
+import { Customer, WorkOrder, Sale, Quote, StoreSettings } from '../types';
+import { cleanDigits, cleanCnpj, isCnpjLike } from '../services/cnpj';
+import { CustomerProfile } from './customers/CustomerProfile';
+import {
+  formatCustomerDocumentDisplay,
+  phonesMatchNormalized,
+  resolveCustomerPersonType,
+  resolveCustomerWhatsAppUrl
+} from './customers/customerHelpers';
 
 interface CustomerHistoryModalProps {
   isOpen: boolean;
@@ -30,12 +33,18 @@ interface CustomerHistoryModalProps {
   customer: Customer | null;
   workOrders: WorkOrder[];
   sales: Sale[];
+  quotes?: Quote[];
   storeSettings?: StoreSettings;
+  hideRevenue?: boolean;
+  onEditCustomer?: (customer: Customer) => void;
   onPrintOS?: (os: WorkOrder) => void;
   onPrintSale?: (sale: Sale) => void;
+  onPrintQuote?: (quote: Quote) => void;
   onNewOS?: (customer: Customer) => void;
   onNewSale?: (customer: Customer) => void;
 }
+
+type HistoryModalTab = 'todos' | 'os' | 'vendas' | 'orcamentos' | 'ficha';
 
 export const CustomerHistoryModal: React.FC<CustomerHistoryModalProps> = ({
   isOpen,
@@ -43,13 +52,16 @@ export const CustomerHistoryModal: React.FC<CustomerHistoryModalProps> = ({
   customer,
   workOrders,
   sales,
-  storeSettings,
+  quotes = [],
+  hideRevenue = false,
+  onEditCustomer,
   onPrintOS,
   onPrintSale,
+  onPrintQuote,
   onNewOS,
   onNewSale
 }) => {
-  const [activeTab, setActiveTab] = useState<'todos' | 'os' | 'vendas'>('todos');
+  const [activeTab, setActiveTab] = useState<HistoryModalTab>('todos');
   const [searchTerm, setSearchTerm] = useState<string>('');
 
   useEffect(() => {
@@ -62,7 +74,6 @@ export const CustomerHistoryModal: React.FC<CustomerHistoryModalProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
-  // Reset tab e busca quando abre modal
   useEffect(() => {
     if (isOpen) {
       setActiveTab('todos');
@@ -70,66 +81,80 @@ export const CustomerHistoryModal: React.FC<CustomerHistoryModalProps> = ({
     }
   }, [isOpen, customer]);
 
-  // Helper de normalização
-  const normalize = (val?: string) =>
-    String(val || '')
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .trim()
-      .toUpperCase();
-
-  // Filtragem estrita e inteligente de OS e Vendas deste cliente
+  // Correspondência priorizando customerId; fallback estrito apenas para registros sem customerId
+  // via documento normalizado (>=11) ou telefone exato (nunca por aproximação vaga de nome).
   const customerWorkOrders = useMemo(() => {
     if (!customer) return [];
     const docIsCnpj = isCnpjLike(customer.document);
-    const cleanDoc = docIsCnpj ? cleanCnpj(customer.document) : cleanDigits(customer.document);
-    const cleanP = cleanDigits(customer.phone);
-    const cleanW = cleanDigits(customer.whatsapp);
-    const normName = normalize(customer.name);
+    const cleanDocKey = docIsCnpj ? cleanCnpj(customer.document) : cleanDigits(customer.document);
 
     return workOrders
       .filter((o) => {
-        if (o.customerId && o.customerId === customer.id) return true;
-        const oDoc = docIsCnpj ? cleanCnpj(o.customerCpf) : cleanDigits(o.customerCpf);
-        if (cleanDoc && cleanDoc.length >= 11 && oDoc === cleanDoc) return true;
-        const oPhone = cleanDigits(o.customerPhone);
-        if (oPhone && oPhone.length >= 8) {
-          if (cleanP && (cleanP === oPhone || cleanP.endsWith(oPhone) || oPhone.endsWith(cleanP))) return true;
-          if (cleanW && (cleanW === oPhone || cleanW.endsWith(oPhone) || oPhone.endsWith(cleanW))) return true;
+        if (o.customerId) {
+          return o.customerId === customer.id;
         }
-        const oName = normalize(o.customerName);
-        if (oName && normName && oName === normName) return true;
+        if (cleanDocKey && cleanDocKey.length >= 11 && o.customerCpf) {
+          const oDoc = docIsCnpj ? cleanCnpj(o.customerCpf) : cleanDigits(o.customerCpf);
+          if (oDoc === cleanDocKey) return true;
+        }
+        if (o.customerPhone && cleanDigits(o.customerPhone).length >= 8) {
+          if (
+            phonesMatchNormalized(customer.phone, o.customerPhone) ||
+            phonesMatchNormalized(customer.whatsapp, o.customerPhone)
+          ) {
+            return true;
+          }
+        }
         return false;
       })
-      .sort((a, b) => new Date(b.entryDate || b.createdAt || 0).getTime() - new Date(a.entryDate || a.createdAt || 0).getTime());
+      .sort(
+        (a, b) =>
+          new Date(b.entryDate || b.createdAt || 0).getTime() -
+          new Date(a.entryDate || a.createdAt || 0).getTime()
+      );
   }, [customer, workOrders]);
 
   const customerSales = useMemo(() => {
     if (!customer) return [];
     const docIsCnpj = isCnpjLike(customer.document);
-    const cleanDoc = docIsCnpj ? cleanCnpj(customer.document) : cleanDigits(customer.document);
-    const cleanP = cleanDigits(customer.phone);
-    const cleanW = cleanDigits(customer.whatsapp);
-    const normName = normalize(customer.name);
+    const cleanDocKey = docIsCnpj ? cleanCnpj(customer.document) : cleanDigits(customer.document);
 
     return sales
       .filter((s) => {
-        if (s.customerId && s.customerId === customer.id) return true;
-        const sDoc = docIsCnpj ? cleanCnpj(s.customerCpf) : cleanDigits(s.customerCpf);
-        if (cleanDoc && cleanDoc.length >= 11 && sDoc === cleanDoc) return true;
-        const sPhone = cleanDigits(s.customerPhone);
-        if (sPhone && sPhone.length >= 8) {
-          if (cleanP && (cleanP === sPhone || cleanP.endsWith(sPhone) || sPhone.endsWith(cleanP))) return true;
-          if (cleanW && (cleanW === sPhone || cleanW.endsWith(sPhone) || sPhone.endsWith(cleanW))) return true;
+        if (s.customerId) {
+          return s.customerId === customer.id;
         }
-        const sName = normalize(s.customerName);
-        if (sName && normName && sName === normName && sName !== 'CONSUMIDOR FINAL') return true;
+        if (cleanDocKey && cleanDocKey.length >= 11 && s.customerCpf) {
+          const sDoc = docIsCnpj ? cleanCnpj(s.customerCpf) : cleanDigits(s.customerCpf);
+          if (sDoc === cleanDocKey) return true;
+        }
+        if (s.customerPhone && cleanDigits(s.customerPhone).length >= 8) {
+          if (
+            phonesMatchNormalized(customer.phone, s.customerPhone) ||
+            phonesMatchNormalized(customer.whatsapp, s.customerPhone)
+          ) {
+            return true;
+          }
+        }
         return false;
       })
-      .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+      .sort(
+        (a, b) =>
+          new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+      );
   }, [customer, sales]);
 
-  // Estatísticas e Métricas
+  // Orçamentos vinculados exclusivamente por identificador confiável customerId
+  const customerQuotes = useMemo(() => {
+    if (!customer) return [];
+    return quotes
+      .filter((q) => Boolean(q.customerId) && q.customerId === customer.id)
+      .sort(
+        (a, b) =>
+          new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+      );
+  }, [customer, quotes]);
+
   const totalOsSpent = useMemo(() => {
     return customerWorkOrders
       .filter((o) => o.status !== 'cancelada')
@@ -154,10 +179,10 @@ export const CustomerHistoryModal: React.FC<CustomerHistoryModalProps> = ({
     return Array.from(set);
   }, [customerWorkOrders]);
 
-  // Itens unificados para a linha do tempo (timeline)
   type TimelineItem =
     | { type: 'os'; date: string; data: WorkOrder }
-    | { type: 'sale'; date: string; data: Sale };
+    | { type: 'sale'; date: string; data: Sale }
+    | { type: 'quote'; date: string; data: Quote };
 
   const timelineItems: TimelineItem[] = useMemo(() => {
     const list: TimelineItem[] = [];
@@ -179,6 +204,15 @@ export const CustomerHistoryModal: React.FC<CustomerHistoryModalProps> = ({
         });
       });
     }
+    if (activeTab === 'todos' || activeTab === 'orcamentos') {
+      customerQuotes.forEach((q) => {
+        list.push({
+          type: 'quote',
+          date: q.createdAt || '',
+          data: q
+        });
+      });
+    }
 
     list.sort((a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime());
 
@@ -195,46 +229,60 @@ export const CustomerHistoryModal: React.FC<CustomerHistoryModalProps> = ({
         const matchAddInfo = (o.additionalInfo || '').toLowerCase().includes(term);
         const matchItem = (o.items || []).some((it) => it.description.toLowerCase().includes(term));
         return matchNum || matchEquip || matchDefect || matchReport || matchAddInfo || matchItem;
-      } else {
+      }
+      if (item.type === 'sale') {
         const s = item.data;
         const matchNum = String(s.number).includes(term);
         const matchPayment = (s.paymentMethod || '').toLowerCase().includes(term);
-        const matchItem = (s.items || []).some((it) => (it.productName || it.code).toLowerCase().includes(term));
+        const matchItem = (s.items || []).some((it) =>
+          (it.productName || it.code).toLowerCase().includes(term)
+        );
         return matchNum || matchPayment || matchItem;
       }
+      const q = item.data;
+      const matchNum = String(q.number).includes(term);
+      const matchEquip = (q.equipmentDesc || '').toLowerCase().includes(term);
+      const matchDefect = (q.reportedIssue || '').toLowerCase().includes(term);
+      const matchNotes = (q.notes || '').toLowerCase().includes(term);
+      const matchItem = (q.items || []).some((it) => it.description.toLowerCase().includes(term));
+      return matchNum || matchEquip || matchDefect || matchNotes || matchItem;
     });
-  }, [activeTab, customerWorkOrders, customerSales, searchTerm]);
+  }, [activeTab, customerWorkOrders, customerSales, customerQuotes, searchTerm]);
 
   if (!isOpen || !customer) return null;
 
-  const isCompany = isCnpjLike(customer.document) || Boolean(customer.tradeName) || Boolean(customer.cnae);
+  const isCompany = resolveCustomerPersonType(customer) === 'pj';
+  const totalTimelineCount =
+    customerWorkOrders.length + customerSales.length + customerQuotes.length;
 
   const getStatusColor = (status: string) => {
     switch (status) {
       case 'aberta':
+      case 'pendente':
         return 'bg-blue-500/15 text-blue-400 border-blue-500/30';
       case 'analise':
-        return 'bg-indigo-500/15 text-indigo-400 border-indigo-500/30';
+        return 'bg-purple-500/15 text-purple-400 border-purple-500/30';
       case 'orcamento':
         return 'bg-amber-500/15 text-amber-400 border-amber-500/30';
       case 'aprovada':
+      case 'aprovado':
+      case 'convertido_os':
+      case 'convertido_venda':
         return 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30';
       case 'manutencao':
-        return 'bg-orange-500/15 text-orange-400 border-orange-500/30';
       case 'aguardando_peca':
-        return 'bg-yellow-500/15 text-yellow-400 border-yellow-500/30';
+        return 'bg-amber-500/15 text-amber-400 border-amber-500/30';
       case 'concluida':
-        return 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 font-bold';
       case 'entregue':
-        return 'bg-teal-500/20 text-teal-300 border-teal-500/40 font-bold';
+        return 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40 font-bold';
       case 'sem_reparo':
-        return 'bg-zinc-900 text-zinc-300 border-zinc-700 font-bold';
       case 'descarte':
-        return 'bg-neutral-900 text-neutral-300 border-neutral-700 font-bold';
+        return 'bg-slate-800 text-slate-400 border-slate-700 font-bold';
       case 'cancelada':
+      case 'rejeitado':
         return 'bg-rose-500/15 text-rose-400 border-rose-500/30';
       default:
-        return 'bg-slate-700/30 text-slate-300 border-slate-600/30';
+        return 'bg-slate-800 text-slate-300 border-slate-700';
     }
   };
 
@@ -249,7 +297,7 @@ export const CustomerHistoryModal: React.FC<CustomerHistoryModalProps> = ({
       case 'aprovada':
         return 'Aprovada';
       case 'manutencao':
-        return 'Manutenção';
+        return 'Na Bancada';
       case 'aguardando_peca':
         return 'Aguardando Peça';
       case 'concluida':
@@ -262,20 +310,31 @@ export const CustomerHistoryModal: React.FC<CustomerHistoryModalProps> = ({
         return 'Descarte';
       case 'cancelada':
         return 'Cancelada';
+      case 'pendente':
+        return 'Pendente';
+      case 'aprovado':
+        return 'Aprovado';
+      case 'rejeitado':
+        return 'Rejeitado';
+      case 'convertido_os':
+        return 'Convertido em OS';
+      case 'convertido_venda':
+        return 'Convertido em Venda';
       default:
         return status.toUpperCase();
     }
   };
 
-  const openWhatsApp = () => {
-    const raw = (customer.whatsapp || customer.phone || '').replace(/\D/g, '');
-    if (!raw) {
+  const handleOpenWhatsApp = () => {
+    const url = resolveCustomerWhatsAppUrl(customer);
+    if (!url) {
       alert('Cliente sem telefone cadastrado.');
       return;
     }
-    const full = raw.startsWith('55') ? raw : `55${raw}`;
-    window.open(`https://wa.me/${full}?text=Olá%20${encodeURIComponent(customer.name)},%20tudo%20bem?`, '_blank');
+    window.open(url, '_blank');
   };
+
+  const moneyMask = 'R$ •••••';
 
   return (
     <div
@@ -286,36 +345,40 @@ export const CustomerHistoryModal: React.FC<CustomerHistoryModalProps> = ({
     >
       <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-4xl overflow-hidden shadow-2xl flex flex-col max-h-[92vh]">
         {/* Cabeçalho */}
-        <div className="p-4 sm:p-5 bg-slate-950 border-b border-slate-800 flex items-start justify-between gap-4">
-          <div className="flex items-start gap-3">
+        <div className="p-4 sm:p-5 bg-slate-950 border-b border-slate-800 flex items-start justify-between gap-4 shrink-0">
+          <div className="flex items-start gap-3 min-w-0">
             <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-blue-600/20 text-blue-400 flex items-center justify-center shrink-0 border border-blue-500/30 mt-0.5">
-              <History className="w-5 h-5 sm:w-6 sm:h-6" />
+              {isCompany ? (
+                <Building2 className="w-5 h-5 sm:w-6 sm:h-6" />
+              ) : (
+                <User className="w-5 h-5 sm:w-6 sm:h-6" />
+              )}
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-base sm:text-lg font-black text-white leading-tight">
+                <h2 className="text-base sm:text-lg font-black text-white leading-tight truncate">
                   {customer.name}
                 </h2>
                 {isCompany ? (
-                  <span className="text-[10px] bg-blue-500/20 text-blue-300 font-bold px-2 py-0.5 rounded border border-blue-500/30 flex items-center gap-1">
+                  <span className="text-[10px] bg-purple-500/15 text-purple-400 font-bold px-2 py-0.5 rounded border border-purple-500/30 flex items-center gap-1 shrink-0">
                     <Building2 className="w-3 h-3" />
                     Pessoa Jurídica
                   </span>
                 ) : (
-                  <span className="text-[10px] bg-slate-800 text-slate-300 font-bold px-2 py-0.5 rounded border border-slate-700 flex items-center gap-1">
+                  <span className="text-[10px] bg-blue-500/15 text-blue-400 font-bold px-2 py-0.5 rounded border border-blue-500/30 flex items-center gap-1 shrink-0">
                     <User className="w-3 h-3" />
                     Pessoa Física
                   </span>
                 )}
                 {customer.status && (
-                  <span className="text-[9px] bg-emerald-500/15 text-emerald-300 font-bold px-1.5 py-0.5 rounded border border-emerald-500/30">
+                  <span className="text-[9px] bg-emerald-500/15 text-emerald-400 font-bold px-1.5 py-0.5 rounded border border-emerald-500/30">
                     {customer.status}
                   </span>
                 )}
               </div>
 
               {customer.tradeName && (
-                <p className="text-xs text-blue-300 font-semibold mt-0.5">
+                <p className="text-xs text-blue-400 font-semibold mt-0.5 truncate">
                   Fantasia: {customer.tradeName}
                 </p>
               )}
@@ -323,7 +386,7 @@ export const CustomerHistoryModal: React.FC<CustomerHistoryModalProps> = ({
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400 mt-1.5 font-medium">
                 {customer.document && (
                   <span className="font-mono text-slate-300">
-                    DOC: {isCnpjLike(customer.document) ? formatCNPJ(customer.document) : customer.document}
+                    DOC: {formatCustomerDocumentDisplay(customer.document)}
                   </span>
                 )}
                 {(customer.phone || customer.whatsapp) && (
@@ -343,10 +406,25 @@ export const CustomerHistoryModal: React.FC<CustomerHistoryModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {onEditCustomer && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onEditCustomer(customer);
+                }}
+                className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition flex items-center gap-1.5 text-xs font-semibold"
+                title="Editar cadastro do cliente"
+              >
+                <Edit className="w-4 h-4" />
+                <span className="hidden sm:inline">Editar</span>
+              </button>
+            )}
+
             {(customer.whatsapp || customer.phone) && (
               <button
                 type="button"
-                onClick={openWhatsApp}
+                onClick={handleOpenWhatsApp}
                 className="p-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 border border-emerald-500/30 transition flex items-center gap-1.5 text-xs font-semibold"
                 title="Abrir WhatsApp do cliente"
               >
@@ -356,6 +434,7 @@ export const CustomerHistoryModal: React.FC<CustomerHistoryModalProps> = ({
             )}
 
             <button
+              type="button"
               onClick={onClose}
               className="text-slate-400 hover:text-white p-2 rounded-xl hover:bg-slate-800 transition"
               title="Fechar (ESC)"
@@ -365,8 +444,8 @@ export const CustomerHistoryModal: React.FC<CustomerHistoryModalProps> = ({
           </div>
         </div>
 
-        {/* Resumo de Indicadores / Cards */}
-        <div className="p-4 bg-slate-900/60 border-b border-slate-800 grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+        {/* Resumo de Indicadores / Cards (respeitando hideRevenue) */}
+        <div className="p-4 bg-slate-950/80 border-b border-slate-800 grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs shrink-0">
           <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
             <div className="flex items-center justify-between text-slate-400 mb-1">
               <span className="text-[10px] uppercase font-bold tracking-wider">Ordens de Serviço</span>
@@ -374,7 +453,7 @@ export const CustomerHistoryModal: React.FC<CustomerHistoryModalProps> = ({
             </div>
             <p className="text-lg font-black text-white">{customerWorkOrders.length}</p>
             <p className="text-[10px] text-blue-400 font-semibold font-mono">
-              R$ {totalOsSpent.toFixed(2)}
+              {hideRevenue ? moneyMask : `R$ ${totalOsSpent.toFixed(2)}`}
             </p>
           </div>
 
@@ -385,27 +464,27 @@ export const CustomerHistoryModal: React.FC<CustomerHistoryModalProps> = ({
             </div>
             <p className="text-lg font-black text-white">{customerSales.length}</p>
             <p className="text-[10px] text-emerald-400 font-semibold font-mono">
-              R$ {totalSalesSpent.toFixed(2)}
+              {hideRevenue ? moneyMask : `R$ ${totalSalesSpent.toFixed(2)}`}
             </p>
           </div>
 
           <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
             <div className="flex items-center justify-between text-slate-400 mb-1">
-              <span className="text-[10px] uppercase font-bold tracking-wider">Total Investido</span>
+              <span className="text-[10px] uppercase font-bold tracking-wider">Total Movimentado</span>
               <DollarSign className="w-3.5 h-3.5 text-emerald-400" />
             </div>
             <p className="text-lg font-black text-emerald-400 font-mono">
-              R$ {totalSpentCombined.toFixed(2)}
+              {hideRevenue ? moneyMask : `R$ ${totalSpentCombined.toFixed(2)}`}
             </p>
-            <p className="text-[10px] text-slate-500">
-              {customerWorkOrders.length + customerSales.length} operações
+            <p className="text-[10px] text-slate-400">
+              {totalTimelineCount} registro(s) no histórico
             </p>
           </div>
 
           <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
             <div className="flex items-center justify-between text-slate-400 mb-1">
               <span className="text-[10px] uppercase font-bold tracking-wider">Equipamentos</span>
-              <LaptopIcon className="w-3.5 h-3.5 text-indigo-400" />
+              <LaptopIcon className="w-3.5 h-3.5 text-purple-400" />
             </div>
             <p className="text-lg font-black text-white">{equipmentList.length}</p>
             <p className="text-[10px] text-slate-400 truncate" title={equipmentList.join(', ')}>
@@ -414,25 +493,24 @@ export const CustomerHistoryModal: React.FC<CustomerHistoryModalProps> = ({
           </div>
         </div>
 
-        {/* Barra de Filtros e Busca */}
-        <div className="p-3 bg-slate-950 border-b border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-2.5">
-          {/* Abas */}
-          <div className="flex items-center gap-1 bg-slate-900 p-1 rounded-xl border border-slate-800 w-full sm:w-auto">
+        {/* Barra de Navegação Interna & Busca */}
+        <div className="p-3 bg-slate-950 border-b border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 shrink-0">
+          <div className="flex items-center gap-1 bg-slate-900 p-1 rounded-xl border border-slate-800 overflow-x-auto whitespace-nowrap">
             <button
               type="button"
               onClick={() => setActiveTab('todos')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex-1 sm:flex-none ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition shrink-0 ${
                 activeTab === 'todos'
                   ? 'bg-blue-600 text-white shadow-sm'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              Todos ({customerWorkOrders.length + customerSales.length})
+              Todos ({totalTimelineCount})
             </button>
             <button
               type="button"
               onClick={() => setActiveTab('os')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex-1 sm:flex-none flex items-center justify-center gap-1.5 ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition shrink-0 flex items-center gap-1.5 ${
                 activeTab === 'os'
                   ? 'bg-blue-600 text-white shadow-sm'
                   : 'text-slate-400 hover:text-white'
@@ -444,7 +522,7 @@ export const CustomerHistoryModal: React.FC<CustomerHistoryModalProps> = ({
             <button
               type="button"
               onClick={() => setActiveTab('vendas')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex-1 sm:flex-none flex items-center justify-center gap-1.5 ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition shrink-0 flex items-center gap-1.5 ${
                 activeTab === 'vendas'
                   ? 'bg-blue-600 text-white shadow-sm'
                   : 'text-slate-400 hover:text-white'
@@ -453,31 +531,68 @@ export const CustomerHistoryModal: React.FC<CustomerHistoryModalProps> = ({
               <ShoppingBag className="w-3 h-3" />
               <span>Vendas ({customerSales.length})</span>
             </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('orcamentos')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition shrink-0 flex items-center gap-1.5 ${
+                activeTab === 'orcamentos'
+                  ? 'bg-blue-600 text-white shadow-sm'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <FileSpreadsheet className="w-3 h-3" />
+              <span>Orçamentos ({customerQuotes.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('ficha')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition shrink-0 flex items-center gap-1.5 ${
+                activeTab === 'ficha'
+                  ? 'bg-blue-600 text-white shadow-sm'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <User className="w-3 h-3" />
+              <span>Ficha Cadastral</span>
+            </button>
           </div>
 
-          {/* Campo de Busca Rápida no Histórico */}
-          <div className="relative w-full sm:w-72">
-            <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              placeholder="Filtrar por item, defeito, equipamento..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full bg-slate-900 border border-slate-800 rounded-xl pl-8 pr-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 font-medium"
-            />
-          </div>
+          {activeTab !== 'ficha' && (
+            <div className="relative w-full lg:w-64">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                placeholder="Filtrar histórico por nº, item, defeito..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                className="w-full bg-slate-900 border border-slate-800 rounded-xl pl-8 pr-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 font-medium"
+              />
+            </div>
+          )}
         </div>
 
-        {/* Lista de Registros do Histórico */}
+        {/* Conteúdo: Ficha Cadastral OU Linha do Tempo Cronológica */}
         <div className="flex-1 overflow-y-auto p-4 space-y-3">
-          {timelineItems.length === 0 ? (
-            <div className="text-center py-12 px-4 rounded-xl border border-dashed border-slate-800 text-slate-500 space-y-2">
-              <History className="w-8 h-8 mx-auto text-slate-600 stroke-[1.5]" />
-              <p className="text-xs font-bold text-slate-400">
+          {activeTab === 'ficha' ? (
+            <CustomerProfile
+              customer={customer}
+              onEditCustomer={
+                onEditCustomer
+                  ? (c) => {
+                      onClose();
+                      onEditCustomer(c);
+                    }
+                  : undefined
+              }
+            />
+          ) : timelineItems.length === 0 ? (
+            <div className="text-center py-12 px-4 rounded-xl border border-dashed border-slate-800 text-slate-400 space-y-2">
+              <History className="w-8 h-8 mx-auto text-slate-500 stroke-[1.5]" />
+              <p className="text-xs font-bold text-slate-300">
                 Nenhum registro encontrado no histórico deste cliente.
               </p>
-              <p className="text-[11px] text-slate-500 max-w-sm mx-auto">
-                Ao emitir novas ordens de serviço ou realizar vendas vinculadas a este cliente, o histórico será atualizado automaticamente aqui.
+              <p className="text-[11px] text-slate-400 max-w-sm mx-auto">
+                Ao emitir ordens de serviço, orçamentos ou realizar vendas vinculadas a este cliente, a linha do tempo será atualizada aqui.
               </p>
             </div>
           ) : (
@@ -489,22 +604,31 @@ export const CustomerHistoryModal: React.FC<CustomerHistoryModalProps> = ({
                   hour: '2-digit',
                   minute: '2-digit'
                 });
+                const isClosed =
+                  os.status === 'sem_reparo' ||
+                  os.status === 'descarte' ||
+                  os.status === 'entregue' ||
+                  os.status === 'cancelada';
 
                 return (
                   <div
-                    key={os.id}
+                    key={`os-${os.id}`}
                     className={`p-3.5 rounded-xl bg-slate-950 border transition space-y-2.5 text-xs ${
-                      os.status === 'sem_reparo' || os.status === 'descarte' || os.status === 'entregue'
-                        ? 'border-zinc-800 brightness-[0.55] opacity-75 hover:brightness-75'
-                        : 'border-slate-800 hover:border-slate-700'
+                      isClosed
+                        ? 'border-slate-800/80 opacity-85 hover:opacity-100'
+                        : 'border-slate-800 hover:border-blue-500/40'
                     }`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-2">
-                      <div className="flex items-center gap-2">
-                        <span className="px-2 py-0.5 rounded-md bg-blue-500/20 text-blue-300 font-black font-mono text-[11px] border border-blue-500/30">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="px-2 py-0.5 rounded-md bg-blue-500/15 text-blue-400 font-black font-mono text-[11px] border border-blue-500/30">
                           OS #{os.number}
                         </span>
-                        <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold border uppercase ${getStatusColor(os.status)}`}>
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-bold border uppercase ${getStatusColor(
+                            os.status
+                          )}`}
+                        >
                           {getStatusLabel(os.status)}
                         </span>
                         <span className="text-[11px] text-slate-400 flex items-center gap-1 font-medium">
@@ -515,7 +639,7 @@ export const CustomerHistoryModal: React.FC<CustomerHistoryModalProps> = ({
 
                       <div className="flex items-center gap-2">
                         <span className="font-mono font-black text-sm text-white">
-                          R$ {Number(os.total || 0).toFixed(2)}
+                          {hideRevenue ? moneyMask : `R$ ${Number(os.total || 0).toFixed(2)}`}
                         </span>
                         {onPrintOS && (
                           <button
@@ -530,9 +654,8 @@ export const CustomerHistoryModal: React.FC<CustomerHistoryModalProps> = ({
                       </div>
                     </div>
 
-                    {/* Dados do Equipamento e Defeito */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
-                      <div className="bg-slate-900/80 p-2 rounded-lg border border-slate-800/80">
+                      <div className="bg-slate-950/80 p-2 rounded-lg border border-slate-800/80">
                         <span className="text-slate-400 font-bold block text-[10px] uppercase">
                           Equipamento
                         </span>
@@ -547,48 +670,27 @@ export const CustomerHistoryModal: React.FC<CustomerHistoryModalProps> = ({
                             S/N: {os.serialNumber}
                           </p>
                         )}
-                        {os.configuration && (
-                          <p className="text-[10px] text-slate-400 truncate">
-                            Config: {os.configuration}
-                          </p>
-                        )}
                       </div>
 
-                      <div className="bg-slate-900/80 p-2 rounded-lg border border-slate-800/80">
+                      <div className="bg-slate-950/80 p-2 rounded-lg border border-slate-800/80">
                         <span className="text-slate-400 font-bold block text-[10px] uppercase">
-                          Defeito Relatado / Observações
+                          Defeito Relatado
                         </span>
                         <p className="text-slate-200 mt-0.5 italic line-clamp-2">
-                          "{os.reportedIssue || 'Sem observações adicionais.'}"
+                          &ldquo;{os.reportedIssue || os.reportedDefect || 'Sem observações adicionais.'}&rdquo;
                         </p>
                       </div>
                     </div>
 
-                    {/* Laudo Técnico (se houver) */}
                     {os.technicalReport && (
-                      <div className="bg-slate-900/50 p-2 rounded-lg border border-slate-800/50 text-[11px]">
+                      <div className="bg-slate-950/80 p-2 rounded-lg border border-slate-800/60 text-[11px]">
                         <span className="text-blue-400 font-bold block text-[10px] uppercase">
                           Diagnóstico & Laudo Técnico:
                         </span>
-                        <p className="text-slate-300 mt-0.5 line-clamp-2">
-                          {os.technicalReport}
-                        </p>
+                        <p className="text-slate-300 mt-0.5 line-clamp-2">{os.technicalReport}</p>
                       </div>
                     )}
 
-                    {/* Informações Adicionais (se houver) */}
-                    {os.additionalInfo && (
-                      <div className="bg-slate-900/50 p-2 rounded-lg border border-slate-800/50 text-[11px]">
-                        <span className="text-emerald-400 font-bold block text-[10px] uppercase">
-                          Informações Adicionais:
-                        </span>
-                        <p className="text-slate-300 mt-0.5 line-clamp-2">
-                          {os.additionalInfo}
-                        </p>
-                      </div>
-                    )}
-
-                    {/* Peças e Serviços executados */}
                     {os.items && os.items.length > 0 && (
                       <div className="pt-1">
                         <span className="text-[10px] font-bold uppercase text-slate-400 block mb-1">
@@ -600,8 +702,12 @@ export const CustomerHistoryModal: React.FC<CustomerHistoryModalProps> = ({
                               key={idx}
                               className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-900 border border-slate-800 text-[10px] text-slate-300"
                             >
-                              <span className="font-semibold">{it.quantity}x {it.description}</span>
-                              <span className="text-slate-500 font-mono">R$ {Number(it.total).toFixed(2)}</span>
+                              <span className="font-semibold">
+                                {it.quantity}x {it.description}
+                              </span>
+                              <span className="text-slate-400 font-mono">
+                                {hideRevenue ? '•••••' : `R$ ${Number(it.total).toFixed(2)}`}
+                              </span>
                             </span>
                           ))}
                         </div>
@@ -609,7 +715,9 @@ export const CustomerHistoryModal: React.FC<CustomerHistoryModalProps> = ({
                     )}
                   </div>
                 );
-              } else {
+              }
+
+              if (item.type === 'sale') {
                 const sale = item.data;
                 const formattedDate = new Date(sale.createdAt || Date.now()).toLocaleDateString('pt-BR');
                 const formattedTime = new Date(sale.createdAt || Date.now()).toLocaleTimeString('pt-BR', {
@@ -619,18 +727,23 @@ export const CustomerHistoryModal: React.FC<CustomerHistoryModalProps> = ({
 
                 return (
                   <div
-                    key={sale.id}
-                    className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 hover:border-slate-700 transition space-y-2.5 text-xs"
+                    key={`sale-${sale.id}`}
+                    className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 hover:border-emerald-500/40 transition space-y-2.5 text-xs"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-2">
-                      <div className="flex items-center gap-2">
-                        <span className="px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 font-black font-mono text-[11px] border border-emerald-500/30">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-400 font-black font-mono text-[11px] border border-emerald-500/30">
                           VENDA #{sale.number}
                         </span>
                         <span className="px-2 py-0.5 rounded-md text-[10px] font-bold border uppercase bg-slate-800 text-slate-300 border-slate-700">
                           {sale.paymentMethod}
                           {sale.installments && sale.installments > 1 ? ` (${sale.installments}x)` : ''}
                         </span>
+                        {sale.status === 'cancelada' && (
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold border uppercase bg-rose-500/15 text-rose-400 border-rose-500/30">
+                            Cancelada
+                          </span>
+                        )}
                         <span className="text-[11px] text-slate-400 flex items-center gap-1 font-medium">
                           <Calendar className="w-3 h-3 text-slate-500" />
                           {formattedDate} às {formattedTime}
@@ -639,7 +752,7 @@ export const CustomerHistoryModal: React.FC<CustomerHistoryModalProps> = ({
 
                       <div className="flex items-center gap-2">
                         <span className="font-mono font-black text-sm text-emerald-400">
-                          R$ {Number(sale.total || 0).toFixed(2)}
+                          {hideRevenue ? moneyMask : `R$ ${Number(sale.total || 0).toFixed(2)}`}
                         </span>
                         {onPrintSale && (
                           <button
@@ -654,7 +767,6 @@ export const CustomerHistoryModal: React.FC<CustomerHistoryModalProps> = ({
                       </div>
                     </div>
 
-                    {/* Itens da Compra */}
                     {sale.items && sale.items.length > 0 && (
                       <div>
                         <span className="text-[10px] font-bold uppercase text-slate-400 block mb-1">
@@ -666,8 +778,12 @@ export const CustomerHistoryModal: React.FC<CustomerHistoryModalProps> = ({
                               key={idx}
                               className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-900 border border-slate-800 text-[10px] text-slate-300"
                             >
-                              <span className="font-semibold">{it.quantity}x {it.productName || (it as any).description}</span>
-                              <span className="text-emerald-400 font-mono">R$ {Number(it.total).toFixed(2)}</span>
+                              <span className="font-semibold">
+                                {it.quantity}x {it.productName || (it as any).description}
+                              </span>
+                              <span className="text-emerald-400 font-mono">
+                                {hideRevenue ? '•••••' : `R$ ${Number(it.total).toFixed(2)}`}
+                              </span>
                             </span>
                           ))}
                         </div>
@@ -675,20 +791,79 @@ export const CustomerHistoryModal: React.FC<CustomerHistoryModalProps> = ({
                     )}
 
                     {sale.notes && (
-                      <p className="text-[11px] text-slate-400 italic">
-                        Obs: {sale.notes}
-                      </p>
+                      <p className="text-[11px] text-slate-400 italic">Obs: {sale.notes}</p>
                     )}
                   </div>
                 );
               }
+
+              // Orçamento vinculado por customerId
+              const quote = item.data;
+              const formattedDate = new Date(quote.createdAt || Date.now()).toLocaleDateString('pt-BR');
+              const formattedTime = new Date(quote.createdAt || Date.now()).toLocaleTimeString('pt-BR', {
+                hour: '2-digit',
+                minute: '2-digit'
+              });
+
+              return (
+                <div
+                  key={`quote-${quote.id}`}
+                  className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 hover:border-purple-500/40 transition space-y-2 text-xs"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-2">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="px-2 py-0.5 rounded-md bg-purple-500/15 text-purple-400 font-black font-mono text-[11px] border border-purple-500/30">
+                        ORÇAMENTO #{quote.number}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-bold border uppercase ${getStatusColor(
+                          quote.status
+                        )}`}
+                      >
+                        {getStatusLabel(quote.status)}
+                      </span>
+                      <span className="text-[11px] text-slate-400 flex items-center gap-1 font-medium">
+                        <Calendar className="w-3 h-3 text-slate-500" />
+                        {formattedDate} às {formattedTime}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono font-black text-sm text-purple-400">
+                        {hideRevenue ? moneyMask : `R$ ${Number(quote.total || 0).toFixed(2)}`}
+                      </span>
+                      {onPrintQuote && (
+                        <button
+                          type="button"
+                          onClick={() => onPrintQuote(quote)}
+                          className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 transition"
+                          title="Imprimir Orçamento"
+                        >
+                          <Printer className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {quote.equipmentDesc && (
+                    <p className="text-[11px] text-slate-200 font-semibold">
+                      Equipamento / Escopo: {quote.equipmentDesc}
+                    </p>
+                  )}
+                  {quote.reportedIssue && (
+                    <p className="text-[11px] text-slate-400 italic">
+                      Solicitação: &ldquo;{quote.reportedIssue}&rdquo;
+                    </p>
+                  )}
+                </div>
+              );
             })
           )}
         </div>
 
         {/* Rodapé com Ações Rápidas */}
-        <div className="p-4 bg-slate-950 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2">
+        <div className="p-4 bg-slate-950 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 flex-wrap">
             {onNewOS && (
               <button
                 type="button"
@@ -732,7 +907,15 @@ export const CustomerHistoryModal: React.FC<CustomerHistoryModalProps> = ({
 };
 
 const LaptopIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
-  <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+  <svg
+    className={className}
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
     <path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16" />
   </svg>
 );

@@ -93,6 +93,8 @@ interface WorkOrdersViewProps {
   onSaveProduct?: (product: Partial<Product>) => Promise<void>;
   onSaveService?: (service: Partial<ServiceItem>) => Promise<void>;
   openCreateModalTrigger?: number;
+  initialCustomer?: Customer | null;
+  onClearInitialCustomer?: () => void;
   resetToOverviewTrigger?: number;
   onOpenGeneralReport?: () => void;
   hideRevenue?: boolean;
@@ -126,6 +128,8 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
   onSaveProduct,
   onSaveService,
   openCreateModalTrigger = 0,
+  initialCustomer = null,
+  onClearInitialCustomer,
   resetToOverviewTrigger = 0,
   onOpenGeneralReport,
   hideRevenue = false,
@@ -153,6 +157,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
   // Inputs nativos de câmera e galeria do formulário de OS
   const formCameraInputRef = React.useRef<HTMLInputElement>(null);
   const formGalleryInputRef = React.useRef<HTMLInputElement>(null);
+  const lastHandledCreateTriggerRef = React.useRef<number>(0);
 
   // Modal de Histórico de Cliente
   const [historyCustomer, setHistoryCustomer] = useState<Customer | null>(null);
@@ -414,10 +419,23 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
   };
 
   useEffect(() => {
-    if (openCreateModalTrigger && openCreateModalTrigger > 0) {
+    if (openCreateModalTrigger && openCreateModalTrigger > lastHandledCreateTriggerRef.current) {
+      lastHandledCreateTriggerRef.current = openCreateModalTrigger;
       openNewModal();
+      if (initialCustomer) {
+        if (customers.some((cust) => cust.id === initialCustomer.id)) {
+          handleSelectCustomer(initialCustomer.id);
+        } else {
+          setCustomerId(initialCustomer.id);
+          setCustomerName((initialCustomer.name || '').toUpperCase());
+          setCustomerPhone(initialCustomer.whatsapp || initialCustomer.phone || '');
+          setCustomerCpf(initialCustomer.document || '');
+          setCustomerEmail(initialCustomer.email || '');
+        }
+        onClearInitialCustomer?.();
+      }
     }
-  }, [openCreateModalTrigger]);
+  }, [openCreateModalTrigger, initialCustomer]);
 
   useEffect(() => {
     if (resetToOverviewTrigger && resetToOverviewTrigger > 0) {
@@ -4717,6 +4735,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
         workOrders={workOrders}
         sales={sales || []}
         storeSettings={storeSettings}
+        hideRevenue={hideRevenue}
         onPrintOS={onPrintWorkOrder}
       />
 

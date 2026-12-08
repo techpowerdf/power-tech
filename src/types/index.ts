@@ -214,6 +214,7 @@ export interface RecurringExpenseRule {
 
 export interface Customer {
   id: string;
+  personType?: 'pf' | 'pj';
   name: string; // Razão Social ou Nome Completo
   tradeName?: string; // Nome Fantasia
   document: string; // CPF ou CNPJ
@@ -237,6 +238,7 @@ export interface Customer {
   cep?: string;
   notes?: string;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface Product {
