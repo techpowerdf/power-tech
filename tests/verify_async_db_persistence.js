@@ -1,5 +1,9 @@
 const http = require('http');
 
+const TEST_HOST = process.env.TEST_HOST || '127.0.0.1';
+const TEST_PORT = Number(process.env.TEST_PORT || 4567);
+const INITIAL_ADMIN_PASSWORD = process.env.INITIAL_ADMIN_PASSWORD || 'admin123';
+
 function request(path, method = 'GET', data = null, headers = {}) {
   return new Promise((resolve, reject) => {
     const payload = data ? JSON.stringify(data) : null;
@@ -10,8 +14,8 @@ function request(path, method = 'GET', data = null, headers = {}) {
     }
     const req = http.request(
       {
-        hostname: '127.0.0.1',
-        port: 4567,
+        hostname: TEST_HOST,
+        port: TEST_PORT,
         path,
         method,
         headers: reqHeaders
@@ -38,8 +42,8 @@ async function run() {
   console.log('=== TESTE DE PERSISTÊNCIA ASSÍNCRONA E CICLO DE VIDA DO BANCO ===\n');
 
   // 1. Login
-  console.log('1. Autenticação com admin / admin123...');
-  const loginRes = await request('/api/auth/login', 'POST', { username: 'admin', password: 'admin123' });
+  console.log('1. Autenticação com admin...');
+  const loginRes = await request('/api/auth/login', 'POST', { username: 'admin', password: INITIAL_ADMIN_PASSWORD });
   if (loginRes.statusCode !== 200 || !loginRes.data.token) {
     throw new Error(`Falha no login: ${loginRes.statusCode} ${JSON.stringify(loginRes.data)}`);
   }
@@ -57,6 +61,7 @@ async function run() {
   // 3. Criação de nova Ordem de Serviço
   console.log('3. Criando nova Ordem de Serviço (POST /api/work-orders)...');
   const testOS = {
+    clientRequestId: `async-persist-os-${Date.now()}`,
     customerName: 'Cliente Teste Persistência',
     customerPhone: '(11) 99999-0000',
     equipment: 'Notebook Dell Teste Vercel Supabase',
@@ -104,7 +109,7 @@ async function run() {
   console.log('6. Excluindo OS de teste com autorização administrativa...');
   const deleteHeaders = {
     ...authHeader,
-    'x-admin-password': encodeURIComponent('admin123')
+    'x-admin-password': encodeURIComponent(INITIAL_ADMIN_PASSWORD)
   };
   const deleteRes = await request(`/api/work-orders/${createdOS.id}`, 'DELETE', null, deleteHeaders);
   if (deleteRes.statusCode !== 200) {

@@ -424,6 +424,7 @@ async function runTests() {
       'POST',
       '/api/work-orders',
       {
+        clientRequestId: `cust-mod-os-${Date.now()}`,
         customerName: 'CLIENTE AUTOMATICO OS',
         customerPhone: '61977778888',
         customerCpf: '',

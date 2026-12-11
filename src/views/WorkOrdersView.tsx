@@ -88,7 +88,7 @@ interface WorkOrdersViewProps {
   storeSettings?: StoreSettings;
   canDelete?: boolean;
   canManageInventory?: boolean;
-  onSaveWorkOrder: (os: Partial<WorkOrder>) => Promise<WorkOrder | void>;
+  onSaveWorkOrder: (os: Partial<WorkOrder>, options?: { deferAutoPrint?: boolean }) => Promise<WorkOrder | void>;
   onDeleteWorkOrder: (id: string, adminPassword?: string) => Promise<void>;
   onRefreshData?: () => Promise<void>;
   onPrintWorkOrder: (os: WorkOrder, copiesMode?: 'inteira' | 'ambas' | 'cliente') => void;
@@ -156,14 +156,25 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
   const [isUploadingStagedPhotos, setIsUploadingStagedPhotos] = useState<boolean>(false);
   const [stagedUploadProgressText, setStagedUploadProgressText] = useState<string>('');
   const [stagedPhotoUploadError, setStagedPhotoUploadError] = useState<string | null>(null);
-  const [createdOSPendingPhotos, setCreatedOSPendingPhotos] = useState<{ id: string; number: number } | null>(null);
+  const [createdOSPendingPhotos, setCreatedOSPendingPhotos] = useState<{
+    id: string;
+    number: number;
+    os?: WorkOrder;
+    isNewCreation?: boolean;
+  } | null>(null);
   const [isSubmittingOS, setIsSubmittingOS] = useState<boolean>(false);
   const [osModalError, setOsModalError] = useState<string | null>(null);
   const [actionFeedbackError, setActionFeedbackError] = useState<string | null>(null);
   const [updatingStatusOsId, setUpdatingStatusOsId] = useState<string | null>(null);
   const isSubmittingOSRef = React.useRef<boolean>(false);
+  const isRetryingPhotosRef = React.useRef<boolean>(false);
   const updatingStatusRef = React.useRef<string | null>(null);
-  const osSubmitKeyRef = React.useRef<{ signature: string; key: string } | null>(null);
+  const osSubmitKeyRef = React.useRef<{
+    mode: 'create' | 'edit';
+    osId?: string | null;
+    signature?: string;
+    key: string;
+  } | null>(null);
   const modalBodyRef = React.useRef<HTMLFormElement>(null);
 
   const physicalActiveProducts = useMemo(
@@ -407,11 +418,47 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
     setStagedPhotoUploadError(null);
     setCreatedOSPendingPhotos(null);
     setOsModalError(null);
-    osSubmitKeyRef.current = null;
+    isSubmittingOSRef.current = false;
+    setIsSubmittingOS(false);
+    isRetryingPhotosRef.current = false;
+    osSubmitKeyRef.current = {
+      mode: 'create',
+      osId: null,
+      key: generateClientRequestId('os-create')
+    };
     setIsModalOpen(true);
   };
 
-  const handleCloseModal = () => {
+  const maybeAutoPrintCreatedOS = (createdOs?: WorkOrder | null) => {
+    if (!createdOs || !storeSettings?.autoPrintAfterSave) return;
+    onPrintWorkOrder(createdOs);
+  };
+
+  const handleCloseModal = async () => {
+    if (isSubmittingOSRef.current || isUploadingStagedPhotos) {
+      return;
+    }
+
+    if (createdOSPendingPhotos) {
+      const pendingRef = createdOSPendingPhotos;
+      if (
+        window.confirm(
+          `A Ordem de Serviço #${pendingRef.number} já foi registrada, mas ainda há fotografias pendentes de envio. Deseja concluir e fechar sem enviar as fotos restantes?`
+        )
+      ) {
+        setStagedPhotos([]);
+        setStagedPhotoUploadError(null);
+        setCreatedOSPendingPhotos(null);
+        osSubmitKeyRef.current = null;
+        await onRefreshData?.().catch(() => {});
+        setIsModalOpen(false);
+        if (pendingRef.isNewCreation && pendingRef.os) {
+          maybeAutoPrintCreatedOS(pendingRef.os);
+        }
+      }
+      return;
+    }
+
     const hasUnsavedChanges =
       customerName.trim() ||
       brand.trim() ||
@@ -430,12 +477,14 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
         setStagedPhotos([]);
         setStagedPhotoUploadError(null);
         setCreatedOSPendingPhotos(null);
+        osSubmitKeyRef.current = null;
         setIsModalOpen(false);
       }
     } else {
       setStagedPhotos([]);
       setStagedPhotoUploadError(null);
       setCreatedOSPendingPhotos(null);
+      osSubmitKeyRef.current = null;
       setIsModalOpen(false);
     }
   };
@@ -557,6 +606,9 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
     setCustomItemInitialStock(0);
     setCustomItemSaveToSystem(false);
     setOsModalError(null);
+    isSubmittingOSRef.current = false;
+    setIsSubmittingOS(false);
+    isRetryingPhotosRef.current = false;
     osSubmitKeyRef.current = null;
     setIsModalOpen(true);
   };
@@ -614,41 +666,61 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
 
   // Reenvio das fotos que falharam pós-salvamento da OS
   const handleRetryUploadFailedPhotos = async () => {
-    const targetOsId = createdOSPendingPhotos?.id || editingOS?.id;
-    if (!targetOsId || stagedPhotos.length === 0) return;
+    const pendingSnapshot = createdOSPendingPhotos;
+    const targetOsId = pendingSnapshot?.id || editingOS?.id;
+    if (
+      !targetOsId ||
+      stagedPhotos.length === 0 ||
+      isRetryingPhotosRef.current ||
+      isUploadingStagedPhotos
+    ) {
+      return;
+    }
 
+    isRetryingPhotosRef.current = true;
     setIsUploadingStagedPhotos(true);
     setStagedPhotoUploadError(null);
     const failedUploads: { photo: StagedPhoto; error: string }[] = [];
     const successfulIds: string[] = [];
 
-    for (let i = 0; i < stagedPhotos.length; i++) {
-      const p = stagedPhotos[i];
-      setStagedUploadProgressText(`Reenviando fotografia ${i + 1} de ${stagedPhotos.length}...`);
-      try {
-        await api.uploadWorkOrderPhoto(targetOsId, {
-          stage: p.stage,
-          fileName: p.fileName,
-          base64Data: p.base64Data,
-          mimeType: p.mimeType
-        });
-        successfulIds.push(p.id);
-      } catch (uploadErr: any) {
-        failedUploads.push({ photo: p, error: uploadErr.message || 'Erro no envio' });
+    try {
+      for (let i = 0; i < stagedPhotos.length; i++) {
+        const p = stagedPhotos[i];
+        setStagedUploadProgressText(`Reenviando fotografia ${i + 1} de ${stagedPhotos.length}...`);
+        try {
+          await api.uploadWorkOrderPhoto(targetOsId, {
+            stage: p.stage,
+            fileName: p.fileName,
+            base64Data: p.base64Data,
+            mimeType: p.mimeType
+          });
+          successfulIds.push(p.id);
+        } catch (uploadErr: any) {
+          failedUploads.push({ photo: p, error: uploadErr.message || 'Erro no envio' });
+        }
       }
+    } finally {
+      isRetryingPhotosRef.current = false;
+      setIsUploadingStagedPhotos(false);
+      setStagedUploadProgressText('');
     }
-
-    setIsUploadingStagedPhotos(false);
-    setStagedUploadProgressText('');
 
     if (failedUploads.length === 0) {
       setStagedPhotos([]);
       setCreatedOSPendingPhotos(null);
       setStagedPhotoUploadError(null);
+      osSubmitKeyRef.current = null;
+      await onRefreshData?.().catch(() => {});
       alert('Todas as fotografias pendentes foram enviadas com sucesso!');
       setIsModalOpen(false);
+      if (pendingSnapshot?.isNewCreation && pendingSnapshot.os) {
+        maybeAutoPrintCreatedOS(pendingSnapshot.os);
+      }
     } else {
       setStagedPhotos((prev) => prev.filter((p) => !successfulIds.includes(p.id)));
+      if (successfulIds.length > 0) {
+        void onRefreshData?.().catch(() => {});
+      }
       setStagedPhotoUploadError(`Ainda restam ${failedUploads.length} foto(s) com falha no envio: ${failedUploads[0].error}`);
     }
   };
@@ -1062,7 +1134,13 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isSubmittingOSRef.current) return;
+    if (
+      isSubmittingOSRef.current ||
+      isUploadingStagedPhotos ||
+      createdOSPendingPhotos !== null
+    ) {
+      return;
+    }
     if (!customerName || !brand || !model) {
       setOsModalError('Por favor, informe ao menos o cliente, a marca e o modelo do equipamento.');
       return;
@@ -1134,25 +1212,43 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
       }
     };
 
-    const signature = JSON.stringify({
-      id: editingOS?.id || null,
-      customerId: payload.customerId || '',
-      customerName: payload.customerName,
-      brand: payload.brand,
-      model: payload.model,
-      status: payload.status,
-      items: payload.items,
-      discount: payload.discount,
-      total: payload.total,
-      technicalReport: payload.technicalReport,
-      paymentMethod: payload.paymentMethod,
-      paymentStatus: payload.paymentStatus
-    });
-    if (!osSubmitKeyRef.current || osSubmitKeyRef.current.signature !== signature) {
-      osSubmitKeyRef.current = {
-        signature,
-        key: generateClientRequestId(editingOS ? 'os-edit' : 'os-create')
-      };
+    if (!editingOS) {
+      // Mantém a mesma chave de criação durante todo o ciclo de vida do rascunho no modal
+      if (!osSubmitKeyRef.current || osSubmitKeyRef.current.mode !== 'create') {
+        osSubmitKeyRef.current = {
+          mode: 'create',
+          osId: null,
+          key: generateClientRequestId('os-create')
+        };
+      }
+    } else {
+      const signature = JSON.stringify({
+        id: editingOS.id,
+        customerId: payload.customerId || '',
+        customerName: payload.customerName,
+        brand: payload.brand,
+        model: payload.model,
+        status: payload.status,
+        items: payload.items,
+        discount: payload.discount,
+        total: payload.total,
+        technicalReport: payload.technicalReport,
+        paymentMethod: payload.paymentMethod,
+        paymentStatus: payload.paymentStatus
+      });
+      if (
+        !osSubmitKeyRef.current ||
+        osSubmitKeyRef.current.mode !== 'edit' ||
+        osSubmitKeyRef.current.osId !== editingOS.id ||
+        osSubmitKeyRef.current.signature !== signature
+      ) {
+        osSubmitKeyRef.current = {
+          mode: 'edit',
+          osId: editingOS.id,
+          signature,
+          key: generateClientRequestId('os-edit')
+        };
+      }
     }
     payload.clientRequestId = osSubmitKeyRef.current.key;
 
@@ -1163,34 +1259,43 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
     setIsSubmittingOS(true);
     setOsModalError(null);
 
+    const hasStagedPhotos = stagedPhotos.length > 0;
+    const isNewCreation = !editingOS;
     let savedOS: WorkOrder | null = null;
     try {
-      const res = await onSaveWorkOrder(payload);
+      const res = await onSaveWorkOrder(payload, { deferAutoPrint: isNewCreation && hasStagedPhotos });
       savedOS = (res as WorkOrder) || null;
-      osSubmitKeyRef.current = null;
     } catch (saveErr: any) {
-      if (saveErr?.code === 'IDEMPOTENCY_KEY_CONFLICT') {
+      if (editingOS && saveErr?.code === 'IDEMPOTENCY_KEY_CONFLICT') {
         osSubmitKeyRef.current = null;
       }
-      const friendlyErr = formatStockApiError(
-        saveErr,
-        'Falha de comunicação com o servidor ao salvar a Ordem de Serviço.'
-      );
+      const friendlyErr =
+        !editingOS && saveErr?.code === 'IDEMPOTENCY_KEY_CONFLICT'
+          ? 'Esta Ordem de Serviço pode já ter sido registrada antes da falha de conexão. Feche e confira a listagem de OS antes de iniciar um novo cadastro.'
+          : formatStockApiError(
+              saveErr,
+              'Falha de comunicação com o servidor ao salvar a Ordem de Serviço.'
+            );
       setOsModalError(friendlyErr);
       modalBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
       isSubmittingOSRef.current = false;
       setIsSubmittingOS(false);
       return;
-    } finally {
-      isSubmittingOSRef.current = false;
-      setIsSubmittingOS(false);
     }
 
     const targetOsId = savedOS?.id || editingOS?.id;
 
-    // Se houver fotografias em estágio anexadas na abertura/edição
+    // Se houver fotografias em estágio anexadas na abertura/edição, mantém criação bloqueada até finalizar/retomar
     if (targetOsId && stagedPhotos.length > 0) {
+      const pendingMeta = {
+        id: targetOsId,
+        number: savedOS?.number ?? editingOS?.number ?? 0,
+        os: savedOS || undefined,
+        isNewCreation
+      };
+      setCreatedOSPendingPhotos(pendingMeta);
       setIsUploadingStagedPhotos(true);
+      setIsSubmittingOS(false);
       const failedUploads: { photo: StagedPhoto; error: string }[] = [];
       const successfulIds: string[] = [];
 
@@ -1223,24 +1328,36 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
         setStagedPhotos([]);
         setStagedPhotoUploadError(null);
         setCreatedOSPendingPhotos(null);
+        osSubmitKeyRef.current = null;
+        isSubmittingOSRef.current = false;
+        await onRefreshData?.().catch(() => {});
         setIsModalOpen(false);
+        if (pendingMeta.isNewCreation && pendingMeta.os) {
+          maybeAutoPrintCreatedOS(pendingMeta.os);
+        }
       } else {
         setStagedPhotos((prev) => prev.filter((p) => !successfulIds.includes(p.id)));
+        if (successfulIds.length > 0) {
+          void onRefreshData?.().catch(() => {});
+        }
         const firstErr = failedUploads[0].error;
-        const osNumText = savedOS?.number ? `#${savedOS.number}` : (editingOS?.number ? `#${editingOS.number}` : '');
-        setCreatedOSPendingPhotos(savedOS ? { id: savedOS.id, number: savedOS.number } : (editingOS ? { id: editingOS.id, number: editingOS.number } : null));
+        const osNumText = pendingMeta.number ? `#${pendingMeta.number}` : '';
         setStagedPhotoUploadError(`A Ordem de Serviço ${osNumText} foi salva com sucesso, mas falhou o envio de ${failedUploads.length} foto(s): ${firstErr}`);
+        isSubmittingOSRef.current = false;
         alert(
           `A Ordem de Serviço ${osNumText} foi salva com sucesso no sistema!\n\n` +
           `No entanto, o envio de ${failedUploads.length} fotografia(s) falhou: ${firstErr}.\n\n` +
-          `As fotos não enviadas permanecem no formulário. Você pode tentar reenviá-las agora ou gerenciá-las depois na galeria da OS.`
+          `As fotos não enviadas permanecem no formulário. Utilize "Tentar Reenviar Fotos" para retomar o envio sem duplicar a Ordem de Serviço.`
         );
         return;
       }
     } else {
+      osSubmitKeyRef.current = null;
       setStagedPhotos([]);
       setStagedPhotoUploadError(null);
       setCreatedOSPendingPhotos(null);
+      isSubmittingOSRef.current = false;
+      setIsSubmittingOS(false);
       setIsModalOpen(false);
     }
 
@@ -2904,7 +3021,9 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
               <button
                 type="button"
                 onClick={handleCloseModal}
-                className="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white transition shrink-0 ml-2"
+                disabled={isSubmittingOS || isUploadingStagedPhotos}
+                className="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white transition shrink-0 ml-2 disabled:opacity-50 disabled:cursor-not-allowed"
+                title="Fechar janela"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -3636,13 +3755,9 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                         )}
                         <button
                           type="button"
-                          onClick={() => {
-                            setStagedPhotoUploadError(null);
-                            setCreatedOSPendingPhotos(null);
-                            setStagedPhotos([]);
-                            setIsModalOpen(false);
-                          }}
-                          className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] rounded transition"
+                          onClick={handleCloseModal}
+                          disabled={isSubmittingOS || isUploadingStagedPhotos}
+                          className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] rounded transition disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           Concluir sem Fotos
                         </button>
@@ -4440,14 +4555,28 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                 <button
                   type="button"
                   onClick={handleCloseModal}
-                  disabled={isUploadingStagedPhotos}
+                  disabled={isSubmittingOS || isUploadingStagedPhotos}
                   className="w-full sm:w-auto px-4 py-2.5 sm:py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition text-center disabled:opacity-50"
                 >
-                  Cancelar
+                  {createdOSPendingPhotos ? 'Fechar sem Fotos' : 'Cancelar'}
                 </button>
+                {createdOSPendingPhotos && !isUploadingStagedPhotos && stagedPhotos.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleRetryUploadFailedPhotos}
+                    className="w-full sm:w-auto px-5 py-2.5 sm:py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold shadow-lg shadow-amber-600/20 transition text-center flex items-center justify-center gap-2"
+                  >
+                    Tentar Reenviar Fotos
+                  </button>
+                )}
                 <button
                   type="submit"
-                  disabled={isSubmittingOS || isUploadingStagedPhotos || isProcessingPhotos}
+                  disabled={
+                    isSubmittingOS ||
+                    isUploadingStagedPhotos ||
+                    isProcessingPhotos ||
+                    createdOSPendingPhotos !== null
+                  }
                   className="w-full sm:w-auto px-6 py-2.5 sm:py-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-xs font-bold shadow-lg shadow-blue-600/30 transition active:scale-[0.98] text-center flex items-center justify-center gap-2"
                 >
                   {isUploadingStagedPhotos ? (
@@ -4460,6 +4589,8 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                       <Loader2 className="w-4 h-4 animate-spin text-white" />
                       <span>{editingOS ? 'Salvando alterações...' : 'Gerando Ordem de Serviço...'}</span>
                     </>
+                  ) : createdOSPendingPhotos ? (
+                    <span>{`OS #${createdOSPendingPhotos.number || ''} Salva — Aguardando Fotos`}</span>
                   ) : editingOS ? (
                     'Salvar Alterações da OS'
                   ) : (

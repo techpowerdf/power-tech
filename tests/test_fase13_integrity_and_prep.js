@@ -458,7 +458,7 @@ async function main() {
       // Fotos de OS: upload + listagem + exclusão sob transação + OCC preservando demais coleções
       const photoOs = await apiRequest(port, 'POST', '/api/work-orders', {
         token: adminToken,
-        body: { customerId: 'cust-1', customerName: 'CLIENTE FOTO', items: [] },
+        body: { clientRequestId: 'f13-photo-os-1', customerId: 'cust-1', customerName: 'CLIENTE FOTO', items: [] },
       });
       assert.strictEqual(photoOs.status, 201);
       const photoOsId = photoOs.json.id;

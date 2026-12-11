@@ -145,79 +145,110 @@ async function runTests() {
   );
 
   // -------------------------------------------------------------
-  // TESTE 4: Proteção contra IDOR (Bloqueio de Enumeração Sequencial)
+  // TESTE 4: Proteção contra IDOR e Desativação do Acompanhamento Público
   // -------------------------------------------------------------
-  console.log('\n4. TESTE DE PREVENÇÃO CONTRA IDOR (BLOQUEIO DE ACESSO POR NÚMERO SEQUENCIAL)');
+  console.log('\n4. TESTE DE PREVENÇÃO CONTRA IDOR E DESATIVAÇÃO DO ACOMPANHAMENTO WEB');
 
   authToken = null; // desloga para testar como cliente anônimo da internet
 
-  // Tentativa de enumerar OS pelo número sequencial (ex: /track/1001)
-  const idorOS = await request(`/api/public/work-orders/track/${sampleOS.number}`);
+  // Rota /track desativada intencionalmente (retorna 404 sem vazar dados)
+  const idorOSTrack = await request(`/api/public/work-orders/track/${sampleOS.number}`);
   assert(
-    idorOS.status === 403,
-    `Tentativa de acessar OS pelo número sequencial (#${sampleOS.number}) é BLOQUEADA com 403 Forbidden`,
-    `Recebido: ${idorOS.status} - ${JSON.stringify(idorOS.data)}`
+    idorOSTrack.status === 404 &&
+      typeof idorOSTrack.data?.error === 'string' &&
+      idorOSTrack.data.error.toLowerCase().includes('desativado'),
+    `Rota /api/public/work-orders/track/${sampleOS.number} permanece desativada (404)`,
+    `Recebido: ${idorOSTrack.status} - ${JSON.stringify(idorOSTrack.data)}`
   );
-  assert(idorOS.data.code === 'TOKEN_REQUIRED', 'Erro retornado é TOKEN_REQUIRED com mensagem orientativa');
 
-  // Tentativa com números arbitrários (1000, 1001, 1002, 1003...)
+  // Enumeração sequencial em /track também bloqueada (404)
   const guessAttempts = [1000, 1001, 1002, 1003, 1004, 1005];
-  let allBlocked = true;
+  let allTrackBlocked = true;
   for (const num of guessAttempts) {
     const res = await request(`/api/public/work-orders/track/${num}`);
-    if (res.status !== 403) {
-      allBlocked = false;
+    if (res.status !== 404) {
+      allTrackBlocked = false;
     }
   }
-  assert(allBlocked, 'Enumeração sequencial cega (1000-1005) totalmente neutralizada contra raspagem de dados');
+  assert(allTrackBlocked, 'Enumeração sequencial (1000-1005) em /track permanece bloqueada (404)');
 
-  // Tentativa de enumerar Recibo de Venda pelo ID sequencial
+  // Rota oficial de impressão bloqueia estritamente enumeração por número sequencial (403 Forbidden)
+  const idorOSPrint = await request(`/api/public/work-orders/${sampleOS.number}/imprimir`);
+  assert(
+    idorOSPrint.status === 403,
+    `Tentativa de acessar impressão da OS pelo número sequencial (#${sampleOS.number}) é BLOQUEADA com 403 Forbidden`,
+    `Recebido: ${idorOSPrint.status}`
+  );
+
+  let allPrintBlocked = true;
+  for (const num of guessAttempts) {
+    const res = await request(`/api/public/work-orders/${num}/imprimir`);
+    if (res.status !== 403) {
+      allPrintBlocked = false;
+    }
+  }
+  assert(allPrintBlocked, 'Enumeração sequencial cega (1000-1005) em /imprimir totalmente neutralizada (403)');
+
+  // Tentativa de enumerar Recibo de Venda pelo ID sequencial (rota /receipt desativada -> 404; /receipt/:num/imprimir -> 403)
   const idorSale = await request(`/api/public/sales/receipt/${sampleSale.number || sampleSale.id}`);
   assert(
-    idorSale.status === 403 || idorSale.status === 404,
-    'Tentativa de acessar Recibo por ID simples sem token seguro é bloqueada (403/404)'
+    idorSale.status === 404,
+    'Rota /api/public/sales/receipt/:id permanece desativada (404)'
+  );
+  const idorSalePrint = await request(`/api/public/sales/receipt/${sampleSale.number || 1}/imprimir`);
+  assert(
+    idorSalePrint.status === 403 || idorSalePrint.status === 404,
+    'Tentativa de acessar impressão do Recibo por ID simples sem token seguro é bloqueada (403/404)'
   );
 
   // -------------------------------------------------------------
-  // TESTE 5: Acesso Público Seguro e Minimização de Dados (LGPD)
+  // TESTE 5: Comportamento Público Atual e Minimização de Dados (LGPD)
   // -------------------------------------------------------------
-  console.log('\n5. TESTE DE CONSULTA PÚBLICA SEGURA E MINIMIZAÇÃO DE DADOS (LGPD)');
+  console.log('\n5. TESTE DE ROTA PÚBLICA DESATIVADA E MINIMIZAÇÃO DE DADOS (LGPD)');
 
-  const publicOS = await request(`/api/public/work-orders/track/${sampleOS.trackingToken}`);
-  assert(publicOS.status === 200, 'Consulta pública com trackingToken aleatório autorizada com sucesso (200)');
-  assert(!!publicOS.data.workOrder, 'Resposta pública contém objeto workOrder');
-  assert(!!publicOS.data.store, 'Resposta pública contém dados institucionais da loja');
+  // Mesmo com trackingToken válido, /api/public/work-orders/track/:token permanece desativada (404)
+  const disabledTrackWithToken = await request(`/api/public/work-orders/track/${sampleOS.trackingToken}`);
+  assert(
+    disabledTrackWithToken.status === 404 && !disabledTrackWithToken.data?.workOrder,
+    'Acompanhamento web /track/:token permanece desativado (404) mesmo com token válido',
+    `Recebido: ${disabledTrackWithToken.status}`
+  );
 
-  const pubWO = publicOS.data.workOrder;
-  // Validação de dados minimizados
-  if (pubWO.customerCpfMasked) {
+  // Impressão pública via trackingToken funciona e mascara CPF / omite costPrice
+  const publicPrintHtml = await request(`/api/public/work-orders/${sampleOS.trackingToken}/imprimir`);
+  assert(
+    publicPrintHtml.status === 200 && typeof publicPrintHtml.data === 'string' && publicPrintHtml.data.includes(String(sampleOS.number)),
+    'Impressão pública da OS via trackingToken aleatório autorizada com sucesso (200)'
+  );
+  if (sampleOS.customerCpf) {
+    const rawCpf = String(sampleOS.customerCpf).trim();
     assert(
-      pubWO.customerCpfMasked.includes('*'),
-      `CPF do cliente devidamente mascarado para privacidade: ${pubWO.customerCpfMasked}`
+      !publicPrintHtml.data.includes(rawCpf),
+      'CPF completo do cliente não é exposto na via pública de impressão'
     );
   } else {
     assert(true, 'CPF do cliente não exposto publicamente');
   }
+  assert(
+    !publicPrintHtml.data.includes('costPrice'),
+    'Preço de custo dos itens NÃO é exposto na via pública de impressão'
+  );
 
-  // Verifica que preços de custo nunca vazam
-  let leakedCost = false;
-  if (Array.isArray(pubWO.items)) {
-    for (const item of pubWO.items) {
-      if (item.costPrice !== undefined) leakedCost = true;
-    }
-  }
-  assert(!leakedCost, 'Preço de custo dos itens NÃO é exposto na rota pública');
-
-  // Consulta pública de Recibo de Venda
-  const publicReceipt = await request(`/api/public/sales/receipt/${sampleSale.receiptToken}`);
-  assert(publicReceipt.status === 200, 'Consulta de recibo de venda com receiptToken autorizada com sucesso (200)');
-  assert(!!publicReceipt.data.sale, 'Resposta pública contém objeto sale formatado');
-  if (publicReceipt.data.sale.customerCpfMasked) {
-    assert(
-      publicReceipt.data.sale.customerCpfMasked.includes('*'),
-      `CPF na venda mascarado: ${publicReceipt.data.sale.customerCpfMasked}`
-    );
-  }
+  // Consulta pública de Recibo de Venda (/receipt/:token desativada -> 404; /receipt/:token/imprimir -> 200 LGPD)
+  const disabledReceiptTrack = await request(`/api/public/sales/receipt/${sampleSale.receiptToken}`);
+  assert(
+    disabledReceiptTrack.status === 404 && !disabledReceiptTrack.data?.sale,
+    'Rota /api/public/sales/receipt/:token permanece desativada (404) mesmo com token válido'
+  );
+  const publicReceiptPrint = await request(`/api/public/sales/receipt/${sampleSale.receiptToken}/imprimir`);
+  assert(
+    publicReceiptPrint.status === 200 && typeof publicReceiptPrint.data === 'string',
+    'Impressão pública de recibo de venda com receiptToken autorizada com sucesso (200)'
+  );
+  assert(
+    !publicReceiptPrint.data.includes('costPrice'),
+    'Preço de custo não é exposto na impressão pública do recibo'
+  );
 
   // -------------------------------------------------------------
   // TESTE 6: Criação de Novos Registros com Atribuição de Token
@@ -228,6 +259,7 @@ async function runTests() {
 
   // Criar nova OS
   const newOSPayload = {
+    clientRequestId: `sec-test-os-${Date.now()}`,
     customerName: 'Cliente Teste Segurança',
     customerPhone: '11999998888',
     customerCpf: '123.456.789-00',
@@ -252,19 +284,28 @@ async function runTests() {
 
   assert(createOSRes.status === 201, 'Criação de nova Ordem de Serviço bem-sucedida (201)');
   const createdOS = createOSRes.data;
+  assert(
+    createdOS.createdClientRequestId === newOSPayload.clientRequestId,
+    'Nova OS persiste createdClientRequestId recebido na criação'
+  );
   assert(typeof createdOS.number === 'number', `Nova OS gerada com numeração sequencial (#${createdOS.number})`);
   assert(
     typeof createdOS.trackingToken === 'string' && createdOS.trackingToken.length === 32,
     `Nova OS recebe automaticamente trackingToken criptográfico: ${createdOS.trackingToken}`
   );
 
-  // Testa acesso público da nova OS criada
+  // Confirma que /track permanece desativado e a impressão por token aplica mascaramento LGPD
   authToken = null;
-  const verifyNewPublicOS = await request(`/api/public/work-orders/track/${createdOS.trackingToken}`);
-  assert(verifyNewPublicOS.status === 200, 'Nova OS imediatamente rastreável pelo link seguro de WhatsApp');
+  const verifyTrackDisabled = await request(`/api/public/work-orders/track/${createdOS.trackingToken}`);
+  assert(verifyTrackDisabled.status === 404, 'Nova OS mantém acompanhamento web /track desativado (404)');
+
+  const verifyNewPrintOS = await request(`/api/public/work-orders/${createdOS.trackingToken}/imprimir`);
+  assert(verifyNewPrintOS.status === 200, 'Nova OS possui via oficial de impressão via trackingToken seguro (200)');
   assert(
-    !!verifyNewPublicOS.data.workOrder.customerCpfMasked && verifyNewPublicOS.data.workOrder.customerCpfMasked.includes('*'),
-    `CPF da nova OS devidamente mascarado no link público (${verifyNewPublicOS.data.workOrder.customerCpfMasked})`
+    typeof verifyNewPrintOS.data === 'string' &&
+      !verifyNewPrintOS.data.includes('123.456.789-00') &&
+      verifyNewPrintOS.data.includes('***.***.789-**'),
+    'CPF da nova OS devidamente mascarado na impressão oficial (***.***.789-**)'
   );
 
   // -------------------------------------------------------------

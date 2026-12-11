@@ -198,6 +198,16 @@ export function formatStockApiError(err: any, fallbackMessage = 'Não foi possí
         rawMessage ||
         'Os dados foram alterados simultaneamente em outra janela ou usuário. A tela será atualizada para evitar sobrescrita; revise e tente novamente.'
       );
+    case 'IDEMPOTENCY_KEY_REQUIRED':
+      return (
+        rawMessage ||
+        'Identificador único da operação ausente. Atualize a página e tente novamente.'
+      );
+    case 'INVALID_REQUEST_ID':
+      return (
+        rawMessage ||
+        'Identificador único da operação inválido. Atualize a página e tente novamente.'
+      );
     case 'IDEMPOTENCY_KEY_CONFLICT':
       return (
         rawMessage ||
@@ -286,11 +296,14 @@ export const api = {
     if (search) params.append('search', search);
     return fetchJson<WorkOrder[]>(`/work-orders?${params.toString()}`);
   },
-  createWorkOrder: (data: Partial<WorkOrder>, clientRequestId?: string) =>
-    fetchJson<WorkOrder>('/work-orders', {
+  createWorkOrder: (data: Partial<WorkOrder>, clientRequestId?: string) => {
+    const effectiveKey = clientRequestId || data.clientRequestId;
+    return fetchJson<WorkOrder>('/work-orders', {
       method: 'POST',
-      body: JSON.stringify(clientRequestId ? { ...data, clientRequestId } : data)
-    }),
+      headers: effectiveKey ? { 'x-idempotency-key': effectiveKey } : undefined,
+      body: JSON.stringify(effectiveKey ? { ...data, clientRequestId: effectiveKey } : data)
+    });
+  },
   updateWorkOrder: (id: string, data: Partial<WorkOrder>, clientRequestId?: string) =>
     fetchJson<WorkOrder>(`/work-orders/${id}`, {
       method: 'PUT',

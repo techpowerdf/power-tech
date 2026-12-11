@@ -2059,26 +2059,86 @@ function createWorkOrderTransactional(db, body = {}, helpers = {}) {
   const parsedCreatedMs = Date.parse(createdAt);
   const operationNowMs = Number.isFinite(parsedCreatedMs) ? parsedCreatedMs : Date.now();
 
-  const effectiveRequestId = clientRequestId ?? body.clientRequestId;
+  const effectiveRequestId =
+    clientRequestId !== undefined && clientRequestId !== null && String(clientRequestId).trim() !== ''
+      ? String(clientRequestId).trim()
+      : body?.clientRequestId !== undefined &&
+        body?.clientRequestId !== null &&
+        String(body.clientRequestId).trim() !== ''
+      ? String(body.clientRequestId).trim()
+      : undefined;
+
+  if (!effectiveRequestId) {
+    throw new StockServiceError(
+      'Identificador único da operação (clientRequestId) é obrigatório para cadastrar uma Ordem de Serviço. Atualize a página e tente novamente.',
+      'IDEMPOTENCY_KEY_REQUIRED',
+      400,
+      { operation: 'os_create' }
+    );
+  }
   const normalizedStatus = body.status || 'aberta';
+  const rawChecklist = body.checklist && typeof body.checklist === 'object' ? body.checklist : null;
   const idempotencyPayload = {
     customerId: body.customerId || null,
     customerName: normalizeUpper(body.customerName, 'CLIENTE BALCÃO'),
+    customerPhone: body.customerPhone ? String(body.customerPhone).trim() : '',
+    customerAddress: normalizeUpper(body.customerAddress),
     customerCpf: body.customerCpf ? String(body.customerCpf).trim() : '',
-    customerPhone: body.customerPhone || '',
+    customerEmail: body.customerEmail ? String(body.customerEmail).trim().toLowerCase() : '',
+    customerTradeName: normalizeUpper(body.customerTradeName),
+    customerStateRegistration: normalizeUpper(body.customerStateRegistration),
+    customerCnae: normalizeUpper(body.customerCnae),
+    customerStatus: normalizeUpper(body.customerStatus),
+    customerOpeningDate: normalizeUpper(body.customerOpeningDate),
+    customerLegalNature: normalizeUpper(body.customerLegalNature),
+    customerPartners: normalizeUpper(body.customerPartners),
+    customerCep: normalizeUpper(body.customerCep),
+    customerStreet: normalizeUpper(body.customerStreet),
+    customerNumber: normalizeUpper(body.customerNumber),
+    customerComplement: normalizeUpper(body.customerComplement),
+    customerNeighborhood: normalizeUpper(body.customerNeighborhood),
+    customerCity: normalizeUpper(body.customerCity),
+    customerState: normalizeUpper(body.customerState),
     equipmentType: body.equipmentType || 'outro',
     brand: normalizeUpper(body.brand),
     model: normalizeUpper(body.model),
     serialNumber: normalizeUpper(body.serialNumber),
+    accessories: normalizeUpper(body.accessories),
+    configuration: normalizeUpper(body.configuration),
+    reportedIssue: normalizeUpper(body.reportedIssue),
+    technicalReport: normalizeUpper(body.technicalReport),
+    additionalInfo: normalizeUpper(body.additionalInfo),
     status: normalizedStatus,
+    checklist: rawChecklist
+      ? {
+          ligando: Boolean(rawChecklist.ligando),
+          carregadorFonte: Boolean(rawChecklist.carregadorFonte),
+          caboForca: Boolean(rawChecklist.caboForca),
+          avariasVisiveis: normalizeUpper(rawChecklist.avariasVisiveis),
+          senhaAparelho:
+            rawChecklist.senhaAparelho !== undefined && rawChecklist.senhaAparelho !== null
+              ? String(rawChecklist.senhaAparelho).trim()
+              : '',
+          testadoNaEntrada: Boolean(rawChecklist.testadoNaEntrada),
+        }
+      : null,
     items: canonicalizeOsItems(body.items),
     partsTotal: Number(body.partsTotal || 0),
     servicesTotal: Number(body.servicesTotal || 0),
     discount: Number(body.discount || 0),
     total: Number(body.total || 0),
+    warrantyDays:
+      body.warrantyDays !== undefined && body.warrantyDays !== null
+        ? Number(body.warrantyDays)
+        : null,
+    entryDate: body.entryDate ? String(body.entryDate).trim() : null,
+    estimatedDeliveryDate: body.estimatedDeliveryDate ? String(body.estimatedDeliveryDate).trim() : null,
+    completionDate: body.completionDate ? String(body.completionDate).trim() : null,
+    deliveredDate: body.deliveredDate ? String(body.deliveredDate).trim() : null,
     technicianName: normalizeUpper(body.technicianName, 'TÉCNICO RESPONSÁVEL'),
     sellerId: body.sellerId || null,
-    paymentMethod: body.paymentMethod || null,
+    sellerName: body.sellerName ? normalizeUpper(body.sellerName) : null,
+    paymentMethod: body.paymentMethod ? normalizeUpper(body.paymentMethod) : null,
     paymentStatus: body.paymentStatus || 'pendente',
   };
 

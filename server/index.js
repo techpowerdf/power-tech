@@ -2577,12 +2577,13 @@ function sendStockErrorResponse(res, err) {
 }
 
 function extractClientRequestId(req) {
-  const bodyKey = req.body && req.body.clientRequestId !== undefined ? req.body.clientRequestId : undefined;
-  const headerKey = req.headers['x-idempotency-key'];
-  const raw = bodyKey !== undefined ? bodyKey : headerKey;
-  if (raw === undefined || raw === null) return undefined;
-  const trimmed = String(raw).trim();
-  return trimmed === '' ? undefined : trimmed;
+  const bodyKey = req.body && req.body.clientRequestId !== undefined && req.body.clientRequestId !== null
+    ? String(req.body.clientRequestId).trim()
+    : '';
+  const headerKey = req.headers['x-idempotency-key'] !== undefined && req.headers['x-idempotency-key'] !== null
+    ? String(req.headers['x-idempotency-key']).trim()
+    : '';
+  return bodyKey || headerKey || undefined;
 }
 
 app.get('/api/products', requireAuth, (req, res) => {

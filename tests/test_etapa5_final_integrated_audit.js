@@ -15,9 +15,13 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 
+const TEST_HOST = process.env.TEST_HOST || '127.0.0.1';
+const TEST_PORT = Number(process.env.TEST_PORT || 4567);
+const INITIAL_ADMIN_PASSWORD = process.env.INITIAL_ADMIN_PASSWORD || 'admin123';
+
 function request(options, data) {
   return new Promise((resolve, reject) => {
-    const req = http.request(options, (res) => {
+    const req = http.request({ ...options, hostname: TEST_HOST, port: TEST_PORT }, (res) => {
       let body = '';
       res.on('data', chunk => body += chunk);
       res.on('end', () => {
@@ -74,7 +78,7 @@ async function runEtapa5Audit() {
     path: '/api/auth/login',
     method: 'POST',
     headers: { 'Content-Type': 'application/json' }
-  }, { username: 'admin', password: 'admin123' });
+  }, { username: 'admin', password: INITIAL_ADMIN_PASSWORD });
 
   if (adminLogin.status !== 200 || !adminLogin.json?.token) {
     throw new Error(`Falha crítica ao autenticar admin: ${adminLogin.body}`);
@@ -225,7 +229,7 @@ async function runEtapa5Audit() {
   record('photos', 'Todas as fotos possuem URLs resolvidas e seguras', photosList.length >= 3 && photosList.every(p => p.url));
 
   // 4.3 Auditoria estrita de ausência de Base64 no banco de dados principal
-  const dbPath = path.join(__dirname, '..', 'data', 'database.json');
+  const dbPath = path.join(process.env.DATA_DIR || path.join(__dirname, '..', 'data'), 'database.json');
   const dbData = JSON.parse(fs.readFileSync(dbPath, 'utf8'));
   const osInDb = (dbData.workOrders || []).find(o => o.id === testOS.id);
   const photosJsonStr = JSON.stringify(osInDb?.photos || []);

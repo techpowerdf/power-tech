@@ -9,7 +9,7 @@ const path = require('path');
 const { getSupabaseUrl } = require('../server/supabaseService');
 const { savePhotoFile, resolvePhotoUrl, deletePhotoFile } = require('../server/photoStorageService');
 
-const BASE_URL = 'http://127.0.0.1:4567';
+const BASE_URL = process.env.TEST_BASE_URL || 'http://127.0.0.1:4567';
 
 function makeRequest(method, endpoint, body = null, token = null) {
   return new Promise((resolve, reject) => {
@@ -126,6 +126,7 @@ async function runTests() {
   // Teste 4: Criação de Ordem de Serviço com simulação do novo fluxo de abertura
   console.log('4. Testando fluxo de criação da OS com Fotografias...');
   const newOsPayload = {
+    clientRequestId: `photo-audit-os-${Date.now()}`,
     customerName: 'CLIENTE TESTE AUDITORIA FOTOS',
     customerPhone: '61988887777',
     equipmentType: 'notebook',
@@ -206,7 +207,7 @@ async function runTests() {
 
   // Limpeza: Remoção da OS de teste
   console.log('8. Limpando dados do teste de auditoria...');
-  await makeRequest('DELETE', `/api/work-orders/${createdOS.id}`, { adminPassword: 'admin' }, token);
+  await makeRequest('DELETE', `/api/work-orders/${createdOS.id}`, { adminPassword: process.env.INITIAL_ADMIN_PASSWORD || 'admin123' }, token);
   console.log('   ✓ Limpeza concluída.\n');
 
   console.log('================================================================');

@@ -354,7 +354,10 @@ export const App: React.FC = () => {
   }, [printModalData]);
 
   // Handlers para OS
-  const handleSaveWorkOrder = async (osData: Partial<WorkOrder>): Promise<WorkOrder | void> => {
+  const handleSaveWorkOrder = async (
+    osData: Partial<WorkOrder>,
+    options?: { deferAutoPrint?: boolean }
+  ): Promise<WorkOrder | void> => {
     try {
       let result: WorkOrder | undefined;
       if (osData.id) {
@@ -362,14 +365,14 @@ export const App: React.FC = () => {
       } else {
         const created = await api.createWorkOrder(osData, osData.clientRequestId);
         result = created;
-        if (storeSettings?.autoPrintAfterSave) {
+        if (storeSettings?.autoPrintAfterSave && !options?.deferAutoPrint) {
           setPrintModalData({ type: 'os', data: created });
         }
       }
       await loadAllData();
       return result;
     } catch (err: any) {
-      if (err?.code === 'OCC_CONFLICT') {
+      if (err?.code === 'OCC_CONFLICT' || err?.code === 'IDEMPOTENCY_KEY_CONFLICT') {
         await loadAllData().catch(() => {});
       }
       throw err;
@@ -381,7 +384,7 @@ export const App: React.FC = () => {
       await api.deleteWorkOrder(id, adminPassword);
       await loadAllData();
     } catch (err: any) {
-      if (err?.code === 'OCC_CONFLICT') {
+      if (err?.code === 'OCC_CONFLICT' || err?.code === 'IDEMPOTENCY_KEY_CONFLICT') {
         await loadAllData().catch(() => {});
       }
       throw err;
@@ -531,7 +534,7 @@ export const App: React.FC = () => {
       await api.updateSaleSeller(saleId, sellerId, sellerName, clientRequestId);
       await loadAllData();
     } catch (err: any) {
-      if (err?.code === 'OCC_CONFLICT') {
+      if (err?.code === 'OCC_CONFLICT' || err?.code === 'IDEMPOTENCY_KEY_CONFLICT') {
         await loadAllData().catch(() => {});
       }
       throw err;

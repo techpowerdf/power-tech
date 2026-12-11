@@ -521,6 +521,7 @@ async function main() {
       const failRes = await apiRequest(port, 'POST', '/api/work-orders', {
         token: adminToken,
         body: {
+          clientRequestId: 'os-fail-stock-001',
           customerName: 'NOVO CLIENTE QUE NAO DEVE SER SALVO',
           customerPhone: '61988887777',
           customerCpf: '52998224725',
@@ -548,6 +549,7 @@ async function main() {
       const failInactive = await apiRequest(port, 'POST', '/api/work-orders', {
         token: adminToken,
         body: {
+          clientRequestId: 'os-fail-inactive-001',
           customerId: 'cust-1',
           customerName: 'CLIENTE BASE TESTE',
           items: [
@@ -678,6 +680,7 @@ async function main() {
       const createDelOs = await apiRequest(port, 'POST', '/api/work-orders', {
         token: adminToken,
         body: {
+          clientRequestId: 'os-create-for-del-001',
           customerId: 'cust-1',
           customerName: 'CLIENTE BASE TESTE',
           items: [{ id: 'del-it', type: 'peca', productId: 'prod-ssd', description: 'SSD', quantity: 2, unitPrice: 350, total: 700 }],
@@ -890,6 +893,7 @@ async function main() {
             const txRes = stockService.createWorkOrderTransactional(
               txGetDb(),
               {
+                clientRequestId: 'os-occ-temp-001',
                 customerName: 'CLIENTE OCC',
                 items: [{ type: 'peca', productId: 'prod-ssd', description: 'SSD', quantity: 2, unitPrice: 350, total: 700 }],
               },
@@ -907,13 +911,13 @@ async function main() {
       // Também valida detecção de OCC via saveDatabase após gravação real avançar a versão
       const winRes = await apiRequest(port, 'POST', '/api/work-orders', {
         token: adminToken,
-        body: { customerId: 'cust-1', customerName: 'CLIENTE BASE TESTE', items: [] },
+        body: { clientRequestId: 'os-occ-win-001', customerId: 'cust-1', customerName: 'CLIENTE BASE TESTE', items: [] },
       });
       assert.strictEqual(winRes.status, 201);
 
       const staleValidAttempt = stockService.createWorkOrderTransactional(
         staleSnapshot,
-        { customerId: 'cust-1', items: [] },
+        { clientRequestId: 'os-occ-stale-001', customerId: 'cust-1', items: [] },
         { user: { id: 'usr-admin', name: 'Admin' } }
       );
       await assert.rejects(
@@ -1141,6 +1145,7 @@ async function main() {
       const targetOsRes = await apiRequest(port, 'POST', '/api/work-orders', {
         token: adminToken,
         body: {
+          clientRequestId: 'os-dur-srv-create-001',
           customerId: 'cust-1',
           customerName: 'CLIENTE BASE TESTE',
           items: [],
@@ -1196,6 +1201,7 @@ async function main() {
       const osRes = await apiRequest(port, 'POST', '/api/work-orders', {
         token: adminToken,
         body: {
+          clientRequestId: 'os-occ-cache-inval-001',
           customerId: 'cust-1',
           customerName: 'CLIENTE BASE TESTE',
           technicalReport: 'ESTADO INICIAL',
