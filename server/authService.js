@@ -1,4 +1,8 @@
-require('dotenv').config();
+const explicitDotenvPath =
+  typeof process.env.DOTENV_CONFIG_PATH === 'string'
+    ? process.env.DOTENV_CONFIG_PATH.trim()
+    : '';
+require('dotenv').config(explicitDotenvPath ? { path: explicitDotenvPath } : undefined);
 const crypto = require('crypto');
 const { getDatabase, saveDatabase } = require('./db');
 

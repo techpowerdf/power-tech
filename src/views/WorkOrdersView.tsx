@@ -54,7 +54,7 @@ import { SendWorkOrderReviewModal } from '../components/SendWorkOrderReviewModal
 import { CustomerHistoryModal } from '../components/CustomerHistoryModal';
 import { AdminPasswordModal, useAdminPasswordModal } from '../components/AdminPasswordModal';
 import { WorkOrderPhotosGallery } from '../components/WorkOrderPhotosGallery';
-import { api } from '../services/api';
+import { api, generateClientRequestId, formatStockApiError } from '../services/api';
 import {
   UNASSIGNED_SELLER_KEY,
   getLocalDateStr,
@@ -87,11 +87,13 @@ interface WorkOrdersViewProps {
   sellers?: Seller[];
   storeSettings?: StoreSettings;
   canDelete?: boolean;
+  canManageInventory?: boolean;
   onSaveWorkOrder: (os: Partial<WorkOrder>) => Promise<WorkOrder | void>;
   onDeleteWorkOrder: (id: string, adminPassword?: string) => Promise<void>;
+  onRefreshData?: () => Promise<void>;
   onPrintWorkOrder: (os: WorkOrder, copiesMode?: 'inteira' | 'ambas' | 'cliente') => void;
-  onSaveProduct?: (product: Partial<Product>) => Promise<void>;
-  onSaveService?: (service: Partial<ServiceItem>) => Promise<void>;
+  onSaveProduct?: (product: Partial<Product>) => Promise<Product | void>;
+  onSaveService?: (service: Partial<ServiceItem>) => Promise<ServiceItem | void>;
   openCreateModalTrigger?: number;
   initialCustomer?: Customer | null;
   onClearInitialCustomer?: () => void;
@@ -122,8 +124,10 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
   sellers = [],
   storeSettings,
   canDelete = true,
+  canManageInventory = true,
   onSaveWorkOrder,
   onDeleteWorkOrder,
+  onRefreshData,
   onPrintWorkOrder,
   onSaveProduct,
   onSaveService,
@@ -153,6 +157,19 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
   const [stagedUploadProgressText, setStagedUploadProgressText] = useState<string>('');
   const [stagedPhotoUploadError, setStagedPhotoUploadError] = useState<string | null>(null);
   const [createdOSPendingPhotos, setCreatedOSPendingPhotos] = useState<{ id: string; number: number } | null>(null);
+  const [isSubmittingOS, setIsSubmittingOS] = useState<boolean>(false);
+  const [osModalError, setOsModalError] = useState<string | null>(null);
+  const [actionFeedbackError, setActionFeedbackError] = useState<string | null>(null);
+  const [updatingStatusOsId, setUpdatingStatusOsId] = useState<string | null>(null);
+  const isSubmittingOSRef = React.useRef<boolean>(false);
+  const updatingStatusRef = React.useRef<string | null>(null);
+  const osSubmitKeyRef = React.useRef<{ signature: string; key: string } | null>(null);
+  const modalBodyRef = React.useRef<HTMLFormElement>(null);
+
+  const physicalActiveProducts = useMemo(
+    () => products.filter((p) => p && p.isActive !== false && p.category !== 'mao_de_obra'),
+    [products]
+  );
 
   // Inputs nativos de câmera e galeria do formulário de OS
   const formCameraInputRef = React.useRef<HTMLInputElement>(null);
@@ -232,7 +249,9 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
   const [customItemQuantity, setCustomItemQuantity] = useState<number>(1);
   const [customItemCategory, setCustomItemCategory] = useState<'servico' | 'peca'>('servico');
   const [customItemWarrantyDays, setCustomItemWarrantyDays] = useState<number>(90);
+  const [customItemInitialStock, setCustomItemInitialStock] = useState<number>(0);
   const [customItemSaveToSystem, setCustomItemSaveToSystem] = useState<boolean>(false);
+  const [isAddingCustomItem, setIsAddingCustomItem] = useState<boolean>(false);
   const [registeringItemIdx, setRegisteringItemIdx] = useState<number | null>(null);
 
   // Consulta automática de CNPJ
@@ -378,6 +397,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
     setCustomItemQuantity(1);
     setCustomItemCategory('servico');
     setCustomItemWarrantyDays(90);
+    setCustomItemInitialStock(0);
     setCustomItemSaveToSystem(false);
     setStagedPhotos([]);
     setIsProcessingPhotos(false);
@@ -386,6 +406,8 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
     setStagedUploadProgressText('');
     setStagedPhotoUploadError(null);
     setCreatedOSPendingPhotos(null);
+    setOsModalError(null);
+    osSubmitKeyRef.current = null;
     setIsModalOpen(true);
   };
 
@@ -532,6 +554,10 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
     setStagedUploadProgressText('');
     setStagedPhotoUploadError(null);
     setCreatedOSPendingPhotos(null);
+    setCustomItemInitialStock(0);
+    setCustomItemSaveToSystem(false);
+    setOsModalError(null);
+    osSubmitKeyRef.current = null;
     setIsModalOpen(true);
   };
 
@@ -740,7 +766,10 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
     }
   };
 
-  const handleAddItem = () => {
+  const handleAddItem = async () => {
+    if (isAddingCustomItem) return;
+    setOsModalError(null);
+
     if (selectedItemType === 'servico' && selectedServiceId) {
       const s = services.find((srv) => srv.id === selectedServiceId);
       if (s) {
@@ -774,12 +803,35 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
     } else if (selectedItemType === 'peca' && selectedProductId) {
       const p = products.find((prod) => prod.id === selectedProductId);
       if (p) {
-        const qty = Math.max(1, parseInt(String(itemQuantity)) || 1);
-        if (p.stock < qty) {
-          if (!confirm(`Atenção: Estoque atual (${p.stock}) é menor que a quantidade solicitada (${qty}). Deseja adicionar mesmo assim?`)) {
-            return;
-          }
+        if (p.isActive === false) {
+          setOsModalError(`O produto "${p.name}" está inativo e não pode ser utilizado em novas baixas.`);
+          return;
         }
+        if (p.category === 'mao_de_obra') {
+          setOsModalError(`"${p.name}" pertence à categoria Mão de Obra e deve ser adicionado como serviço.`);
+          return;
+        }
+
+        const qty = Math.max(1, parseInt(String(itemQuantity)) || 1);
+        const alreadyFormQty = items
+          .filter((it) => it.type === 'peca' && it.productId === p.id)
+          .reduce((acc, it) => acc + (Number(it.quantity) || 0), 0);
+        const previouslyConsumedQty =
+          editingOS && editingOS.status !== 'cancelada'
+            ? (editingOS.items || [])
+                .filter((it) => it.type === 'peca' && it.productId === p.id && !it.isCustom)
+                .reduce((acc, it) => acc + (Number(it.quantity) || 0), 0)
+            : 0;
+        const additionalNeeded = Math.max(0, alreadyFormQty + qty - previouslyConsumedQty);
+        const availableStock = Number(p.stock ?? 0);
+
+        if (additionalNeeded > availableStock) {
+          setOsModalError(
+            `Saldo insuficiente em estoque para "${p.name}". Disponível: ${availableStock} ${p.unit || 'UN'}, acréscimo necessário: ${additionalNeeded}.`
+          );
+          return;
+        }
+
         const rawPrice = String(itemUnitPrice).trim();
         const parsedPrice = rawPrice ? parseFloat(rawPrice.replace(',', '.')) : p.sellingPrice;
         const unitPrice = isNaN(parsedPrice) || parsedPrice < 0 ? Number(p.sellingPrice || 0) : parsedPrice;
@@ -809,63 +861,92 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
     } else if (selectedItemType === 'avulso') {
       const desc = customItemDescription.trim();
       if (!desc) {
-        alert('Por favor, informe a descrição do item avulso.');
+        setOsModalError('Por favor, informe a descrição do item avulso.');
         return;
       }
       const price = parseFloat(String(customItemPrice).replace(',', '.')) || 0;
       if (price <= 0) {
-        alert('Por favor, informe um valor válido para o item avulso.');
+        setOsModalError('Por favor, informe um valor válido para o item avulso.');
         return;
       }
       const costPrice = Math.max(0, parseFloat(String(customItemCostPrice).replace(',', '.')) || 0);
       const qty = Math.max(1, parseInt(String(customItemQuantity)) || 1);
       const itemTotal = qty * price;
 
+      let registeredProductId: string | undefined;
+      let registeredServiceId: string | undefined;
+
       if (customItemSaveToSystem) {
-        (async () => {
-          try {
-            if (customItemCategory === 'peca') {
-              const code = `PEC-${Date.now().toString().slice(-4)}`;
-              const newProd: Partial<Product> = {
-                code,
-                name: desc.toUpperCase(),
-                category: 'pecas',
-                brand: 'GENÉRICO',
-                costPrice,
-                sellingPrice: price,
-                stock: 0,
-                minStock: 1,
-                unit: 'UN',
-                warrantyDays: Number(customItemWarrantyDays),
-                isActive: true
-              };
-              if (onSaveProduct) {
-                await onSaveProduct(newProd);
-              } else {
-                await api.createProduct(newProd);
-              }
-            } else {
-              const code = `SRV-${Date.now().toString().slice(-4)}`;
-              const newSrv: Partial<ServiceItem> = {
-                code,
-                name: desc.toUpperCase(),
-                category: 'outro',
-                costPrice,
-                price,
-                estimatedHours: 1,
-                defaultWarrantyDays: Number(customItemWarrantyDays),
-                description: desc.toUpperCase()
-              };
-              if (onSaveService) {
-                await onSaveService(newSrv);
-              } else {
-                await api.createService(newSrv);
-              }
-            }
-          } catch (e: any) {
-            console.error('Erro ao cadastrar item no sistema:', e);
+        if (customItemCategory === 'peca') {
+          if (!canManageInventory) {
+            setOsModalError('Você não possui permissão de Estoque para cadastrar produtos permanentes.');
+            return;
           }
-        })();
+          const initialStock = Math.max(0, Number(customItemInitialStock) || 0);
+          if (initialStock < qty) {
+            setOsModalError(
+              `Para cadastrar "${desc.toUpperCase()}" como peça permanente e consumi-la nesta OS (${qty} un.), informe Estoque Inicial maior ou igual a ${qty} ou desmarque o cadastro permanente para lançar apenas como item avulso.`
+            );
+            return;
+          }
+          setIsAddingCustomItem(true);
+          try {
+            const newProd: Partial<Product> = {
+              code: `PEC-${Date.now().toString().slice(-4)}`,
+              name: desc.toUpperCase(),
+              category: 'pecas',
+              brand: 'GENÉRICO',
+              costPrice,
+              sellingPrice: price,
+              stock: initialStock,
+              minStock: 1,
+              unit: 'UN',
+              warrantyDays: Number(customItemWarrantyDays),
+              isActive: true,
+              clientRequestId: generateClientRequestId('prod-os-quick')
+            };
+            const savedProd = onSaveProduct ? await onSaveProduct(newProd) : await api.createProduct(newProd);
+            if (!savedProd || !savedProd.id) {
+              throw new Error('O cadastro do produto não retornou um identificador válido.');
+            }
+            registeredProductId = savedProd.id;
+          } catch (e: any) {
+            setOsModalError(
+              `Erro ao cadastrar produto permanente: ${formatStockApiError(e)} O item permaneceu no formulário sem vínculo permanente.`
+            );
+            setIsAddingCustomItem(false);
+            return;
+          } finally {
+            setIsAddingCustomItem(false);
+          }
+        } else {
+          setIsAddingCustomItem(true);
+          try {
+            const newSrv: Partial<ServiceItem> = {
+              code: `SRV-${Date.now().toString().slice(-4)}`,
+              name: desc.toUpperCase(),
+              category: 'outro',
+              costPrice,
+              price,
+              estimatedHours: 1,
+              defaultWarrantyDays: Number(customItemWarrantyDays),
+              description: desc.toUpperCase()
+            };
+            const savedSrv = onSaveService ? await onSaveService(newSrv) : await api.createService(newSrv);
+            if (!savedSrv || !savedSrv.id) {
+              throw new Error('O cadastro do serviço não retornou um identificador válido.');
+            }
+            registeredServiceId = savedSrv.id;
+          } catch (e: any) {
+            setOsModalError(
+              `Erro ao cadastrar serviço no catálogo: ${formatStockApiError(e)} O item não foi convertido em serviço permanente.`
+            );
+            setIsAddingCustomItem(false);
+            return;
+          } finally {
+            setIsAddingCustomItem(false);
+          }
+        }
       }
 
       const nextItems = [
@@ -873,13 +954,15 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
         {
           id: `item-avulso-${Date.now()}`,
           type: customItemCategory,
-          description: `${desc.toUpperCase()} (AVULSO)`,
+          description: registeredProductId || registeredServiceId ? desc.toUpperCase() : `${desc.toUpperCase()} (AVULSO)`,
           quantity: qty,
           unitPrice: price,
           costPrice: costPrice,
           warrantyDays: Number(customItemWarrantyDays),
           total: itemTotal,
-          isCustom: true
+          ...(registeredProductId ? { productId: registeredProductId, isCustom: false } : {}),
+          ...(registeredServiceId ? { serviceId: registeredServiceId, isCustom: false } : {}),
+          ...(!registeredProductId && !registeredServiceId ? { isCustom: true } : {})
         }
       ];
       setItems(nextItems);
@@ -889,20 +972,27 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
       setCustomItemCostPrice('');
       setCustomItemQuantity(1);
       setCustomItemWarrantyDays(90);
+      setCustomItemInitialStock(0);
       setCustomItemSaveToSystem(false);
     }
   };
 
   const handleRegisterItemInSystem = async (index: number) => {
     const item = items[index];
-    if (!item) return;
+    if (!item || registeringItemIdx !== null) return;
 
     const cleanName = item.description.replace(/\(AVULSO\)/gi, '').trim().toUpperCase();
     const isPeca = item.type === 'peca';
+    if (isPeca && !canManageInventory) {
+      setOsModalError('Você não possui permissão de Estoque para cadastrar peças permanentes.');
+      return;
+    }
+
     const confirmMsg = `Deseja cadastrar "${cleanName}" permanentemente no sistema como ${isPeca ? 'Produto/Peça no Estoque' : 'Mão de Obra / Serviço'}?`;
     if (!window.confirm(confirmMsg)) return;
 
     setRegisteringItemIdx(index);
+    setOsModalError(null);
     try {
       if (isPeca) {
         const code = `PEC-${Date.now().toString().slice(-4)}`;
@@ -917,16 +1007,14 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
           minStock: 1,
           unit: 'UN',
           warrantyDays: item.warrantyDays !== undefined ? item.warrantyDays : 90,
-          isActive: true
+          isActive: true,
+          clientRequestId: generateClientRequestId('prod-promote')
         };
-        let createdId: string | undefined;
-        if (onSaveProduct) {
-          await onSaveProduct(newProdData);
-        } else {
-          const res = await api.createProduct(newProdData);
-          createdId = res.id;
+        const saved = onSaveProduct ? await onSaveProduct(newProdData) : await api.createProduct(newProdData);
+        if (!saved || !saved.id) {
+          throw new Error('O cadastro do produto não retornou um identificador válido.');
         }
-        setItems(items.map((it, i) => i === index ? { ...it, productId: createdId || `prod-${Date.now()}`, isCustom: false } : it));
+        setItems(items.map((it, i) => (i === index ? { ...it, productId: saved.id, isCustom: false } : it)));
       } else {
         const code = `SRV-${Date.now().toString().slice(-4)}`;
         const newSrvData: Partial<ServiceItem> = {
@@ -939,18 +1027,16 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
           defaultWarrantyDays: item.warrantyDays !== undefined ? item.warrantyDays : 90,
           description: cleanName
         };
-        let createdId: string | undefined;
-        if (onSaveService) {
-          await onSaveService(newSrvData);
-        } else {
-          const res = await api.createService(newSrvData);
-          createdId = res.id;
+        const saved = onSaveService ? await onSaveService(newSrvData) : await api.createService(newSrvData);
+        if (!saved || !saved.id) {
+          throw new Error('O cadastro do serviço não retornou um identificador válido.');
         }
-        setItems(items.map((it, i) => i === index ? { ...it, serviceId: createdId || `serv-${Date.now()}`, isCustom: false } : it));
+        setItems(items.map((it, i) => (i === index ? { ...it, serviceId: saved.id, isCustom: false } : it)));
       }
       alert(`"${cleanName}" foi cadastrado com sucesso no catálogo do sistema!`);
     } catch (err: any) {
-      alert(`Erro ao cadastrar item no sistema: ${err.message}`);
+      const msg = formatStockApiError(err, 'Erro ao cadastrar item no sistema.');
+      setOsModalError(`Falha ao cadastrar "${cleanName}" no sistema: ${msg} O item permaneceu como avulso.`);
     } finally {
       setRegisteringItemIdx(null);
     }
@@ -976,8 +1062,9 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmittingOSRef.current) return;
     if (!customerName || !brand || !model) {
-      alert('Por favor, informe ao menos o cliente, a marca e o modelo do equipamento.');
+      setOsModalError('Por favor, informe ao menos o cliente, a marca e o modelo do equipamento.');
       return;
     }
 
@@ -1047,16 +1134,56 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
       }
     };
 
+    const signature = JSON.stringify({
+      id: editingOS?.id || null,
+      customerId: payload.customerId || '',
+      customerName: payload.customerName,
+      brand: payload.brand,
+      model: payload.model,
+      status: payload.status,
+      items: payload.items,
+      discount: payload.discount,
+      total: payload.total,
+      technicalReport: payload.technicalReport,
+      paymentMethod: payload.paymentMethod,
+      paymentStatus: payload.paymentStatus
+    });
+    if (!osSubmitKeyRef.current || osSubmitKeyRef.current.signature !== signature) {
+      osSubmitKeyRef.current = {
+        signature,
+        key: generateClientRequestId(editingOS ? 'os-edit' : 'os-create')
+      };
+    }
+    payload.clientRequestId = osSubmitKeyRef.current.key;
+
     const isNowReady = payload.status === 'concluida' && (!editingOS || editingOS.status !== 'concluida');
     const isNowDelivered = payload.status === 'entregue' && (!editingOS || editingOS.status !== 'entregue');
+
+    isSubmittingOSRef.current = true;
+    setIsSubmittingOS(true);
+    setOsModalError(null);
 
     let savedOS: WorkOrder | null = null;
     try {
       const res = await onSaveWorkOrder(payload);
       savedOS = (res as WorkOrder) || null;
+      osSubmitKeyRef.current = null;
     } catch (saveErr: any) {
-      alert(`Erro ao salvar a Ordem de Serviço: ${saveErr.message || 'Falha de comunicação com o servidor'}`);
+      if (saveErr?.code === 'IDEMPOTENCY_KEY_CONFLICT') {
+        osSubmitKeyRef.current = null;
+      }
+      const friendlyErr = formatStockApiError(
+        saveErr,
+        'Falha de comunicação com o servidor ao salvar a Ordem de Serviço.'
+      );
+      setOsModalError(friendlyErr);
+      modalBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+      isSubmittingOSRef.current = false;
+      setIsSubmittingOS(false);
       return;
+    } finally {
+      isSubmittingOSRef.current = false;
+      setIsSubmittingOS(false);
     }
 
     const targetOsId = savedOS?.id || editingOS?.id;
@@ -1140,25 +1267,42 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
   };
 
   const handleQuickStatusChange = async (os: WorkOrder, newStatus: WorkOrderStatus) => {
+    if (updatingStatusRef.current === os.id || newStatus === os.status) return;
     const isDelivered = newStatus === 'entregue';
     const nowIso = new Date().toISOString();
-    await onSaveWorkOrder({
-      id: os.id,
-      status: newStatus,
-      ...(isDelivered ? { deliveredDate: os.deliveredDate || nowIso } : {}),
-      statusDates: {
-        ...(os.statusDates || {}),
-        [newStatus]: nowIso
-      }
-    });
+    const statusRequestId = generateClientRequestId('os-status');
 
-    // Se o status foi alterado na tabela rápida para "concluida" (pronta retirada), abre modal de envio do WhatsApp com PDF
+    updatingStatusRef.current = os.id;
+    setUpdatingStatusOsId(os.id);
+    setActionFeedbackError(null);
+
+    try {
+      await onSaveWorkOrder({
+        id: os.id,
+        status: newStatus,
+        ...(isDelivered ? { deliveredDate: os.deliveredDate || nowIso } : {}),
+        statusDates: {
+          ...(os.statusDates || {}),
+          [newStatus]: nowIso
+        },
+        clientRequestId: statusRequestId
+      });
+    } catch (err: any) {
+      setActionFeedbackError(
+        `OS #${os.number}: ${formatStockApiError(err, 'Não foi possível atualizar o status da Ordem de Serviço.')}`
+      );
+      return;
+    } finally {
+      updatingStatusRef.current = null;
+      setUpdatingStatusOsId(null);
+    }
+
+    // Dispara notificações apenas após persistência confirmada no backend
     const shouldNoticeReadyQuick = storeSettings?.osReadyMessageEnabled ?? true;
     if (newStatus === 'concluida' && os.status !== 'concluida' && shouldNoticeReadyQuick) {
       setWhatsAppModalOS({ ...os, status: 'concluida' });
     }
 
-    // Se o status foi alterado para "entregue" e o envio automático de mensagem ou PDF estiver ativado nas configurações
     const shouldAutoDeliverQuick = storeSettings?.osAutoSendPdfWhatsApp ?? storeSettings?.autoSendPdfWhatsApp ?? storeSettings?.osDeliveredMessageEnabled ?? true;
     if (isDelivered && os.status !== 'entregue' && shouldAutoDeliverQuick) {
       const custObj = customers?.find((c) => c.id === os.customerId);
@@ -1468,6 +1612,23 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
       {/* ABA 1: PAINEL DE ORDENS DE SERVIÇO */}
       {activeMainTab === 'ordens' && (
         <div className="space-y-4">
+          {actionFeedbackError && (
+            <div className="p-3.5 rounded-xl bg-rose-950 border border-rose-500 text-rose-100 text-xs font-medium flex items-start justify-between gap-3 shadow-lg">
+              <div className="flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                <span>{actionFeedbackError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActionFeedbackError(null)}
+                className="text-rose-200 hover:text-white shrink-0"
+                title="Fechar aviso"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
           {/* 5 Indicadores Operacionais Compactos (sem dados financeiros) */}
           <WorkOrdersSummaryCards
             workOrders={workOrders}
@@ -1678,10 +1839,11 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                         <td className="py-3 px-3 whitespace-nowrap align-top">
                           <select
                             value={os.status}
+                            disabled={updatingStatusOsId === os.id}
                             onChange={(e) =>
                               handleQuickStatusChange(os, e.target.value as WorkOrderStatus)
                             }
-                            className={`text-[11px] font-bold rounded-lg px-2 py-1 bg-slate-950 border focus:outline-none cursor-pointer ${
+                            className={`text-[11px] font-bold rounded-lg px-2 py-1 bg-slate-950 border focus:outline-none cursor-pointer disabled:opacity-50 ${
                               os.status === 'concluida'
                                 ? 'border-emerald-500/50 text-emerald-400'
                                 : isDimmedOSStatus(os.status)
@@ -1796,8 +1958,9 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                       <div className="shrink-0">
                         <select
                           value={os.status}
+                          disabled={updatingStatusOsId === os.id}
                           onChange={(e) => handleQuickStatusChange(os, e.target.value as WorkOrderStatus)}
-                          className={`text-[11px] font-bold rounded-lg px-2 py-1 bg-slate-950 border focus:outline-none cursor-pointer ${
+                          className={`text-[11px] font-bold rounded-lg px-2 py-1 bg-slate-950 border focus:outline-none cursor-pointer disabled:opacity-50 ${
                             os.status === 'concluida'
                               ? 'border-emerald-500/50 text-emerald-400'
                               : isDimmedOSStatus(os.status)
@@ -2749,6 +2912,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
 
             {/* Modal Body Form */}
             <form
+              ref={modalBodyRef}
               onSubmit={handleSubmit}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && (e.target as HTMLElement).tagName !== 'TEXTAREA') {
@@ -2758,6 +2922,22 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
               autoComplete="off"
               className="flex-1 overflow-y-auto p-3 sm:p-6 space-y-4 sm:space-y-6"
             >
+              {osModalError && (
+                <div className="p-3.5 rounded-xl bg-rose-950 border border-rose-500 text-rose-100 text-xs font-medium flex items-start justify-between gap-3 shadow-lg">
+                  <div className="flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                    <span>{osModalError}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setOsModalError(null)}
+                    className="text-rose-200 hover:text-white shrink-0"
+                    title="Fechar erro"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
               {/* Cliente */}
               <div className="bg-slate-950/60 p-4 rounded-xl border border-slate-800/80 space-y-4">
                 <div className="flex items-center justify-between border-b border-slate-800/80 pb-2">
@@ -3605,14 +3785,30 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                   </div>
                   <div className="flex items-center gap-2">
                     <span className="text-xs text-slate-400">
-                      Peças: <strong>R$ {partsTotal.toFixed(2)}</strong> | Mão de Obra:{' '}
-                      <strong>R$ {servicesTotal.toFixed(2)}</strong>
+                      Peças: <strong>{hideRevenue ? 'R$ •••••' : `R$ ${partsTotal.toFixed(2)}`}</strong> | Mão de Obra:{' '}
+                      <strong>{hideRevenue ? 'R$ •••••' : `R$ ${servicesTotal.toFixed(2)}`}</strong>
                     </span>
                   </div>
                 </div>
 
                 {/* Seletor rápido de itens com opção de alterar valor */}
                 <div className="space-y-3 bg-slate-950/50 p-3 rounded-xl border border-slate-800">
+                  {osModalError && (
+                    <div className="p-2.5 rounded-lg bg-rose-950 border border-rose-500 text-rose-100 text-xs font-medium flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                        <span>{osModalError}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setOsModalError(null)}
+                        className="text-rose-200 hover:text-white shrink-0"
+                        title="Fechar aviso"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
                   {/* Linha 1 (Superior): Tipo e Seleção do Serviço / Peça */}
                   <div className="flex flex-col sm:flex-row gap-2">
                     <div className="w-full sm:w-48 shrink-0">
@@ -3643,7 +3839,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                           <option value="">Selecione o serviço da tabela...</option>
                           {services.map((s) => (
                             <option key={s.id} value={s.id}>
-                              {s.name} (Padrão: R$ {Number(s.price).toFixed(2)} • {formatWarrantyShort(s.defaultWarrantyDays)})
+                              {s.name} ({hideRevenue ? 'R$ •••••' : `Padrão: R$ ${Number(s.price).toFixed(2)}`} • {formatWarrantyShort(s.defaultWarrantyDays)})
                             </option>
                           ))}
                         </select>
@@ -3661,9 +3857,9 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                           className="w-full bg-slate-900 border border-slate-700 focus:border-amber-500 rounded-lg px-3 py-2 text-xs text-white"
                         >
                           <option value="">Selecione a peça do estoque (saldo disponível)...</option>
-                          {products.map((p) => (
-                            <option key={p.id} value={p.id} disabled={p.stock <= 0}>
-                              {p.name} (Estoque: {p.stock}) - R$ {Number(p.sellingPrice).toFixed(2)} • {formatWarrantyShort(p.warrantyDays)}
+                          {physicalActiveProducts.map((p) => (
+                            <option key={p.id} value={p.id} disabled={Number(p.stock ?? 0) <= 0}>
+                              {p.name} (Estoque: {p.stock}{Number(p.stock ?? 0) <= 0 ? ' - Sem saldo' : ''}) - {hideRevenue ? 'R$ •••••' : `R$ ${Number(p.sellingPrice).toFixed(2)}`} • {formatWarrantyShort(p.warrantyDays)}
                             </option>
                           ))}
                         </select>
@@ -3743,37 +3939,43 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                         <label className="text-[10px] text-slate-400 font-bold uppercase block mb-1">
                           Valor Unitário (R$):
                         </label>
-                        <div className="relative flex items-center">
-                          <span className="absolute left-2.5 text-[11px] text-slate-400 font-bold">R$</span>
-                          <input
-                            type="number"
-                            step="any"
-                            min="0"
-                            placeholder="0,00"
-                            value={selectedItemType === 'avulso' ? customItemPrice : itemUnitPrice}
-                            onChange={(e) => {
-                              if (selectedItemType === 'avulso') {
-                                setCustomItemPrice(e.target.value);
-                              } else {
-                                setItemUnitPrice(e.target.value);
-                              }
-                            }}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') {
-                                e.preventDefault();
-                                handleAddItem();
-                              }
-                            }}
-                            className={`w-36 bg-slate-900 border border-slate-700 rounded-lg pl-8 pr-2.5 py-2 text-xs text-white font-bold text-right font-mono focus:outline-none ${
-                              selectedItemType === 'peca'
-                                ? 'focus:border-amber-500'
-                                : selectedItemType === 'avulso'
-                                ? 'focus:border-purple-500'
-                                : 'focus:border-blue-500'
-                            }`}
-                            title="Valor unitário (padrão cadastrado carregado, você pode alterar livremente)"
-                          />
-                        </div>
+                        {hideRevenue ? (
+                          <div className="w-36 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-slate-400 font-bold text-right font-mono">
+                            R$ •••••
+                          </div>
+                        ) : (
+                          <div className="relative flex items-center">
+                            <span className="absolute left-2.5 text-[11px] text-slate-400 font-bold">R$</span>
+                            <input
+                              type="number"
+                              step="any"
+                              min="0"
+                              placeholder="0,00"
+                              value={selectedItemType === 'avulso' ? customItemPrice : itemUnitPrice}
+                              onChange={(e) => {
+                                if (selectedItemType === 'avulso') {
+                                  setCustomItemPrice(e.target.value);
+                                } else {
+                                  setItemUnitPrice(e.target.value);
+                                }
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleAddItem();
+                                }
+                              }}
+                              className={`w-36 bg-slate-900 border border-slate-700 rounded-lg pl-8 pr-2.5 py-2 text-xs text-white font-bold text-right font-mono focus:outline-none ${
+                                selectedItemType === 'peca'
+                                  ? 'focus:border-amber-500'
+                                  : selectedItemType === 'avulso'
+                                  ? 'focus:border-purple-500'
+                                  : 'focus:border-blue-500'
+                              }`}
+                              title="Valor unitário (padrão cadastrado carregado, você pode alterar livremente)"
+                            />
+                          </div>
+                        )}
                       </div>
 
                       <div className="pl-1">
@@ -3781,40 +3983,42 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                           Subtotal Item:
                         </span>
                         <div className="py-2 text-xs font-mono font-bold text-emerald-400">
-                          R$ {(() => {
+                          {hideRevenue ? 'R$ •••••' : `R$ ${(() => {
                             const qty = selectedItemType === 'avulso' ? customItemQuantity : itemQuantity;
                             const pr = parseFloat(String(selectedItemType === 'avulso' ? customItemPrice : itemUnitPrice).replace(',', '.')) || 0;
                             return (qty * pr).toFixed(2);
-                          })()}
+                          })()}`}
                         </div>
                       </div>
 
                       {selectedItemType === 'avulso' && (
                         <>
-                          <div>
-                            <label className="text-[10px] text-amber-300 font-bold uppercase block mb-1">
-                              Preço Custo (R$):
-                            </label>
-                            <div className="relative flex items-center">
-                              <span className="absolute left-2.5 text-[11px] text-slate-400 font-bold">R$</span>
-                              <input
-                                type="number"
-                                step="any"
-                                min="0"
-                                placeholder="0,00"
-                                value={customItemCostPrice}
-                                onChange={(e) => setCustomItemCostPrice(e.target.value)}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter') {
-                                    e.preventDefault();
-                                    handleAddItem();
-                                  }
-                                }}
-                                className="w-32 bg-slate-900 border border-amber-500/40 focus:border-amber-400 rounded-lg pl-8 pr-2.5 py-2 text-xs text-amber-300 font-bold text-right font-mono focus:outline-none"
-                                title="Preço de custo unitário do item/serviço avulso para cálculo nos relatórios"
-                              />
+                          {!hideRevenue && (
+                            <div>
+                              <label className="text-[10px] text-amber-300 font-bold uppercase block mb-1">
+                                Preço Custo (R$):
+                              </label>
+                              <div className="relative flex items-center">
+                                <span className="absolute left-2.5 text-[11px] text-slate-400 font-bold">R$</span>
+                                <input
+                                  type="number"
+                                  step="any"
+                                  min="0"
+                                  placeholder="0,00"
+                                  value={customItemCostPrice}
+                                  onChange={(e) => setCustomItemCostPrice(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      handleAddItem();
+                                    }
+                                  }}
+                                  className="w-32 bg-slate-900 border border-amber-500/40 focus:border-amber-400 rounded-lg pl-8 pr-2.5 py-2 text-xs text-amber-300 font-bold text-right font-mono focus:outline-none"
+                                  title="Preço de custo unitário do item/serviço avulso para cálculo nos relatórios"
+                                />
+                              </div>
                             </div>
-                          </div>
+                          )}
 
                           <div className="min-w-[170px]">
                             <label className="text-[10px] text-slate-400 font-bold uppercase block mb-1">
@@ -3829,19 +4033,38 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                         </>
                       )}
 
-                      {selectedItemType === 'avulso' && (
-                        <div className="w-full pt-2 border-t border-slate-800/80 flex items-center gap-2">
-                          <input
-                            type="checkbox"
-                            id="os-custom-save-to-system"
-                            checked={customItemSaveToSystem}
-                            onChange={(e) => setCustomItemSaveToSystem(e.target.checked)}
-                            className="rounded border-slate-700 text-purple-600 focus:ring-0 cursor-pointer"
-                          />
-                          <label htmlFor="os-custom-save-to-system" className="text-xs text-purple-300 font-semibold cursor-pointer select-none flex items-center gap-1.5 flex-wrap">
-                            <span>Cadastrar este {customItemCategory === 'peca' ? 'produto' : 'serviço'} no catálogo do sistema</span>
-                            <span className="text-[10px] text-slate-400 font-normal">(Ficará disponível permanentemente para futuras OSs e Vendas)</span>
-                          </label>
+                      {selectedItemType === 'avulso' && (customItemCategory === 'servico' || canManageInventory) && (
+                        <div className="w-full pt-2 border-t border-slate-800/80 space-y-2">
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="checkbox"
+                              id="os-custom-save-to-system"
+                              checked={customItemSaveToSystem}
+                              onChange={(e) => setCustomItemSaveToSystem(e.target.checked)}
+                              className="rounded border-slate-700 text-purple-600 focus:ring-0 cursor-pointer"
+                            />
+                            <label htmlFor="os-custom-save-to-system" className="text-xs text-purple-300 font-semibold cursor-pointer select-none flex items-center gap-1.5 flex-wrap">
+                              <span>Cadastrar este {customItemCategory === 'peca' ? 'produto' : 'serviço'} no catálogo do sistema</span>
+                              <span className="text-[10px] text-slate-400 font-normal">(Ficará disponível permanentemente para futuras OSs e Vendas)</span>
+                            </label>
+                          </div>
+                          {customItemSaveToSystem && customItemCategory === 'peca' && canManageInventory && (
+                            <div className="pl-6 flex flex-col sm:flex-row sm:items-center gap-2">
+                              <label className="text-[11px] text-slate-300 font-semibold">
+                                Estoque Inicial (UN):
+                              </label>
+                              <input
+                                type="number"
+                                min="0"
+                                value={customItemInitialStock}
+                                onChange={(e) => setCustomItemInitialStock(Math.max(0, parseInt(e.target.value) || 0))}
+                                className="w-24 bg-slate-900 border border-amber-500/40 rounded-lg px-2 py-1 text-xs text-amber-300 font-bold text-center"
+                              />
+                              <span className="text-[10px] text-slate-400">
+                                Necessário saldo &ge; {customItemQuantity} un. para já vincular e baixar nesta OS.
+                              </span>
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
@@ -3851,11 +4074,12 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                         type="button"
                         onClick={handleAddItem}
                         disabled={
-                          selectedItemType === 'servico'
+                          isAddingCustomItem ||
+                          (selectedItemType === 'servico'
                             ? !selectedServiceId
                             : selectedItemType === 'peca'
                             ? !selectedProductId
-                            : !customItemDescription.trim()
+                            : !customItemDescription.trim())
                         }
                         className={`w-full sm:w-auto px-5 py-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 shadow ${
                           selectedItemType === 'peca'
@@ -3866,7 +4090,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                         }`}
                       >
                         <Plus className="w-3.5 h-3.5" />
-                        <span>Adicionar Item à OS</span>
+                        <span>{isAddingCustomItem ? 'Cadastrando...' : 'Adicionar Item à OS'}</span>
                       </button>
                     </div>
                   </div>
@@ -3930,7 +4154,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                         >
                           {formatWarrantyShort(itemWarr)}
                         </span>
-                        {it.isCustom && !it.productId && !it.serviceId ? (
+                        {it.isCustom && !it.productId && !it.serviceId && (it.type === 'servico' || canManageInventory) ? (
                           <button
                             type="button"
                             onClick={() => handleRegisterItemInSystem(idx)}
@@ -3964,50 +4188,54 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                           />
                         </div>
 
-                        <div className="flex items-center gap-1" title="Preço de custo unitário (para cálculo nos relatórios)">
-                          <span className="text-[10px] text-amber-300">Custo:</span>
-                          <div className="relative flex items-center">
-                            <span className="absolute left-1.5 text-[9px] text-slate-500 font-bold">R$</span>
-                            <input
-                              type="number"
-                              step="any"
-                              min="0"
-                              value={
-                                it.costPrice !== undefined
-                                  ? it.costPrice
-                                  : it.type === 'peca'
-                                  ? products.find((p) => p.id === it.productId)?.costPrice ?? 0
-                                  : services.find((s) => s.id === it.serviceId)?.costPrice ?? 0
-                              }
-                              onChange={(e) => {
-                                const val = Math.max(0, parseFloat(e.target.value) || 0);
-                                setItems(items.map((item, i) => (i === idx ? { ...item, costPrice: val } : item)));
-                              }}
-                              className="w-20 bg-slate-950 border border-amber-500/30 focus:border-amber-400 rounded pl-5 pr-1.5 py-1 text-xs text-amber-300 font-bold text-right font-mono"
-                            />
-                          </div>
-                        </div>
+                        {!hideRevenue && (
+                          <>
+                            <div className="flex items-center gap-1" title="Preço de custo unitário (para cálculo nos relatórios)">
+                              <span className="text-[10px] text-amber-300">Custo:</span>
+                              <div className="relative flex items-center">
+                                <span className="absolute left-1.5 text-[9px] text-slate-500 font-bold">R$</span>
+                                <input
+                                  type="number"
+                                  step="any"
+                                  min="0"
+                                  value={
+                                    it.costPrice !== undefined
+                                      ? it.costPrice
+                                      : it.type === 'peca'
+                                      ? products.find((p) => p.id === it.productId)?.costPrice ?? 0
+                                      : services.find((s) => s.id === it.serviceId)?.costPrice ?? 0
+                                  }
+                                  onChange={(e) => {
+                                    const val = Math.max(0, parseFloat(e.target.value) || 0);
+                                    setItems(items.map((item, i) => (i === idx ? { ...item, costPrice: val } : item)));
+                                  }}
+                                  className="w-20 bg-slate-950 border border-amber-500/30 focus:border-amber-400 rounded pl-5 pr-1.5 py-1 text-xs text-amber-300 font-bold text-right font-mono"
+                                />
+                              </div>
+                            </div>
 
-                        <div className="flex items-center gap-1" title="Alterar valor unitário deste item">
-                          <span className="text-[10px] text-slate-400">Unit:</span>
-                          <div className="relative flex items-center">
-                            <span className="absolute left-1.5 text-[9px] text-slate-500 font-bold">R$</span>
-                            <input
-                              type="number"
-                              step="any"
-                              min="0"
-                              value={it.unitPrice}
-                              onChange={(e) => {
-                                const val = Math.max(0, parseFloat(e.target.value) || 0);
-                                setItems(items.map((item, i) => i === idx ? { ...item, unitPrice: val, total: item.quantity * val } : item));
-                              }}
-                              className="w-20 bg-slate-950 border border-slate-700 focus:border-blue-500 rounded pl-5 pr-1.5 py-1 text-xs text-white font-bold text-right font-mono"
-                            />
-                          </div>
-                        </div>
+                            <div className="flex items-center gap-1" title="Alterar valor unitário deste item">
+                              <span className="text-[10px] text-slate-400">Unit:</span>
+                              <div className="relative flex items-center">
+                                <span className="absolute left-1.5 text-[9px] text-slate-500 font-bold">R$</span>
+                                <input
+                                  type="number"
+                                  step="any"
+                                  min="0"
+                                  value={it.unitPrice}
+                                  onChange={(e) => {
+                                    const val = Math.max(0, parseFloat(e.target.value) || 0);
+                                    setItems(items.map((item, i) => i === idx ? { ...item, unitPrice: val, total: item.quantity * val } : item));
+                                  }}
+                                  className="w-20 bg-slate-950 border border-slate-700 focus:border-blue-500 rounded pl-5 pr-1.5 py-1 text-xs text-white font-bold text-right font-mono"
+                                />
+                              </div>
+                            </div>
+                          </>
+                        )}
 
                         <span className="font-bold text-emerald-400 font-mono text-xs w-20 text-right">
-                          R$ {Number(it.total).toFixed(2)}
+                          {hideRevenue ? 'R$ •••••' : `R$ ${Number(it.total).toFixed(2)}`}
                         </span>
 
                         <button
@@ -4105,20 +4333,26 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                 </div>
                 <div>
                   <label className="text-[11px] text-slate-400 block mb-1">Desconto Concedido (R$)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={discount}
-                    onChange={(e) => setDiscount(Number(e.target.value))}
-                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white"
-                  />
+                  {hideRevenue ? (
+                    <div className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-400 font-mono">
+                      R$ •••••
+                    </div>
+                  ) : (
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={discount}
+                      onChange={(e) => setDiscount(Number(e.target.value))}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white"
+                    />
+                  )}
                 </div>
                 <div>
                   <label className="text-[11px] text-slate-400 block mb-1">Valor Total da OS</label>
                   <div className="bg-slate-900 border border-blue-500/40 rounded-lg px-3 py-1.5 text-base font-black text-blue-400 flex items-center justify-between">
                     <span>R$</span>
-                    <span>{totalCalculated.toFixed(2)}</span>
+                    <span>{hideRevenue ? '•••••' : totalCalculated.toFixed(2)}</span>
                   </div>
                 </div>
 
@@ -4213,13 +4447,18 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  disabled={isUploadingStagedPhotos || isProcessingPhotos}
+                  disabled={isSubmittingOS || isUploadingStagedPhotos || isProcessingPhotos}
                   className="w-full sm:w-auto px-6 py-2.5 sm:py-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-xs font-bold shadow-lg shadow-blue-600/30 transition active:scale-[0.98] text-center flex items-center justify-center gap-2"
                 >
                   {isUploadingStagedPhotos ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin text-white" />
                       <span>{stagedUploadProgressText || 'Enviando fotos...'}</span>
+                    </>
+                  ) : isSubmittingOS ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin text-white" />
+                      <span>{editingOS ? 'Salvando alterações...' : 'Gerando Ordem de Serviço...'}</span>
                     </>
                   ) : editingOS ? (
                     'Salvar Alterações da OS'
@@ -4696,9 +4935,13 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
           products={products}
           services={services}
           isOpen={!!osForAddingItems}
+          canManageInventory={canManageInventory}
+          hideRevenue={hideRevenue}
           onClose={() => setOsForAddingItems(null)}
           onSaveSuccess={async () => {
-            await onSaveWorkOrder({ id: osForAddingItems.id });
+            if (onRefreshData) {
+              await onRefreshData();
+            }
             setOsForAddingItems(null);
           }}
         />

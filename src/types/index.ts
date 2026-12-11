@@ -91,6 +91,22 @@ export interface WorkOrder {
   paymentStatus?: 'pendente' | 'pago';
   photos?: WorkOrderPhoto[];
   createdAt?: string;
+  updatedAt?: string;
+  stockTrackingVersion?: number;
+  legacyUntrackedQuantities?: Record<string, number>;
+  createdClientRequestId?: string;
+  createdPayloadHash?: string;
+  appliedClientRequests?: WorkOrderAppliedClientRequest[];
+  originQuoteId?: string;
+  clientRequestId?: string;
+}
+
+export interface WorkOrderAppliedClientRequest {
+  key: string;
+  operationType: string;
+  payloadHash: string;
+  movementIds?: string[];
+  createdAt: string;
 }
 
 export type WorkOrderPhotoStage = 'entrada' | 'reparo' | 'conclusao';
@@ -257,6 +273,67 @@ export interface Product {
   warrantyDays?: number;
   isActive: boolean;
   imageUrl?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  createdClientRequestId?: string;
+  inactivatedAt?: string;
+  inactivatedBy?: string;
+  clientRequestId?: string;
+}
+
+export type ManualStockMovementType = 'entrada_manual' | 'ajuste_positivo' | 'ajuste_negativo';
+
+export interface ManualStockMovementPayload {
+  productId: string;
+  type: ManualStockMovementType;
+  quantity: number;
+  reason: string;
+  unitCost?: number;
+  clientRequestId?: string;
+}
+
+export type StockMovementType =
+  | 'entrada_manual'
+  | 'ajuste_positivo'
+  | 'ajuste_negativo'
+  | 'perda_avaria'
+  | 'ajuste_edicao_cadastro'
+  | 'saida_os'
+  | 'estorno_os'
+  | 'saida_venda'
+  | 'estorno_venda';
+
+export interface StockMovement {
+  id: string;
+  productId: string;
+  productCode: string;
+  productName: string;
+  type: StockMovementType;
+  direction: 'in' | 'out';
+  quantity: number;
+  previousStock: number;
+  newStock: number;
+  unitCost?: number;
+  referenceType: 'manual' | 'product_edit' | 'work_order' | 'sale' | 'quote_conversion';
+  referenceId?: string;
+  referenceLabel?: string;
+  reason: string;
+  clientRequestId?: string;
+  userId?: string;
+  userName: string;
+  createdAt: string;
+}
+
+export interface StockOperationRecord {
+  key: string;
+  operationType: string;
+  targetScope: string;
+  payloadHash: string;
+  statusCode: number;
+  resultRefId?: string;
+  movementIds?: string[];
+  summary?: Record<string, any>;
+  createdAt: string;
 }
 
 export interface ServiceItem {
@@ -280,6 +357,7 @@ export interface ServiceItem {
 export interface SaleItem {
   id: string;
   productId: string;
+  serviceId?: string;
   productName: string;
   code: string;
   quantity: number;
@@ -288,6 +366,46 @@ export interface SaleItem {
   total: number;
   warrantyDays?: number;
   imageUrl?: string;
+  isCustom?: boolean;
+}
+
+export interface SaleAppliedClientRequest {
+  key: string;
+  operationType: 'sale_seller_update' | 'sale_cancel' | string;
+  payloadHash: string;
+  movementIds?: string[];
+  createdAt: string;
+}
+
+export interface DeletedSaleHistoryRecord {
+  id: string;
+  number: number;
+  clientRequestId: string;
+  payloadHash: string;
+  deletedAt: string;
+  deletedBy?: string;
+  deletedSale: Sale;
+  stockAudit?: {
+    restoredItems: Array<{ productId: string; productName: string; quantity: number }>;
+    legacyUntrackedSkipped: Array<{ productId: string; productName: string; quantity: number }>;
+  };
+}
+
+export interface DeletedWorkOrderHistoryRecord {
+  id: string;
+  number: number;
+  clientRequestId: string | null;
+  payloadHash: string | null;
+  deletedAt: string;
+  deletedBy?: string;
+  deletedWorkOrder: WorkOrder;
+  stockAudit?: {
+    workOrderId: string;
+    isLegacyUntracked?: boolean;
+    legacyUntrackedSkipped?: Array<{ productId: string; productName: string; quantity: number }>;
+    movementsCount?: number;
+  };
+  movementIds?: string[];
 }
 
 export interface Sale {
@@ -312,10 +430,19 @@ export interface Sale {
   receivedAmount?: number;
   changeAmount?: number;
   createdAt: string;
+  updatedAt?: string;
   status?: 'concluida' | 'cancelada';
   cancelledAt?: string;
+  cancelledBy?: string;
   fiscalStatus?: 'nao_emitida' | 'emitida' | 'cancelada';
   fiscalInvoiceId?: string;
+  stockTrackingVersion?: number;
+  createdClientRequestId?: string;
+  createdPayloadHash?: string;
+  cancelledClientRequestId?: string;
+  cancelledPayloadHash?: string;
+  appliedClientRequests?: SaleAppliedClientRequest[];
+  clientRequestId?: string;
 }
 
 export interface Quote {
@@ -335,6 +462,11 @@ export interface Quote {
   status: 'pendente' | 'aprovado' | 'rejeitado' | 'convertido_os' | 'convertido_venda';
   notes?: string;
   createdAt: string;
+  convertedWorkOrderId?: string;
+  convertedAt?: string;
+  convertedClientRequestId?: string;
+  convertedPayloadHash?: string;
+  clientRequestId?: string;
 }
 
 export interface FiscalConfig {

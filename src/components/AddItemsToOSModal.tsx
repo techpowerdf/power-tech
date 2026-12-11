@@ -13,7 +13,7 @@ import {
   CreditCard
 } from 'lucide-react';
 import { WorkOrder, Product, ServiceItem } from '../types';
-import { api } from '../services/api';
+import { api, generateClientRequestId, formatStockApiError } from '../services/api';
 import { WarrantySelect } from './WarrantySelect';
 import { computeAggregateWarrantyDays, formatWarrantyLabel, formatWarrantyShort } from '../utils/warrantyHelpers';
 
@@ -22,6 +22,8 @@ interface AddItemsToOSModalProps {
   products: Product[];
   services: ServiceItem[];
   isOpen: boolean;
+  canManageInventory?: boolean;
+  hideRevenue?: boolean;
   onClose: () => void;
   onSaveSuccess: () => Promise<void>;
 }
@@ -47,13 +49,19 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
   products,
   services,
   isOpen,
+  canManageInventory = true,
+  hideRevenue = false,
   onClose,
   onSaveSuccess
 }) => {
   const [activeTab, setActiveTab] = useState<TabType>('servico_cadastrado');
   const [pendingItems, setPendingItems] = useState<PendingItem[]>([]);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [isCreatingCustom, setIsCreatingCustom] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const isSubmittingRef = React.useRef<boolean>(false);
+  const submitKeyRef = React.useRef<{ signature: string; key: string } | null>(null);
+  const lastOpenedOsIdRef = React.useRef<string | null>(null);
 
   // Campos para Serviço Cadastrado
   const [selectedServiceId, setSelectedServiceId] = useState<string>('');
@@ -79,15 +87,27 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
   const [customProductPrice, setCustomProductPrice] = useState<number | string>('');
   const [customProductCostPrice, setCustomProductCostPrice] = useState<number | string>('');
   const [customProductWarrantyDays, setCustomProductWarrantyDays] = useState<number>(90);
+  const [customProductInitialStock, setCustomProductInitialStock] = useState<number>(0);
   const [saveCustomProductToSystem, setSaveCustomProductToSystem] = useState<boolean>(false);
 
   // Forma e Status de Pagamento
   const [paymentMethod, setPaymentMethod] = useState<string>(workOrder?.paymentMethod || 'A COMBINAR');
   const [paymentStatus, setPaymentStatus] = useState<'pendente' | 'pago'>(workOrder?.paymentStatus || 'pendente');
 
-  // Reseta estados quando abre para nova OS
+  const physicalActiveProducts = products.filter(
+    (p) => p && p.isActive !== false && p.category !== 'mao_de_obra'
+  );
+
+  // Reseta estados apenas quando abre o modal ou muda para outra OS (evita perder itens em refresh de dados)
   useEffect(() => {
-    if (isOpen) {
+    if (!isOpen) {
+      lastOpenedOsIdRef.current = null;
+      return;
+    }
+    const osId = workOrder?.id || null;
+    if (lastOpenedOsIdRef.current !== osId) {
+      lastOpenedOsIdRef.current = osId;
+      submitKeyRef.current = null;
       setPendingItems([]);
       setErrorMsg(null);
       setActiveTab('servico_cadastrado');
@@ -101,10 +121,13 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
       setCustomServicePrice('');
       setCustomServiceCostPrice('');
       setCustomServiceWarrantyDays(90);
+      setSaveCustomServiceToSystem(false);
       setCustomProductDesc('');
       setCustomProductPrice('');
       setCustomProductCostPrice('');
       setCustomProductWarrantyDays(90);
+      setCustomProductInitialStock(0);
+      setSaveCustomProductToSystem(false);
       setPaymentMethod(workOrder?.paymentMethod || 'A COMBINAR');
       setPaymentStatus(workOrder?.paymentStatus || 'pendente');
     }
@@ -178,8 +201,9 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
     setErrorMsg(null);
   };
 
-  // Adiciona Serviço Avulso
-  const handleAddCustomService = () => {
+  // Adiciona Serviço Avulso (aguarda cadastro se marcado para o catálogo)
+  const handleAddCustomService = async () => {
+    if (isCreatingCustom) return;
     if (!customServiceDesc.trim()) {
       setErrorMsg('Informe a descrição do serviço avulso.');
       return;
@@ -191,6 +215,37 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
     const rawCost = String(customServiceCostPrice).trim();
     const parsedCost = rawCost ? parseFloat(rawCost.replace(',', '.')) : 0;
     const costPrice = isNaN(parsedCost) || parsedCost < 0 ? 0 : parsedCost;
+
+    let linkedServiceId: string | undefined;
+    if (saveCustomServiceToSystem) {
+      setIsCreatingCustom(true);
+      setErrorMsg(null);
+      try {
+        const res = await api.createService({
+          code: `SRV-${Date.now().toString().slice(-4)}`,
+          name: customServiceDesc.trim().toUpperCase(),
+          category: 'outro',
+          costPrice,
+          price: unitPrice,
+          estimatedHours: 1,
+          defaultWarrantyDays: Number(customServiceWarrantyDays),
+          description: customServiceDesc.trim().toUpperCase()
+        });
+        if (!res?.id) {
+          throw new Error('O serviço não retornou um identificador válido.');
+        }
+        linkedServiceId = res.id;
+      } catch (err: any) {
+        setErrorMsg(
+          `Falha ao cadastrar serviço no catálogo: ${formatStockApiError(err)} O item não foi convertido em serviço permanente.`
+        );
+        setIsCreatingCustom(false);
+        return;
+      } finally {
+        setIsCreatingCustom(false);
+      }
+    }
+
     const newItem: PendingItem = {
       id: `new-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
       type: 'servico',
@@ -200,23 +255,8 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
       costPrice,
       warrantyDays: Number(customServiceWarrantyDays),
       total: qty * unitPrice,
-      isCustom: true
+      ...(linkedServiceId ? { serviceId: linkedServiceId, isCustom: false } : { isCustom: true })
     };
-
-    if (saveCustomServiceToSystem) {
-      api.createService({
-        code: `SRV-${Date.now().toString().slice(-4)}`,
-        name: customServiceDesc.trim().toUpperCase(),
-        category: 'outro',
-        costPrice,
-        price: unitPrice,
-        estimatedHours: 1,
-        defaultWarrantyDays: Number(customServiceWarrantyDays),
-        description: customServiceDesc.trim().toUpperCase()
-      }).then(res => {
-        if (res?.id) newItem.serviceId = res.id;
-      }).catch(err => console.error('Erro ao cadastrar serviço no sistema:', err));
-    }
 
     setPendingItems((prev) => [...prev, newItem]);
     setCustomServiceDesc('');
@@ -236,12 +276,25 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
     }
     const prod = products.find((p) => p.id === selectedProductId);
     if (!prod) return;
+    if (prod.isActive === false) {
+      setErrorMsg(`Produto "${prod.name}" está inativo e não pode receber novas saídas.`);
+      return;
+    }
+    if (prod.category === 'mao_de_obra') {
+      setErrorMsg(`"${prod.name}" pertence à categoria Mão de Obra e deve ser lançado como serviço.`);
+      return;
+    }
 
     const qty = Math.max(1, productQty);
-    if (prod.stock < qty) {
-      if (!confirm(`Atenção: Estoque atual (${prod.stock}) é menor que a quantidade solicitada (${qty}). Deseja adicionar mesmo assim?`)) {
-        return;
-      }
+    const alreadyStagedQty = pendingItems
+      .filter((it) => it.type === 'peca' && it.productId === prod.id)
+      .reduce((acc, it) => acc + (Number(it.quantity) || 0), 0);
+    const availableStock = Number(prod.stock ?? 0);
+    if (availableStock < alreadyStagedQty + qty) {
+      setErrorMsg(
+        `Saldo insuficiente para "${prod.name}". Disponível em estoque: ${availableStock} ${prod.unit || 'UN'}, total solicitado: ${alreadyStagedQty + qty}.`
+      );
+      return;
     }
 
     const rawPrice = String(productPrice).trim();
@@ -267,8 +320,9 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
     setErrorMsg(null);
   };
 
-  // Adiciona Peça Avulsa
-  const handleAddCustomProduct = () => {
+  // Adiciona Peça Avulsa (aguarda criação no backend quando salvar permanente com permissão)
+  const handleAddCustomProduct = async () => {
+    if (isCreatingCustom) return;
     if (!customProductDesc.trim()) {
       setErrorMsg('Informe a descrição da peça/produto avulso.');
       return;
@@ -280,6 +334,48 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
     const rawCost = String(customProductCostPrice).trim();
     const parsedCost = rawCost ? parseFloat(rawCost.replace(',', '.')) : 0;
     const costPrice = isNaN(parsedCost) || parsedCost < 0 ? 0 : parsedCost;
+
+    let linkedProductId: string | undefined;
+    if (saveCustomProductToSystem && canManageInventory) {
+      const initialStock = Math.max(0, Number(customProductInitialStock) || 0);
+      if (initialStock < qty) {
+        setErrorMsg(
+          `Para cadastrar "${customProductDesc.trim().toUpperCase()}" como produto permanente e consumi-lo nesta OS (${qty} un.), informe Estoque Inicial maior ou igual a ${qty} ou desmarque o cadastro permanente para lançar como peça avulsa.`
+        );
+        return;
+      }
+      setIsCreatingCustom(true);
+      setErrorMsg(null);
+      try {
+        const res = await api.createProduct({
+          code: `PEC-${Date.now().toString().slice(-4)}`,
+          name: customProductDesc.trim().toUpperCase(),
+          category: 'pecas',
+          brand: 'GENÉRICO',
+          costPrice,
+          sellingPrice: unitPrice,
+          stock: initialStock,
+          minStock: 1,
+          unit: 'UN',
+          warrantyDays: Number(customProductWarrantyDays),
+          isActive: true,
+          clientRequestId: generateClientRequestId('prod-quick')
+        });
+        if (!res?.id) {
+          throw new Error('O cadastro do produto não retornou um identificador válido.');
+        }
+        linkedProductId = res.id;
+      } catch (err: any) {
+        setErrorMsg(
+          `Não foi possível cadastrar o produto permanente: ${formatStockApiError(err)} Nenhum vínculo permanente foi criado.`
+        );
+        setIsCreatingCustom(false);
+        return;
+      } finally {
+        setIsCreatingCustom(false);
+      }
+    }
+
     const newItem: PendingItem = {
       id: `new-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
       type: 'peca',
@@ -289,26 +385,8 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
       costPrice,
       warrantyDays: Number(customProductWarrantyDays),
       total: qty * unitPrice,
-      isCustom: true
+      ...(linkedProductId ? { productId: linkedProductId, isCustom: false } : { isCustom: true })
     };
-
-    if (saveCustomProductToSystem) {
-      api.createProduct({
-        code: `PEC-${Date.now().toString().slice(-4)}`,
-        name: customProductDesc.trim().toUpperCase(),
-        category: 'pecas',
-        brand: 'GENÉRICO',
-        costPrice,
-        sellingPrice: unitPrice,
-        stock: 0,
-        minStock: 1,
-        unit: 'UN',
-        warrantyDays: Number(customProductWarrantyDays),
-        isActive: true
-      }).then(res => {
-        if (res?.id) newItem.productId = res.id;
-      }).catch(err => console.error('Erro ao cadastrar produto no sistema:', err));
-    }
 
     setPendingItems((prev) => [...prev, newItem]);
     setCustomProductDesc('');
@@ -316,6 +394,7 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
     setCustomProductCostPrice('');
     setCustomProductQty(1);
     setCustomProductWarrantyDays(90);
+    setCustomProductInitialStock(0);
     setSaveCustomProductToSystem(false);
     setErrorMsg(null);
   };
@@ -343,22 +422,47 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
   };
 
   const handleSaveToWorkOrder = async () => {
-    if (!workOrder) return;
+    if (!workOrder || isSubmittingRef.current) return;
     if (pendingItems.length === 0) {
       setErrorMsg('Adicione pelo menos um serviço ou peça antes de salvar.');
       return;
     }
 
+    const signature = JSON.stringify({
+      id: workOrder.id,
+      items: pendingItems,
+      paymentMethod,
+      paymentStatus
+    });
+    if (!submitKeyRef.current || submitKeyRef.current.signature !== signature) {
+      submitKeyRef.current = {
+        signature,
+        key: generateClientRequestId('os-add')
+      };
+    }
+
+    isSubmittingRef.current = true;
     setIsSubmitting(true);
     setErrorMsg(null);
     try {
-      await api.addItemsToWorkOrder(workOrder.id, pendingItems, paymentMethod, paymentStatus);
+      await api.addItemsToWorkOrder(
+        workOrder.id,
+        pendingItems,
+        paymentMethod,
+        paymentStatus,
+        submitKeyRef.current.key
+      );
+      submitKeyRef.current = null;
       await onSaveSuccess();
       onClose();
     } catch (err: any) {
       console.error('Erro ao adicionar itens à OS:', err);
-      setErrorMsg(err.message || 'Erro ao adicionar itens à Ordem de Serviço.');
+      if (err?.code === 'IDEMPOTENCY_KEY_CONFLICT') {
+        submitKeyRef.current = null;
+      }
+      setErrorMsg(formatStockApiError(err, 'Erro ao adicionar itens à Ordem de Serviço.'));
     } finally {
+      isSubmittingRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -404,7 +508,7 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
 
         {/* Mensagem de Erro */}
         {errorMsg && (
-          <div className="mx-4 mt-3 p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
+          <div className="mx-4 mt-3 p-3 rounded-xl bg-rose-950 border border-rose-500 text-rose-100 text-xs font-medium flex items-center gap-2 shadow-lg">
             <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
             <span>{errorMsg}</span>
           </div>
@@ -493,7 +597,7 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
                 <option value="">-- Escolha um serviço --</option>
                 {services.map((serv) => (
                   <option key={serv.id} value={serv.id}>
-                    {serv.name} (R$ {Number(serv.price || 0).toFixed(2)} • {formatWarrantyShort(serv.defaultWarrantyDays)})
+                    {serv.name} ({hideRevenue ? 'R$ •••••' : `R$ ${Number(serv.price || 0).toFixed(2)}`} • {formatWarrantyShort(serv.defaultWarrantyDays)})
                   </option>
                 ))}
               </select>
@@ -522,15 +626,21 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
                   <label className="text-[11px] text-slate-400 block mb-1">
                     Valor Unitário (R$): <span className="text-slate-500 font-normal">(padrão da tabela, pode alterar)</span>
                   </label>
-                  <input
-                    type="number"
-                    step="any"
-                    min="0"
-                    placeholder="0,00"
-                    value={servicePrice}
-                    onChange={(e) => setServicePrice(e.target.value)}
-                    className="w-full bg-slate-900 border border-slate-800 focus:border-blue-500 rounded-lg p-2 text-xs text-white font-mono focus:outline-none font-bold"
-                  />
+                  {hideRevenue ? (
+                    <div className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-xs text-slate-400 font-mono font-bold">
+                      R$ •••••
+                    </div>
+                  ) : (
+                    <input
+                      type="number"
+                      step="any"
+                      min="0"
+                      placeholder="0,00"
+                      value={servicePrice}
+                      onChange={(e) => setServicePrice(e.target.value)}
+                      className="w-full bg-slate-900 border border-slate-800 focus:border-blue-500 rounded-lg p-2 text-xs text-white font-mono focus:outline-none font-bold"
+                    />
+                  )}
                 </div>
               </div>
 
@@ -574,29 +684,37 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
                 </div>
                 <div>
                   <label className="text-[11px] text-slate-400 block mb-1">Valor Unitário (R$):</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    placeholder="0.00"
-                    value={customServicePrice || ''}
-                    onChange={(e) => setCustomServicePrice(Math.max(0, parseFloat(e.target.value) || 0))}
-                    className="w-full bg-slate-900 border border-slate-800 focus:border-blue-500 rounded-lg p-2 text-xs text-white font-mono focus:outline-none"
-                  />
+                  {hideRevenue ? (
+                    <div className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-xs text-slate-400 font-mono">
+                      R$ •••••
+                    </div>
+                  ) : (
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      placeholder="0.00"
+                      value={customServicePrice || ''}
+                      onChange={(e) => setCustomServicePrice(Math.max(0, parseFloat(e.target.value) || 0))}
+                      className="w-full bg-slate-900 border border-slate-800 focus:border-blue-500 rounded-lg p-2 text-xs text-white font-mono focus:outline-none"
+                    />
+                  )}
                 </div>
-                <div>
-                  <label className="text-[11px] text-amber-300 font-semibold block mb-1">Preço Custo (R$):</label>
-                  <input
-                    type="number"
-                    step="any"
-                    min="0"
-                    placeholder="0.00"
-                    value={customServiceCostPrice}
-                    onChange={(e) => setCustomServiceCostPrice(e.target.value)}
-                    className="w-full bg-slate-900 border border-amber-500/40 focus:border-amber-400 rounded-lg p-2 text-xs text-amber-300 font-mono font-bold focus:outline-none"
-                    title="Preço de custo unitário deste serviço para cálculo nos relatórios"
-                  />
-                </div>
+                {!hideRevenue && (
+                  <div>
+                    <label className="text-[11px] text-amber-300 font-semibold block mb-1">Preço Custo (R$):</label>
+                    <input
+                      type="number"
+                      step="any"
+                      min="0"
+                      placeholder="0.00"
+                      value={customServiceCostPrice}
+                      onChange={(e) => setCustomServiceCostPrice(e.target.value)}
+                      className="w-full bg-slate-900 border border-amber-500/40 focus:border-amber-400 rounded-lg p-2 text-xs text-amber-300 font-mono font-bold focus:outline-none"
+                      title="Preço de custo unitário deste serviço para cálculo nos relatórios"
+                    />
+                  </div>
+                )}
                 <div>
                   <label className="text-[11px] text-slate-400 block mb-1">Garantia do Serviço:</label>
                   <WarrantySelect
@@ -621,11 +739,12 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
 
               <button
                 type="button"
+                disabled={isCreatingCustom}
                 onClick={handleAddCustomService}
-                className="w-full py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 shadow"
+                className="w-full py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 shadow"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>Incluir Serviço Avulso na Lista</span>
+                <span>{isCreatingCustom ? 'Cadastrando serviço...' : 'Incluir Serviço Avulso na Lista'}</span>
               </button>
             </div>
           )}
@@ -642,18 +761,18 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
                 className="w-full bg-slate-900 border border-slate-800 focus:border-amber-500 rounded-lg p-2.5 text-xs text-white focus:outline-none"
               >
                 <option value="">-- Escolha um produto --</option>
-                {products
-                  .filter((p) => p.isActive)
-                  .map((prod) => (
-                    <option key={prod.id} value={prod.id}>
-                      {prod.name} (Estoque: {prod.stock} {prod.unit}) - R${' '}
-                      {Number(prod.sellingPrice || 0).toFixed(2)} • {formatWarrantyShort(prod.warrantyDays)}
-                    </option>
-                  ))}
+                {physicalActiveProducts.map((prod) => (
+                  <option key={prod.id} value={prod.id} disabled={Number(prod.stock ?? 0) <= 0}>
+                    {prod.name} (Estoque: {prod.stock} {prod.unit}
+                    {Number(prod.stock ?? 0) <= 0 ? ' - Sem saldo' : ''}) -{' '}
+                    {hideRevenue ? 'R$ •••••' : `R$ ${Number(prod.sellingPrice || 0).toFixed(2)}`} •{' '}
+                    {formatWarrantyShort(prod.warrantyDays)}
+                  </option>
+                ))}
               </select>
 
               {selectedProductId && (() => {
-                const p = products.find((prod) => prod.id === selectedProductId);
+                const p = physicalActiveProducts.find((prod) => prod.id === selectedProductId);
                 return p ? (
                   <p className="text-[11px] text-amber-300">
                     Garantia cadastrada do produto: <strong>{formatWarrantyLabel(p.warrantyDays)}</strong>
@@ -676,15 +795,21 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
                   <label className="text-[11px] text-slate-400 block mb-1">
                     Valor Unitário (R$): <span className="text-slate-500 font-normal">(padrão do estoque, pode alterar)</span>
                   </label>
-                  <input
-                    type="number"
-                    step="any"
-                    min="0"
-                    placeholder="0,00"
-                    value={productPrice}
-                    onChange={(e) => setProductPrice(e.target.value)}
-                    className="w-full bg-slate-900 border border-slate-800 focus:border-amber-500 rounded-lg p-2 text-xs text-white font-mono focus:outline-none font-bold"
-                  />
+                  {hideRevenue ? (
+                    <div className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-xs text-slate-400 font-mono font-bold">
+                      R$ •••••
+                    </div>
+                  ) : (
+                    <input
+                      type="number"
+                      step="any"
+                      min="0"
+                      placeholder="0,00"
+                      value={productPrice}
+                      onChange={(e) => setProductPrice(e.target.value)}
+                      className="w-full bg-slate-900 border border-slate-800 focus:border-amber-500 rounded-lg p-2 text-xs text-white font-mono focus:outline-none font-bold"
+                    />
+                  )}
                 </div>
               </div>
 
@@ -728,29 +853,37 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
                 </div>
                 <div>
                   <label className="text-[11px] text-slate-400 block mb-1">Valor Unitário (R$):</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    placeholder="0.00"
-                    value={customProductPrice || ''}
-                    onChange={(e) => setCustomProductPrice(Math.max(0, parseFloat(e.target.value) || 0))}
-                    className="w-full bg-slate-900 border border-slate-800 focus:border-amber-500 rounded-lg p-2 text-xs text-white font-mono focus:outline-none"
-                  />
+                  {hideRevenue ? (
+                    <div className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-xs text-slate-400 font-mono">
+                      R$ •••••
+                    </div>
+                  ) : (
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      placeholder="0.00"
+                      value={customProductPrice || ''}
+                      onChange={(e) => setCustomProductPrice(Math.max(0, parseFloat(e.target.value) || 0))}
+                      className="w-full bg-slate-900 border border-slate-800 focus:border-amber-500 rounded-lg p-2 text-xs text-white font-mono focus:outline-none"
+                    />
+                  )}
                 </div>
-                <div>
-                  <label className="text-[11px] text-amber-300 font-semibold block mb-1">Preço Custo (R$):</label>
-                  <input
-                    type="number"
-                    step="any"
-                    min="0"
-                    placeholder="0.00"
-                    value={customProductCostPrice}
-                    onChange={(e) => setCustomProductCostPrice(e.target.value)}
-                    className="w-full bg-slate-900 border border-amber-500/40 focus:border-amber-400 rounded-lg p-2 text-xs text-amber-300 font-mono font-bold focus:outline-none"
-                    title="Preço de custo unitário desta peça para cálculo nos relatórios"
-                  />
-                </div>
+                {!hideRevenue && (
+                  <div>
+                    <label className="text-[11px] text-amber-300 font-semibold block mb-1">Preço Custo (R$):</label>
+                    <input
+                      type="number"
+                      step="any"
+                      min="0"
+                      placeholder="0.00"
+                      value={customProductCostPrice}
+                      onChange={(e) => setCustomProductCostPrice(e.target.value)}
+                      className="w-full bg-slate-900 border border-amber-500/40 focus:border-amber-400 rounded-lg p-2 text-xs text-amber-300 font-mono font-bold focus:outline-none"
+                      title="Preço de custo unitário desta peça para cálculo nos relatórios"
+                    />
+                  </div>
+                )}
                 <div>
                   <label className="text-[11px] text-slate-400 block mb-1">Garantia da Peça/Produto:</label>
                   <WarrantySelect
@@ -760,26 +893,48 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 pt-1 border-t border-slate-800">
-                <input
-                  type="checkbox"
-                  id="chk-save-custom-product"
-                  checked={saveCustomProductToSystem}
-                  onChange={(e) => setSaveCustomProductToSystem(e.target.checked)}
-                  className="rounded border-slate-700 text-amber-600 focus:ring-0 cursor-pointer"
-                />
-                <label htmlFor="chk-save-custom-product" className="text-xs text-amber-300 font-semibold cursor-pointer select-none">
-                  Cadastrar também este produto no catálogo/estoque do sistema para futuras vendas e OS
-                </label>
-              </div>
+              {canManageInventory && (
+                <div className="pt-1 border-t border-slate-800 space-y-2">
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      id="chk-save-custom-product"
+                      checked={saveCustomProductToSystem}
+                      onChange={(e) => setSaveCustomProductToSystem(e.target.checked)}
+                      className="rounded border-slate-700 text-amber-600 focus:ring-0 cursor-pointer"
+                    />
+                    <label htmlFor="chk-save-custom-product" className="text-xs text-amber-300 font-semibold cursor-pointer select-none">
+                      Cadastrar também este produto no catálogo/estoque do sistema para futuras vendas e OS
+                    </label>
+                  </div>
+                  {saveCustomProductToSystem && (
+                    <div className="pl-6 flex flex-col sm:flex-row sm:items-center gap-2">
+                      <label className="text-[11px] text-slate-300 font-semibold">
+                        Estoque Inicial (UN):
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={customProductInitialStock}
+                        onChange={(e) => setCustomProductInitialStock(Math.max(0, parseInt(e.target.value) || 0))}
+                        className="w-24 bg-slate-900 border border-amber-500/40 rounded-lg px-2 py-1 text-xs text-amber-300 font-bold text-center"
+                      />
+                      <span className="text-[10px] text-slate-400">
+                        Necessário saldo &ge; {customProductQty} un. para já baixar nesta OS.
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
 
               <button
                 type="button"
+                disabled={isCreatingCustom}
                 onClick={handleAddCustomProduct}
-                className="w-full py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 shadow"
+                className="w-full py-2 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 shadow"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>Incluir Peça Avulsa na Lista</span>
+                <span>{isCreatingCustom ? 'Cadastrando produto...' : 'Incluir Peça Avulsa na Lista'}</span>
               </button>
             </div>
           )}
@@ -791,7 +946,10 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
                 Novos Itens a Incluir ({pendingItems.length})
               </span>
               <span className="text-xs text-slate-400">
-                Subtotal novos: <strong className="text-white font-mono">R$ {newItemsTotal.toFixed(2)}</strong>
+                Subtotal novos:{' '}
+                <strong className="text-white font-mono">
+                  {hideRevenue ? 'R$ •••••' : `R$ ${newItemsTotal.toFixed(2)}`}
+                </strong>
               </span>
             </div>
 
@@ -841,38 +999,42 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
                         />
                       </div>
 
-                      <div className="flex items-center gap-1" title="Preço de custo unitário (para cálculo nos relatórios)">
-                        <span className="text-[10px] text-amber-300">Custo:</span>
-                        <div className="relative flex items-center">
-                          <span className="absolute left-1.5 text-[9px] text-slate-500 font-bold">R$</span>
-                          <input
-                            type="number"
-                            step="any"
-                            min="0"
-                            value={item.costPrice ?? 0}
-                            onChange={(e) => handleUpdatePendingItem(item.id, 'costPrice', parseFloat(e.target.value) || 0)}
-                            className="w-20 bg-slate-950 border border-amber-500/30 focus:border-amber-400 rounded pl-5 pr-1.5 py-1 text-xs text-amber-300 font-bold text-right font-mono"
-                          />
-                        </div>
-                      </div>
+                      {!hideRevenue && (
+                        <>
+                          <div className="flex items-center gap-1" title="Preço de custo unitário (para cálculo nos relatórios)">
+                            <span className="text-[10px] text-amber-300">Custo:</span>
+                            <div className="relative flex items-center">
+                              <span className="absolute left-1.5 text-[9px] text-slate-500 font-bold">R$</span>
+                              <input
+                                type="number"
+                                step="any"
+                                min="0"
+                                value={item.costPrice ?? 0}
+                                onChange={(e) => handleUpdatePendingItem(item.id, 'costPrice', parseFloat(e.target.value) || 0)}
+                                className="w-20 bg-slate-950 border border-amber-500/30 focus:border-amber-400 rounded pl-5 pr-1.5 py-1 text-xs text-amber-300 font-bold text-right font-mono"
+                              />
+                            </div>
+                          </div>
 
-                      <div className="flex items-center gap-1" title="Alterar valor unitário deste item">
-                        <span className="text-[10px] text-slate-400">Unit:</span>
-                        <div className="relative flex items-center">
-                          <span className="absolute left-1.5 text-[9px] text-slate-500 font-bold">R$</span>
-                          <input
-                            type="number"
-                            step="any"
-                            min="0"
-                            value={item.unitPrice}
-                            onChange={(e) => handleUpdatePendingItem(item.id, 'unitPrice', parseFloat(e.target.value) || 0)}
-                            className="w-20 bg-slate-950 border border-slate-700 focus:border-blue-500 rounded pl-5 pr-1.5 py-1 text-xs text-white font-bold text-right font-mono"
-                          />
-                        </div>
-                      </div>
+                          <div className="flex items-center gap-1" title="Alterar valor unitário deste item">
+                            <span className="text-[10px] text-slate-400">Unit:</span>
+                            <div className="relative flex items-center">
+                              <span className="absolute left-1.5 text-[9px] text-slate-500 font-bold">R$</span>
+                              <input
+                                type="number"
+                                step="any"
+                                min="0"
+                                value={item.unitPrice}
+                                onChange={(e) => handleUpdatePendingItem(item.id, 'unitPrice', parseFloat(e.target.value) || 0)}
+                                className="w-20 bg-slate-950 border border-slate-700 focus:border-blue-500 rounded pl-5 pr-1.5 py-1 text-xs text-white font-bold text-right font-mono"
+                              />
+                            </div>
+                          </div>
+                        </>
+                      )}
 
                       <span className="font-bold text-emerald-400 font-mono text-xs w-20 text-right">
-                        R$ {Number(item.total).toFixed(2)}
+                        {hideRevenue ? 'R$ •••••' : `R$ ${Number(item.total).toFixed(2)}`}
                       </span>
                       <button
                         type="button"
@@ -960,12 +1122,14 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
           <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between text-xs">
             <div>
               <span className="text-slate-400">Total Atual da OS: </span>
-              <strong className="text-slate-200 font-mono">R$ {currentTotal.toFixed(2)}</strong>
+              <strong className="text-slate-200 font-mono">
+                {hideRevenue ? 'R$ •••••' : `R$ ${currentTotal.toFixed(2)}`}
+              </strong>
             </div>
             <div className="text-right">
               <span className="text-slate-400">Novo Total da OS: </span>
               <strong className="text-emerald-400 font-extrabold text-sm font-mono">
-                R$ {projectedTotal.toFixed(2)}
+                {hideRevenue ? 'R$ •••••' : `R$ ${projectedTotal.toFixed(2)}`}
               </strong>
             </div>
           </div>

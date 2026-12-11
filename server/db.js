@@ -387,6 +387,8 @@ const INITIAL_DATA = {
   ],
   sellers: [],
   expenses: [],
+  stockMovements: [],
+  stockOperations: [],
   crmOpportunities: [],
   companyContracts: [],
   receivables: []
@@ -418,11 +420,20 @@ function loadLocalDatabase() {
           if (!baseData.users || baseData.users.length === 0) {
             baseData.users = INITIAL_DATA.users;
           }
+          if (!Array.isArray(baseData.stockMovements)) baseData.stockMovements = [];
+          if (!Array.isArray(baseData.stockOperations)) baseData.stockOperations = [];
+          if (!Array.isArray(baseData.deletedSalesHistory)) baseData.deletedSalesHistory = [];
+          if (!Array.isArray(baseData.deletedWorkOrdersHistory)) baseData.deletedWorkOrdersHistory = [];
         } catch (e) {
           baseData = INITIAL_DATA;
         }
       }
-      return JSON.parse(JSON.stringify(baseData));
+      const clonedBase = JSON.parse(JSON.stringify(baseData));
+      if (!Array.isArray(clonedBase.stockMovements)) clonedBase.stockMovements = [];
+      if (!Array.isArray(clonedBase.stockOperations)) clonedBase.stockOperations = [];
+      if (!Array.isArray(clonedBase.deletedSalesHistory)) clonedBase.deletedSalesHistory = [];
+      if (!Array.isArray(clonedBase.deletedWorkOrdersHistory)) clonedBase.deletedWorkOrdersHistory = [];
+      return clonedBase;
     }
     const content = fs.readFileSync(DB_FILE, 'utf-8');
     const data = JSON.parse(content);
@@ -485,6 +496,10 @@ function loadLocalDatabase() {
     if (!Array.isArray(data.crmOpportunities)) data.crmOpportunities = [];
     if (!Array.isArray(data.companyContracts)) data.companyContracts = [];
     if (!Array.isArray(data.receivables)) data.receivables = [];
+    if (!Array.isArray(data.stockMovements)) data.stockMovements = [];
+    if (!Array.isArray(data.stockOperations)) data.stockOperations = [];
+    if (!Array.isArray(data.deletedSalesHistory)) data.deletedSalesHistory = [];
+    if (!Array.isArray(data.deletedWorkOrdersHistory)) data.deletedWorkOrdersHistory = [];
     if (!data.pendingPhotoDeletions) data.pendingPhotoDeletions = [];
     return data;
   } catch (error) {
@@ -523,6 +538,18 @@ async function ensureDatabaseLoaded() {
         if (!Array.isArray(inMemoryDb.receivables)) {
           inMemoryDb.receivables = [];
         }
+        if (!Array.isArray(inMemoryDb.stockMovements)) {
+          inMemoryDb.stockMovements = [];
+        }
+        if (!Array.isArray(inMemoryDb.stockOperations)) {
+          inMemoryDb.stockOperations = [];
+        }
+        if (!Array.isArray(inMemoryDb.deletedSalesHistory)) {
+          inMemoryDb.deletedSalesHistory = [];
+        }
+        if (!Array.isArray(inMemoryDb.deletedWorkOrdersHistory)) {
+          inMemoryDb.deletedWorkOrdersHistory = [];
+        }
         currentDbVersion = Number(cloudResult.version || 1);
         isLoadedFromCloud = true;
         try {
@@ -545,7 +572,7 @@ async function ensureDatabaseLoaded() {
   // Apenas em desenvolvimento local (sem Supabase configurado)
   if (!inMemoryDb) {
     inMemoryDb = loadLocalDatabase();
-    currentDbVersion = 1;
+    currentDbVersion = Math.max(1, Number(currentDbVersion) || 1);
   }
   return inMemoryDb;
 }
@@ -554,7 +581,7 @@ async function ensureDatabaseLoaded() {
 function getDatabase() {
   if (!inMemoryDb) {
     inMemoryDb = loadLocalDatabase();
-    currentDbVersion = 1;
+    currentDbVersion = Math.max(1, Number(currentDbVersion) || 1);
   }
   return inMemoryDb;
 }

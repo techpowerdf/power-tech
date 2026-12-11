@@ -2,6 +2,8 @@ import {
   Customer,
   Product,
   ServiceItem,
+  StockMovement,
+  ManualStockMovementPayload,
   WorkOrder,
   WorkOrderPhoto,
   WorkOrderPhotoStage,
@@ -140,6 +142,9 @@ async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
       if (json.dependencies && typeof json.dependencies === 'object') {
         errorDependencies = json.dependencies;
       }
+      if (json.details && typeof json.details === 'object') {
+        (res as any).__parsedDetails = json.details;
+      }
     } catch (e) {
       // ignore
     }
@@ -147,14 +152,68 @@ async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
       status?: number;
       code?: string;
       dependencies?: Record<string, any>;
+      details?: Record<string, any>;
     };
     err.status = res.status;
     if (errorCode) err.code = errorCode;
     if (errorDependencies) err.dependencies = errorDependencies;
+    if ((res as any).__parsedDetails) err.details = (res as any).__parsedDetails;
     throw err;
   }
 
   return res.json();
+}
+
+export function generateClientRequestId(prefix = 'req'): string {
+  const safePrefix = String(prefix || 'req').replace(/[^a-zA-Z0-9_-]/g, '');
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return `${safePrefix}-${crypto.randomUUID()}`;
+    }
+  } catch {
+    // fallback abaixo
+  }
+  return `${safePrefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export function formatStockApiError(err: any, fallbackMessage = 'Não foi possível concluir a operação.'): string {
+  const code = err?.code ? String(err.code) : '';
+  const details = err?.details && typeof err.details === 'object' ? err.details : {};
+  const rawMessage = err?.message ? String(err.message) : '';
+
+  switch (code) {
+    case 'INSUFFICIENT_STOCK': {
+      const prodLabel = details.productName ? ` para "${details.productName}"` : '';
+      const hasNums =
+        details.availableStock !== undefined && details.requestedQuantity !== undefined;
+      if (hasNums) {
+        return `Estoque insuficiente${prodLabel}: disponível ${details.availableStock}, solicitado ${details.requestedQuantity}.`;
+      }
+      return rawMessage || `Estoque insuficiente${prodLabel} para concluir a operação.`;
+    }
+    case 'INACTIVE_PRODUCT':
+      return rawMessage || 'Produto inativo no catálogo. Reative-o no Estoque ou selecione outro item.';
+    case 'OCC_CONFLICT':
+      return (
+        rawMessage ||
+        'Os dados foram alterados simultaneamente em outra janela ou usuário. A tela será atualizada para evitar sobrescrita; revise e tente novamente.'
+      );
+    case 'IDEMPOTENCY_KEY_CONFLICT':
+      return (
+        rawMessage ||
+        'Esta solicitação entrou em conflito com outra operação anterior usando a mesma chave. Tente enviar novamente.'
+      );
+    case 'QUOTE_ALREADY_CONVERTED':
+      return rawMessage || 'Este orçamento já foi convertido em Ordem de Serviço anteriormente.';
+    case 'WORK_ORDER_CANCELED':
+      return rawMessage || 'Esta Ordem de Serviço está cancelada e não aceita inclusão de novos itens.';
+    case 'PRODUCT_NOT_FOUND':
+      return rawMessage || 'Produto não encontrado no estoque. Atualize a tela e tente novamente.';
+    case 'SALE_ALREADY_CANCELED':
+      return rawMessage || 'Esta venda já foi cancelada anteriormente.';
+    default:
+      return rawMessage || fallbackMessage;
+  }
 }
 
 export const api = {
@@ -227,20 +286,43 @@ export const api = {
     if (search) params.append('search', search);
     return fetchJson<WorkOrder[]>(`/work-orders?${params.toString()}`);
   },
-  createWorkOrder: (data: Partial<WorkOrder>) =>
-    fetchJson<WorkOrder>('/work-orders', { method: 'POST', body: JSON.stringify(data) }),
-  updateWorkOrder: (id: string, data: Partial<WorkOrder>) =>
-    fetchJson<WorkOrder>(`/work-orders/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
-  deleteWorkOrder: (id: string, adminPassword?: string) =>
-    fetchJson<{ success: boolean }>(`/work-orders/${id}`, { method: 'DELETE', headers: buildAdminHeader(adminPassword) }),
+  createWorkOrder: (data: Partial<WorkOrder>, clientRequestId?: string) =>
+    fetchJson<WorkOrder>('/work-orders', {
+      method: 'POST',
+      body: JSON.stringify(clientRequestId ? { ...data, clientRequestId } : data)
+    }),
+  updateWorkOrder: (id: string, data: Partial<WorkOrder>, clientRequestId?: string) =>
+    fetchJson<WorkOrder>(`/work-orders/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(clientRequestId ? { ...data, clientRequestId } : data)
+    }),
+  deleteWorkOrder: (id: string, adminPassword?: string, clientRequestId?: string) =>
+    fetchJson<{ success: boolean }>(`/work-orders/${id}`, {
+      method: 'DELETE',
+      headers: {
+        ...buildAdminHeader(adminPassword),
+        ...(clientRequestId ? { 'x-idempotency-key': clientRequestId } : {})
+      }
+    }),
   getWorkOrderById: (id: string) =>
     fetchJson<WorkOrder>(`/work-orders/${id}`),
   trackWorkOrder: (tokenOrId: string) =>
     fetchJson<{ workOrder: WorkOrder; store: Partial<StoreSettings> }>(`/public/work-orders/track/${encodeURIComponent(tokenOrId)}`),
-  addItemsToWorkOrder: (id: string, items: any[], paymentMethod?: string, paymentStatus?: string) =>
+  addItemsToWorkOrder: (
+    id: string,
+    items: any[],
+    paymentMethod?: string,
+    paymentStatus?: string,
+    clientRequestId?: string
+  ) =>
     fetchJson<WorkOrder>(`/work-orders/${id}/items`, {
       method: 'POST',
-      body: JSON.stringify({ items, paymentMethod, paymentStatus })
+      body: JSON.stringify({
+        items,
+        paymentMethod,
+        paymentStatus,
+        ...(clientRequestId ? { clientRequestId } : {})
+      })
     }),
   getWorkOrderPhotos: (workOrderId: string) =>
     fetchJson<{ success: boolean; photos: WorkOrderPhoto[] }>(`/work-orders/${workOrderId}/photos`),
@@ -265,12 +347,33 @@ export const api = {
 
   // Products (Estoque)
   getProducts: () => fetchJson<Product[]>('/products'),
-  createProduct: (data: Partial<Product>) =>
+  createProduct: (data: Partial<Product> & { clientRequestId?: string }) =>
     fetchJson<Product>('/products', { method: 'POST', body: JSON.stringify(data) }),
   updateProduct: (id: string, data: Partial<Product>) =>
     fetchJson<Product>(`/products/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  inactivateProduct: (id: string, clientRequestId?: string) =>
+    fetchJson<{ success: boolean; product: Product; idempotentReplay?: boolean }>(`/products/${id}/inactivate`, {
+      method: 'POST',
+      body: JSON.stringify(clientRequestId ? { clientRequestId } : {})
+    }),
   deleteProduct: (id: string, adminPassword?: string) =>
     fetchJson<{ success: boolean }>(`/products/${id}`, { method: 'DELETE', headers: buildAdminHeader(adminPassword) }),
+
+  // Stock Movements (Histórico e Movimentações Manuais)
+  getStockMovements: (filters?: { productId?: string; type?: string; referenceType?: string; limit?: number }) => {
+    const params = new URLSearchParams();
+    if (filters?.productId) params.set('productId', filters.productId);
+    if (filters?.type) params.set('type', filters.type);
+    if (filters?.referenceType) params.set('referenceType', filters.referenceType);
+    if (filters?.limit) params.set('limit', String(filters.limit));
+    const qs = params.toString();
+    return fetchJson<StockMovement[]>(`/stock-movements${qs ? `?${qs}` : ''}`);
+  },
+  createStockMovement: (payload: ManualStockMovementPayload) =>
+    fetchJson<{ success: boolean; movement: StockMovement | null; product: Product; idempotentReplay?: boolean }>(
+      '/stock-movements',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
 
   // Services (Mão de Obra)
   getServices: () => fetchJson<ServiceItem[]>('/services'),
@@ -307,23 +410,31 @@ export const api = {
 
   // Sales (PDV)
   getSales: () => fetchJson<Sale[]>('/sales'),
-  createSale: (data: Partial<Sale>) =>
+  createSale: (data: Partial<Sale> & { clientRequestId?: string }) =>
     fetchJson<Sale>('/sales', { method: 'POST', body: JSON.stringify(data) }),
-  updateSaleSeller: (id: string, sellerId: string, sellerName: string) =>
+  updateSaleSeller: (id: string, sellerId: string, sellerName: string, clientRequestId?: string) =>
     fetchJson<Sale>(`/sales/${encodeURIComponent(id)}/seller`, {
       method: 'PUT',
-      body: JSON.stringify({ sellerId, sellerName })
+      body: JSON.stringify({ sellerId, sellerName, ...(clientRequestId ? { clientRequestId } : {}) })
     }),
-  cancelSale: (id: string, adminPassword?: string) =>
-    fetchJson<{ success: boolean; message: string; sale?: Sale }>(`/sales/${id}/cancel`, {
-      method: 'POST',
-      headers: buildAdminHeader(adminPassword)
-    }),
-  deleteSale: (id: string, adminPassword?: string) =>
-    fetchJson<{ success: boolean; message: string }>(`/sales/${id}`, {
-      method: 'DELETE',
-      headers: buildAdminHeader(adminPassword)
-    }),
+  cancelSale: (id: string, adminPassword?: string, clientRequestId?: string) =>
+    fetchJson<{ success: boolean; message: string; sale?: Sale; idempotentReplay?: boolean }>(
+      `/sales/${encodeURIComponent(id)}/cancel`,
+      {
+        method: 'POST',
+        headers: buildAdminHeader(adminPassword),
+        body: JSON.stringify(clientRequestId ? { clientRequestId } : {})
+      }
+    ),
+  deleteSale: (id: string, adminPassword?: string, clientRequestId?: string) =>
+    fetchJson<{ success: boolean; message: string; idempotentReplay?: boolean }>(
+      `/sales/${encodeURIComponent(id)}`,
+      {
+        method: 'DELETE',
+        headers: buildAdminHeader(adminPassword),
+        body: JSON.stringify(clientRequestId ? { clientRequestId } : {})
+      }
+    ),
   trackSale: (tokenOrId: string) =>
     fetchJson<{ sale: Sale; store: Partial<StoreSettings> }>(`/public/sales/receipt/${encodeURIComponent(tokenOrId)}`),
 
@@ -338,8 +449,14 @@ export const api = {
       method: 'DELETE',
       headers: buildAdminHeader(adminPassword)
     }),
-  convertQuoteToOS: (id: string) =>
-    fetchJson<{ message: string; workOrder: WorkOrder }>(`/quotes/${id}/convert-to-os`, { method: 'POST' }),
+  convertQuoteToOS: (id: string, clientRequestId?: string) =>
+    fetchJson<{ message: string; workOrder: WorkOrder; quote?: Quote; idempotentReplay?: boolean }>(
+      `/quotes/${id}/convert-to-os`,
+      {
+        method: 'POST',
+        body: JSON.stringify(clientRequestId ? { clientRequestId } : {})
+      }
+    ),
 
   // Fiscal
   getFiscalInvoices: () => fetchJson<FiscalInvoice[]>('/fiscal/invoices'),

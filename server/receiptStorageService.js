@@ -20,8 +20,20 @@ const crypto = require('crypto');
 const { isSupabaseConfigured, getSupabaseClient } = require('./supabaseService');
 const { DATA_DIR } = require('./db');
 
-const PRIMARY_BUCKET = process.env.SUPABASE_RECEIPTS_BUCKET || 'expense-receipts';
-const FALLBACK_BUCKET = process.env.SUPABASE_PHOTOS_BUCKET || 'work-order-photos';
+function getPrimaryReceiptsBucket() {
+  const configured = typeof process.env.SUPABASE_RECEIPTS_BUCKET === 'string'
+    ? process.env.SUPABASE_RECEIPTS_BUCKET.trim()
+    : '';
+  return configured || 'expense-receipts';
+}
+
+function getFallbackReceiptsBucket() {
+  const configured = typeof process.env.SUPABASE_PHOTOS_BUCKET === 'string'
+    ? process.env.SUPABASE_PHOTOS_BUCKET.trim()
+    : '';
+  return configured || 'work-order-photos';
+}
+
 const LOCAL_RECEIPTS_DIR = path.join(DATA_DIR, 'uploads', 'receipts');
 
 // Garante existência do diretório local
@@ -198,8 +210,11 @@ async function saveReceiptFile({ buffer, originalName, mimeType, username }) {
   const uniqueName = `rec-${Date.now()}-${crypto.randomBytes(4).toString('hex')}${normalizedExt}`;
   const effectiveMime = detected.canonicalMime;
 
+  const primaryBucket = getPrimaryReceiptsBucket();
+  const fallbackBucket = getFallbackReceiptsBucket();
+
   let savedInCloud = false;
-  let activeBucket = PRIMARY_BUCKET;
+  let activeBucket = primaryBucket;
   let storagePath = `receipts/${uniqueName}`;
 
   // 1. Armazenamento em Nuvem: Supabase Storage (Produção / Vercel ou quando configurado)
@@ -211,7 +226,7 @@ async function saveReceiptFile({ buffer, originalName, mimeType, username }) {
 
     // Tenta upload no bucket primário ('expense-receipts')
     let { error: uploadErr } = await supabase.storage
-      .from(PRIMARY_BUCKET)
+      .from(primaryBucket)
       .upload(uniqueName, buffer, {
         contentType: effectiveMime,
         upsert: true
@@ -220,7 +235,7 @@ async function saveReceiptFile({ buffer, originalName, mimeType, username }) {
     // Se o bucket primário não existir, tenta fallback transparente para 'work-order-photos' com pasta 'receipts/'
     if (uploadErr && uploadErr.message && (uploadErr.message.includes('not found') || uploadErr.message.includes('Bucket'))) {
       const fallbackUpload = await supabase.storage
-        .from(FALLBACK_BUCKET)
+        .from(fallbackBucket)
         .upload(storagePath, buffer, {
           contentType: effectiveMime,
           upsert: true
@@ -229,7 +244,7 @@ async function saveReceiptFile({ buffer, originalName, mimeType, username }) {
       if (fallbackUpload.error) {
         throw new Error(`Falha no upload para Supabase Storage: ${fallbackUpload.error.message}`);
       }
-      activeBucket = FALLBACK_BUCKET;
+      activeBucket = fallbackBucket;
       uploadErr = null;
     } else if (uploadErr) {
       throw new Error(`Falha no upload para Supabase Storage: ${uploadErr.message}`);
@@ -299,12 +314,15 @@ async function getReceiptFile(rawFilename) {
   if (isSupabaseConfigured() || process.env.VERCEL) {
     const supabase = getSupabaseClient();
     if (supabase && supabase.storage) {
+      const primaryBucket = getPrimaryReceiptsBucket();
+      const fallbackBucket = getFallbackReceiptsBucket();
+
       // Tenta no bucket primário
-      let { data, error } = await supabase.storage.from(PRIMARY_BUCKET).download(filename);
+      let { data, error } = await supabase.storage.from(primaryBucket).download(filename);
 
       // Fallback para bucket de fotos na subpasta receipts/
       if (error || !data) {
-        const fallbackRes = await supabase.storage.from(FALLBACK_BUCKET).download(`receipts/${filename}`);
+        const fallbackRes = await supabase.storage.from(fallbackBucket).download(`receipts/${filename}`);
         if (!fallbackRes.error && fallbackRes.data) {
           data = fallbackRes.data;
           error = null;
@@ -375,8 +393,8 @@ async function deleteReceiptFile(receiptUrlOrName, allOtherExpenses = []) {
       const supabase = getSupabaseClient();
       if (supabase && supabase.storage) {
         // Tenta remover no bucket primário e no fallback
-        await supabase.storage.from(PRIMARY_BUCKET).remove([filename]);
-        await supabase.storage.from(FALLBACK_BUCKET).remove([`receipts/${filename}`]);
+        await supabase.storage.from(getPrimaryReceiptsBucket()).remove([filename]);
+        await supabase.storage.from(getFallbackReceiptsBucket()).remove([`receipts/${filename}`]);
         cloudDeleted = true;
       }
     } catch (err) {
@@ -405,6 +423,8 @@ async function deleteReceiptFile(receiptUrlOrName, allOtherExpenses = []) {
 }
 
 module.exports = {
+  getPrimaryReceiptsBucket,
+  getFallbackReceiptsBucket,
   saveReceiptFile,
   getReceiptFile,
   deleteReceiptFile,

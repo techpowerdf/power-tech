@@ -1,4 +1,8 @@
-require('dotenv').config();
+const explicitDotenvPath =
+  typeof process.env.DOTENV_CONFIG_PATH === 'string'
+    ? process.env.DOTENV_CONFIG_PATH.trim()
+    : '';
+require('dotenv').config(explicitDotenvPath ? { path: explicitDotenvPath } : undefined);
 const fs = require('fs');
 const express = require('express');
 const cors = require('cors');
@@ -33,7 +37,7 @@ const {
   buildDreContractReceivableEvents,
   computeDashboardContractsSnapshot
 } = require('./receivableHelpers');
-const { executeBackup, checkDailyBackup, restoreBackup, listPhysicalBackups } = require('./backupService');
+const { resolveBackupDirectory, resolveDocumentsDirectory, executeBackup, checkDailyBackup, restoreBackup, listPhysicalBackups } = require('./backupService');
 const { emitInvoice } = require('./fiscalService');
 const { sendViaWhatsAppDesktop, sendSalePdfViaWhatsAppDesktop, sendWorkOrderPdfViaWhatsAppDesktop } = require('./whatsappDesktopService');
 const { generateReceiptPdf, generateWorkOrderPdf, getBrowserExecutable } = require('./pdfService');
@@ -51,6 +55,24 @@ const {
 } = require('./authService');
 const { generateSecureToken, maskCpf, ensureTokensForExistingRecords, sanitizePublicWorkOrder, sanitizePublicSale } = require('./securityHelper');
 const { syncCustomersAndHistory, findOrCreateCustomer, getCustomerHistory } = require('./customerHistoryService');
+const {
+  StockServiceError,
+  getLowStockProducts,
+  applyManualStockMovement,
+  createProductTransactional,
+  updateProductTransactional,
+  inactivateProductTransactional,
+  deleteProductTransactional,
+  createWorkOrderTransactional,
+  updateWorkOrderTransactional,
+  addWorkOrderItemsTransactional,
+  deleteWorkOrderTransactional,
+  convertQuoteToWorkOrderTransactional,
+  createSaleTransactional,
+  updateSaleSellerTransactional,
+  cancelSaleTransactional,
+  deleteSaleTransactional
+} = require('./stockService');
 const {
   saveReceiptFile,
   getReceiptFile,
@@ -985,7 +1007,7 @@ app.get('/api/public/work-orders/:token/pdf', async (req, res) => {
 
     // Salva cópia física no diretório de documentos configurado
     const store = db.storeSettings || {};
-    const documentsDir = store.documentsDirectory || path.join(osNode.homedir(), 'Documents', 'InfoTech_Documentos');
+    const documentsDir = resolveDocumentsDirectory(store);
     try {
       if (!fs.existsSync(documentsDir)) {
         fs.mkdirSync(documentsDir, { recursive: true });
@@ -1175,7 +1197,7 @@ app.get('/api/public/sales/receipt/:token/pdf', async (req, res) => {
 
     // Salva cópia física no diretório de documentos configurado
     const store = db.storeSettings || {};
-    const documentsDir = store.documentsDirectory || path.join(osNode.homedir(), 'Documents', 'InfoTech_Documentos');
+    const documentsDir = resolveDocumentsDirectory(store);
     try {
       if (!fs.existsSync(documentsDir)) {
         fs.mkdirSync(documentsDir, { recursive: true });
@@ -1238,8 +1260,8 @@ app.get('/api/dashboard', requireAuth, (req, res) => {
     return Boolean(deliveredIso && deliveredIso.startsWith(currentMonthStr));
   });
 
-  // Alerta de estoque baixo
-  const lowStockProducts = (db.products || []).filter(p => p.isActive && p.stock <= p.minStock);
+  // Alerta de estoque baixo (ativos ou legados sem isActive, apenas itens físicos)
+  const lowStockProducts = getLowStockProducts(db.products);
 
   const INACTIVE_STATUSES = new Set(['entregue', 'sem_reparo', 'cancelada', 'descarte']);
   const sortedWorkOrders = [...workOrders].sort((a, b) => {
@@ -1344,212 +1366,123 @@ app.get('/api/work-orders', requireAuth, (req, res) => {
   res.json(sortedList);
 });
 
-app.post('/api/work-orders', requireAuth, async (req, res) => {
-  const db = getDatabase();
-  const nextNumber = ((db.workOrders || []).reduce((max, o) => Math.max(max, o.number || 1000), 1000)) + 1;
-
-  // Garante vínculo ou cadastro automático do cliente no banco
-  const associatedCust = findOrCreateCustomer(db, req.body, `OS #${nextNumber}`);
-  const finalCustomerId = associatedCust ? associatedCust.id : (req.body.customerId || undefined);
-
-  const newOS = {
-    id: `os-${Date.now()}`,
-    number: nextNumber,
-    trackingToken: generateSecureToken(),
-    customerId: finalCustomerId,
-    customerName: toUpper(req.body.customerName, 'CLIENTE BALCÃO'),
-    customerPhone: req.body.customerPhone || '',
-    customerAddress: toUpper(req.body.customerAddress),
-    customerCpf: req.body.customerCpf ? String(req.body.customerCpf).trim() : '',
-    customerEmail: req.body.customerEmail ? String(req.body.customerEmail).trim().toLowerCase() : '',
-    customerTradeName: toUpper(req.body.customerTradeName),
-    customerStateRegistration: toUpper(req.body.customerStateRegistration),
-    customerCnae: toUpper(req.body.customerCnae),
-    customerStatus: toUpper(req.body.customerStatus),
-    customerOpeningDate: toUpper(req.body.customerOpeningDate),
-    customerLegalNature: toUpper(req.body.customerLegalNature),
-    customerPartners: toUpper(req.body.customerPartners),
-    customerCep: toUpper(req.body.customerCep),
-    customerStreet: toUpper(req.body.customerStreet),
-    customerNumber: toUpper(req.body.customerNumber),
-    customerComplement: toUpper(req.body.customerComplement),
-    customerNeighborhood: toUpper(req.body.customerNeighborhood),
-    customerCity: toUpper(req.body.customerCity),
-    customerState: toUpper(req.body.customerState),
-    equipmentType: req.body.equipmentType || 'outro',
-    brand: toUpper(req.body.brand),
-    model: toUpper(req.body.model),
-    serialNumber: toUpper(req.body.serialNumber),
-    accessories: toUpper(req.body.accessories),
-    configuration: toUpper(req.body.configuration),
-    reportedIssue: toUpper(req.body.reportedIssue),
-    technicalReport: toUpper(req.body.technicalReport),
-    additionalInfo: toUpper(req.body.additionalInfo),
-    status: req.body.status || 'aberta',
-    checklist: req.body.checklist || {
-      ligando: true,
-      carregadorFonte: false,
-      caboForca: false,
-      avariasVisiveis: '',
-      senhaAparelho: '',
-      testadoNaEntrada: true
-    },
-    items: (req.body.items || []).map(it => ({
-      ...it,
-      description: toUpper(it.description),
-      costPrice: resolveItemCost(db, it),
-      warrantyDays: resolveItemWarranty(db, it)
-    })),
-    partsTotal: Number(req.body.partsTotal || 0),
-    servicesTotal: Number(req.body.servicesTotal || 0),
-    discount: Number(req.body.discount || 0),
-    total: Number(req.body.total || 0),
-    warrantyDays: req.body.warrantyDays !== undefined ? Number(req.body.warrantyDays) : computeWarrantyFromItems(db, req.body.items || [], 90),
-    entryDate: req.body.entryDate || new Date().toISOString(),
-    estimatedDeliveryDate: req.body.estimatedDeliveryDate,
-    completionDate: req.body.status === 'concluida' || req.body.status === 'entregue' ? (req.body.completionDate || new Date().toISOString()) : undefined,
-    deliveredDate: req.body.status === 'entregue' ? (req.body.deliveredDate || new Date().toISOString()) : undefined,
-    statusDates: {
-      aberta: req.body.entryDate || new Date().toISOString(),
-      ...(req.body.status ? { [req.body.status]: req.body.entryDate || new Date().toISOString() } : {}),
-      ...(req.body.statusDates || {})
-    },
-    technicianName: toUpper(req.body.technicianName, 'TÉCNICO RESPONSÁVEL'),
-    ...resolveSellerInfo(db, req.body.sellerId, req.body.sellerName),
-    paymentMethod: req.body.paymentMethod,
-    paymentStatus: req.body.paymentStatus || 'pendente'
-  };
-
-  // Se foram usadas peças do estoque, dá baixa
-  if (Array.isArray(newOS.items)) {
-    newOS.items.forEach(item => {
-      if (item.type === 'peca' && item.productId) {
-        const prod = (db.products || []).find(p => p.id === item.productId);
-        if (prod) {
-          prod.stock = Math.max(0, prod.stock - (item.quantity || 1));
-        }
-      }
+function requireWorkOrdersPermission(req, res, next) {
+  const currentDb = getDatabase();
+  const users = Array.isArray(currentDb?.users) ? currentDb.users : [];
+  const freshUser = req.user?.id ? users.find((u) => u && u.id === req.user.id) : null;
+  const effectiveUser = freshUser || req.user;
+  if (
+    effectiveUser &&
+    effectiveUser.role !== 'admin' &&
+    effectiveUser.permissions &&
+    effectiveUser.permissions.workOrders === false
+  ) {
+    return res.status(403).json({
+      error: 'Você não possui permissão para criar ou alterar Ordens de Serviço.',
+      code: 'FORBIDDEN_WORK_ORDERS_PERMISSION'
     });
   }
+  next();
+}
 
-  if (!db.workOrders) db.workOrders = [];
-  db.workOrders.unshift(newOS);
-  await saveDatabase(db);
+function requireQuoteConvertPermission(req, res, next) {
+  const currentDb = getDatabase();
+  const users = Array.isArray(currentDb?.users) ? currentDb.users : [];
+  const freshUser = req.user?.id ? users.find((u) => u && u.id === req.user.id) : null;
+  const effectiveUser = freshUser || req.user;
+  if (effectiveUser && effectiveUser.role !== 'admin' && effectiveUser.permissions) {
+    if (effectiveUser.permissions.quotes === false) {
+      return res.status(403).json({
+        error: 'Você não possui permissão para converter Orçamentos em OS.',
+        code: 'FORBIDDEN_QUOTES_PERMISSION'
+      });
+    }
+    if (effectiveUser.permissions.workOrders === false) {
+      return res.status(403).json({
+        error: 'Você não possui permissão para criar Ordens de Serviço a partir de Orçamentos.',
+        code: 'FORBIDDEN_WORK_ORDERS_PERMISSION'
+      });
+    }
+  }
+  next();
+}
 
-  res.status(201).json(newOS);
+app.post('/api/work-orders', requireAuth, requireWorkOrdersPermission, async (req, res) => {
+  return runDatabaseTransaction(async ({ getDatabase: txGetDb, getCurrentDbVersion: txGetVersion, saveDatabase: txSaveDb }) => {
+    const db = txGetDb();
+    const expectedVersion = txGetVersion();
+    const clientRequestId = extractClientRequestId(req);
+
+    let result;
+    try {
+      result = createWorkOrderTransactional(db, req.body || {}, {
+        findOrCreateCustomer,
+        generateSecureToken,
+        resolveItemCost,
+        resolveItemWarranty,
+        computeWarrantyFromItems,
+        resolveSellerInfo,
+        clientRequestId,
+        user: req.user
+      });
+    } catch (err) {
+      if (err instanceof StockServiceError || (err && err.name === 'StockServiceError')) {
+        return sendStockErrorResponse(res, err);
+      }
+      throw err;
+    }
+
+    if (!result.idempotentReplay) {
+      const committed = await commitTransactionalDb(
+        txSaveDb,
+        result.nextDb,
+        expectedVersion,
+        res,
+        'Conflito de concorrência ao criar Ordem de Serviço. Recarregue e tente novamente.'
+      );
+      if (!committed) return;
+    }
+
+    res.status(result.idempotentReplay ? 200 : 201).json(result.workOrder);
+  });
 });
 
-app.put('/api/work-orders/:id', requireAuth, async (req, res) => {
-  const db = getDatabase();
-  const index = (db.workOrders || []).findIndex(o => o.id === req.params.id);
-  if (index === -1) {
-    return res.status(404).json({ error: 'Ordem de Serviço não encontrada' });
-  }
+app.put('/api/work-orders/:id', requireAuth, requireWorkOrdersPermission, async (req, res) => {
+  return runDatabaseTransaction(async ({ getDatabase: txGetDb, getCurrentDbVersion: txGetVersion, saveDatabase: txSaveDb }) => {
+    const db = txGetDb();
+    const expectedVersion = txGetVersion();
+    const clientRequestId = extractClientRequestId(req);
 
-  const existing = db.workOrders[index];
-  const oldStatus = existing.status;
-  const newStatus = req.body.status || oldStatus;
-
-  // Atualiza datas conforme transição de status
-  let completionDate = existing.completionDate;
-  let deliveredDate = existing.deliveredDate;
-  const nowIso = new Date().toISOString();
-
-  // Histórico de datas de cada status
-  const statusDates = {
-    ...(existing.statusDates || {}),
-    ...(req.body.statusDates || {})
-  };
-
-  if (!statusDates.aberta) {
-    statusDates.aberta = req.body.entryDate || existing.entryDate || existing.createdAt || nowIso;
-  }
-
-  // Se o status mudou ou se esta etapa ainda não tiver data gravada, registra o momento da atualização
-  if (newStatus && (!statusDates[newStatus] || newStatus !== oldStatus)) {
-    statusDates[newStatus] = req.body.statusUpdateDate || nowIso;
-  }
-
-  if (newStatus === 'concluida' && oldStatus !== 'concluida') {
-    completionDate = req.body.completionDate || nowIso;
-    statusDates.concluida = completionDate;
-  }
-  if (newStatus === 'entregue') {
-    if (!deliveredDate || oldStatus !== 'entregue' || req.body.deliveredDate) {
-      deliveredDate = req.body.deliveredDate || deliveredDate || nowIso;
+    let result;
+    try {
+      result = updateWorkOrderTransactional(db, req.params.id, req.body || {}, {
+        findOrCreateCustomer,
+        resolveItemCost,
+        resolveItemWarranty,
+        resolveSellerInfo,
+        clientRequestId,
+        user: req.user
+      });
+    } catch (err) {
+      if (err instanceof StockServiceError || (err && err.name === 'StockServiceError')) {
+        return sendStockErrorResponse(res, err);
+      }
+      throw err;
     }
-    if (!completionDate) completionDate = nowIso;
-    statusDates.entregue = deliveredDate;
-  }
 
-  const body = req.body;
-  let finalCustomerId = body.customerId !== undefined ? body.customerId : existing.customerId;
-  if (!finalCustomerId && (body.customerName || existing.customerName)) {
-    const associatedCust = findOrCreateCustomer(db, {
-      ...existing,
-      ...body
-    }, `OS #${existing.number}`);
-    if (associatedCust) finalCustomerId = associatedCust.id;
-  }
+    if (!result.idempotentReplay) {
+      const committed = await commitTransactionalDb(
+        txSaveDb,
+        result.nextDb,
+        expectedVersion,
+        res,
+        'Conflito de concorrência ao atualizar Ordem de Serviço. Recarregue e tente novamente.'
+      );
+      if (!committed) return;
+    }
 
-  const updated = {
-    ...existing,
-    ...body,
-    customerId: finalCustomerId,
-    entryDate: body.entryDate !== undefined ? body.entryDate : (existing.entryDate || existing.createdAt || nowIso),
-    customerName: body.customerName !== undefined ? toUpper(body.customerName) : existing.customerName,
-    customerPhone: body.customerPhone !== undefined ? body.customerPhone : existing.customerPhone,
-    customerAddress: body.customerAddress !== undefined ? toUpper(body.customerAddress) : existing.customerAddress,
-    customerCpf: body.customerCpf !== undefined ? String(body.customerCpf).trim() : existing.customerCpf,
-    customerEmail: body.customerEmail !== undefined ? String(body.customerEmail).trim().toLowerCase() : existing.customerEmail,
-    customerTradeName: body.customerTradeName !== undefined ? toUpper(body.customerTradeName) : existing.customerTradeName,
-    customerStateRegistration: body.customerStateRegistration !== undefined ? toUpper(body.customerStateRegistration) : existing.customerStateRegistration,
-    customerCnae: body.customerCnae !== undefined ? toUpper(body.customerCnae) : existing.customerCnae,
-    customerStatus: body.customerStatus !== undefined ? toUpper(body.customerStatus) : existing.customerStatus,
-    customerOpeningDate: body.customerOpeningDate !== undefined ? toUpper(body.customerOpeningDate) : existing.customerOpeningDate,
-    customerLegalNature: body.customerLegalNature !== undefined ? toUpper(body.customerLegalNature) : existing.customerLegalNature,
-    customerPartners: body.customerPartners !== undefined ? toUpper(body.customerPartners) : existing.customerPartners,
-    customerCep: body.customerCep !== undefined ? toUpper(body.customerCep) : existing.customerCep,
-    customerStreet: body.customerStreet !== undefined ? toUpper(body.customerStreet) : existing.customerStreet,
-    customerNumber: body.customerNumber !== undefined ? toUpper(body.customerNumber) : existing.customerNumber,
-    customerComplement: body.customerComplement !== undefined ? toUpper(body.customerComplement) : existing.customerComplement,
-    customerNeighborhood: body.customerNeighborhood !== undefined ? toUpper(body.customerNeighborhood) : existing.customerNeighborhood,
-    customerCity: body.customerCity !== undefined ? toUpper(body.customerCity) : existing.customerCity,
-    customerState: body.customerState !== undefined ? toUpper(body.customerState) : existing.customerState,
-    brand: body.brand !== undefined ? toUpper(body.brand) : existing.brand,
-    model: body.model !== undefined ? toUpper(body.model) : existing.model,
-    serialNumber: body.serialNumber !== undefined ? toUpper(body.serialNumber) : existing.serialNumber,
-    accessories: body.accessories !== undefined ? toUpper(body.accessories) : existing.accessories,
-    configuration: body.configuration !== undefined ? toUpper(body.configuration) : existing.configuration,
-    reportedIssue: body.reportedIssue !== undefined ? toUpper(body.reportedIssue) : existing.reportedIssue,
-    technicalReport: body.technicalReport !== undefined ? toUpper(body.technicalReport) : existing.technicalReport,
-    additionalInfo: body.additionalInfo !== undefined ? toUpper(body.additionalInfo) : existing.additionalInfo,
-    technicianName: body.technicianName !== undefined ? toUpper(body.technicianName) : existing.technicianName,
-    ...(body.sellerId !== undefined || body.sellerName !== undefined
-      ? resolveSellerInfo(db, body.sellerId, body.sellerName)
-      : { sellerId: existing.sellerId, sellerName: existing.sellerName }),
-    ...(Array.isArray(body.items)
-      ? {
-          items: body.items.map(it => ({
-            ...it,
-            description: toUpper(it.description),
-            costPrice: resolveItemCost(db, it),
-            warrantyDays: resolveItemWarranty(db, it)
-          }))
-        }
-      : {}),
-    completionDate,
-    deliveredDate,
-    statusDates,
-    warrantyDays: body.warrantyDays !== undefined ? Number(body.warrantyDays) : (existing.warrantyDays !== undefined ? existing.warrantyDays : 90),
-    paymentMethod: body.paymentMethod !== undefined ? toUpper(body.paymentMethod) : existing.paymentMethod,
-    paymentStatus: body.paymentStatus !== undefined ? body.paymentStatus : (existing.paymentStatus || 'pendente')
-  };
-
-  db.workOrders[index] = updated;
-  await saveDatabase(db);
-
-  res.json(updated);
+    res.json(result.workOrder);
+  });
 });
 
 // Busca uma única OS por ID ou número (administrativo)
@@ -1628,69 +1561,41 @@ app.get('/api/work-orders/track/:id', (req, res) => {
 });
 
 // Adiciona itens (serviços ou peças, cadastrados ou avulsos) diretamente à OS
-app.post('/api/work-orders/:id/items', requireAuth, async (req, res) => {
-  const db = getDatabase();
-  const index = (db.workOrders || []).findIndex(o => 
-    o.id === req.params.id || String(o.number) === req.params.id
-  );
-  if (index === -1) {
-    return res.status(404).json({ error: 'Ordem de Serviço não encontrada' });
-  }
+app.post('/api/work-orders/:id/items', requireAuth, requireWorkOrdersPermission, async (req, res) => {
+  return runDatabaseTransaction(async ({ getDatabase: txGetDb, getCurrentDbVersion: txGetVersion, saveDatabase: txSaveDb }) => {
+    const db = txGetDb();
+    const expectedVersion = txGetVersion();
+    const clientRequestId = extractClientRequestId(req);
 
-  const os = db.workOrders[index];
-  const newItems = req.body.items || [];
-  if (!Array.isArray(newItems) || newItems.length === 0) {
-    return res.status(400).json({ error: 'Nenhum item informado para adição' });
-  }
-
-  // Dá baixa no estoque para produtos/peças cadastradas
-  newItems.forEach(item => {
-    if (item.type === 'peca' && item.productId) {
-      const prod = (db.products || []).find(p => p.id === item.productId);
-      if (prod) {
-        prod.stock = Math.max(0, prod.stock - (Number(item.quantity) || 1));
+    let result;
+    try {
+      result = addWorkOrderItemsTransactional(db, req.params.id, req.body || {}, {
+        resolveItemCost,
+        resolveItemWarranty,
+        computeWarrantyFromItems,
+        clientRequestId,
+        user: req.user
+      });
+    } catch (err) {
+      if (err instanceof StockServiceError || (err && err.name === 'StockServiceError')) {
+        return sendStockErrorResponse(res, err);
       }
+      throw err;
     }
+
+    if (!result.idempotentReplay) {
+      const committed = await commitTransactionalDb(
+        txSaveDb,
+        result.nextDb,
+        expectedVersion,
+        res,
+        'Conflito de concorrência ao adicionar itens na Ordem de Serviço. Recarregue e tente novamente.'
+      );
+      if (!committed) return;
+    }
+
+    res.json(result.workOrder);
   });
-
-  const formattedNewItems = newItems.map(it => ({
-    id: it.id || `item-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-    type: it.type === 'peca' ? 'peca' : 'servico',
-    description: toUpper(it.description),
-    quantity: Number(it.quantity) || 1,
-    unitPrice: Number(it.unitPrice) || 0,
-    costPrice: resolveItemCost(db, it),
-    warrantyDays: resolveItemWarranty(db, it),
-    total: Number(it.total) || ((Number(it.quantity) || 1) * (Number(it.unitPrice) || 0)),
-    productId: it.productId,
-    serviceId: it.serviceId,
-    isCustom: !!it.isCustom,
-    paymentMethod: it.paymentMethod ? toUpper(it.paymentMethod) : undefined
-  }));
-
-  const allItems = [...(os.items || []), ...formattedNewItems];
-  const partsTotal = allItems.filter(i => i.type === 'peca').reduce((acc, i) => acc + (Number(i.total) || 0), 0);
-  const servicesTotal = allItems.filter(i => i.type === 'servico').reduce((acc, i) => acc + (Number(i.total) || 0), 0);
-  const discount = Number(os.discount) || 0;
-  const total = Math.max(0, (partsTotal + servicesTotal) - discount);
-
-  os.items = allItems;
-  os.partsTotal = partsTotal;
-  os.servicesTotal = servicesTotal;
-  os.total = total;
-  os.warrantyDays = req.body.warrantyDays !== undefined
-    ? Math.max(0, Number(req.body.warrantyDays))
-    : computeWarrantyFromItems(db, allItems, os.warrantyDays !== undefined ? Number(os.warrantyDays) : 90);
-
-  if (req.body.paymentMethod !== undefined && req.body.paymentMethod !== '') {
-    os.paymentMethod = toUpper(req.body.paymentMethod);
-  }
-  if (req.body.paymentStatus !== undefined && req.body.paymentStatus !== '') {
-    os.paymentStatus = req.body.paymentStatus;
-  }
-
-  await saveDatabase(db);
-  res.json(os);
 });
 
 // Acompanhamento público seguro de comprovante de venda
@@ -1753,85 +1658,50 @@ app.get('/api/sales/track/:id', (req, res) => {
 });
 
 app.delete('/api/work-orders/:id', requireAuth, requireAdminPassword, async (req, res) => {
-  if (req.user && req.user.role !== 'admin' && req.user.permissions && req.user.permissions.workOrdersDelete === false) {
+  const currentDbForPerm = getDatabase();
+  const usersForPerm = Array.isArray(currentDbForPerm?.users) ? currentDbForPerm.users : [];
+  const freshUserForPerm = req.user?.id ? usersForPerm.find((u) => u && u.id === req.user.id) : null;
+  const effectiveUser = freshUserForPerm || req.user;
+  if (effectiveUser && effectiveUser.role !== 'admin' && effectiveUser.permissions && effectiveUser.permissions.workOrdersDelete === false) {
     return res.status(403).json({ error: 'Você não possui permissão para excluir Ordens de Serviço.' });
   }
 
-  const rawParam = req.params.id;
-  const targetParam = rawParam !== undefined && rawParam !== null ? String(rawParam).trim() : '';
-  if (!targetParam) {
-    return res.status(400).json({ error: 'Identificador de Ordem de Serviço não informado.' });
-  }
+  return runDatabaseTransaction(async ({ getDatabase: txGetDb, getCurrentDbVersion: txGetVersion, saveDatabase: txSaveDb }) => {
+    const db = txGetDb();
+    const expectedVersion = txGetVersion();
+    const clientRequestId = extractClientRequestId(req);
 
-  const db = getDatabase();
-  const list = db.workOrders || [];
-  const initialLength = list.length;
-  const targetLower = targetParam.toLowerCase();
-
-  // 1. Prioriza correspondência exata do ID interno
-  let matches = list.filter(o => o && String(o.id || '').trim().toLowerCase() === targetLower);
-
-  // 2. Se não encontrar pelo ID interno, busca por correspondência exata de número sequencial
-  if (matches.length === 0) {
-    matches = list.filter(o => o && String(o.number || '').trim() === targetParam);
-  }
-
-  // 3. Se não encontrar nenhum registro, retorna HTTP 404
-  if (matches.length === 0) {
-    return res.status(404).json({ error: 'Ordem de Serviço não encontrada.' });
-  }
-
-  // 4. Se encontrar mais de um registro (ambiguidade), retorna HTTP 409 e não exclui nada
-  if (matches.length > 1) {
-    return res.status(409).json({
-      error: 'Ambiguidade detectada: múltiplos registros encontrados para este identificador. Operação cancelada por segurança.',
-      code: 'AMBIGUOUS_IDENTIFIER'
-    });
-  }
-
-  // 5. Objeto único identificado
-  const targetOS = matches[0];
-
-  // 6. Utiliza list.indexOf(targetOS) para localizar o objeto efetivamente encontrado e impede índice -1
-  const targetIndex = list.indexOf(targetOS);
-  if (targetIndex === -1) {
-    return res.status(500).json({ error: 'Falha interna ao localizar o registro na lista para remoção.' });
-  }
-
-  // 7. Abordagem B: Imutabilidade antes do salvamento
-  // Não modifica o array list nem o objeto db antes da confirmação da gravação
-  const updatedWorkOrders = list.filter((_, idx) => idx !== targetIndex);
-
-  // 8. Confirma que a nova lista possui exatamente um registro a menos
-  if (updatedWorkOrders.length !== initialLength - 1) {
-    return res.status(500).json({ error: 'Erro de integridade: a remoção afetou quantidade inesperada de registros.' });
-  }
-
-  // 9. Cria novo objeto de banco com a nova lista imutável
-  const updatedDb = {
-    ...db,
-    workOrders: updatedWorkOrders
-  };
-
-  // 10. Persistência com proteção total de consistência
-  try {
-    await dbModule.saveDatabase(updatedDb);
-  } catch (saveError) {
-    console.error('[WorkOrders API] Falha na persistência ao excluir Ordem de Serviço:', saveError.message);
-    return res.status(500).json({
-      error: 'Falha ao salvar as alterações no banco de dados. A Ordem de Serviço foi mantida íntegra.'
-    });
-  }
-
-  // 11. Retorna na resposta o ID e o número da OS efetivamente excluída
-  res.json({
-    success: true,
-    message: 'Ordem de Serviço removida com sucesso.',
-    deletedWorkOrder: {
-      id: targetOS.id,
-      number: targetOS.number,
-      customerName: targetOS.customerName
+    let result;
+    try {
+      result = deleteWorkOrderTransactional(db, req.params.id, {
+        clientRequestId,
+        user: req.user
+      });
+    } catch (err) {
+      if (err instanceof StockServiceError || (err && err.name === 'StockServiceError')) {
+        return sendStockErrorResponse(res, err);
+      }
+      throw err;
     }
+
+    if (!result.idempotentReplay) {
+      const committed = await commitTransactionalDb(
+        txSaveDb,
+        result.nextDb,
+        expectedVersion,
+        res,
+        'Conflito de concorrência ao excluir Ordem de Serviço. Recarregue e tente novamente.'
+      );
+      if (!committed) return;
+    }
+
+    res.json({
+      success: true,
+      message: 'Ordem de Serviço removida com sucesso.',
+      deletedWorkOrder: result.deletedWorkOrder,
+      stockAudit: result.stockAudit,
+      ...(result.idempotentReplay ? { idempotentReplay: true } : {})
+    });
   });
 });
 
@@ -1881,13 +1751,26 @@ app.get('/api/work-orders/:id/photos', requireAuth, async (req, res) => {
       })
     );
 
-    // Auto-recuperação oportunista de exclusões pendentes (Serverless self-healing)
+    // Auto-recuperação oportunista de exclusões pendentes dentro de transação OCC segura
     if (Array.isArray(db.pendingPhotoDeletions) && db.pendingPhotoDeletions.length > 0) {
-      processPendingDeletions(db, { limit: 3 }).then((cleanupRes) => {
-        if (cleanupRes.succeeded > 0) {
-          saveDatabase(db).catch(() => {});
-        }
-      }).catch(() => {});
+      const snapshotQueue = db.pendingPhotoDeletions.map((x) => (x ? { ...x } : x));
+      const workSnap = { pendingPhotoDeletions: snapshotQueue };
+      processPendingDeletions(workSnap, { limit: 3 })
+        .then(async (cleanupRes) => {
+          if (cleanupRes.processed > 0) {
+            await runDatabaseTransaction(async ({ getDatabase: txGetDb, getCurrentDbVersion: txGetVersion, saveDatabase: txSaveDb }) => {
+              const freshDb = txGetDb();
+              const expectedVersion = txGetVersion();
+              const currentIds = new Set(snapshotQueue.filter((item) => workSnap.pendingPhotoDeletions.some((r) => r.id === item.id)).map((x) => x.id));
+              const processedIds = new Set(snapshotQueue.map((x) => x.id));
+              const nextPending = (Array.isArray(freshDb.pendingPhotoDeletions) ? freshDb.pendingPhotoDeletions : [])
+                .filter((item) => !processedIds.has(item.id) || currentIds.has(item.id))
+                .map((item) => workSnap.pendingPhotoDeletions.find((r) => r.id === item.id) || item);
+              await txSaveDb({ ...freshDb, pendingPhotoDeletions: nextPending }, expectedVersion);
+            }).catch(() => {});
+          }
+        })
+        .catch(() => {});
     }
 
     res.json({ success: true, photos: resolvedPhotos });
@@ -1897,7 +1780,7 @@ app.get('/api/work-orders/:id/photos', requireAuth, async (req, res) => {
   }
 });
 
-// Upload de nova fotografia vinculada à OS
+// Upload de nova fotografia vinculada à OS (arquivo gravado antes do lock; metadados em transação OCC)
 app.post('/api/work-orders/:id/photos', requireAuth, async (req, res) => {
   try {
     // 1. Verificação de permissão de gravação no módulo de OS
@@ -1911,13 +1794,13 @@ app.post('/api/work-orders/:id/photos', requireAuth, async (req, res) => {
       return res.status(400).json({ error: 'Identificador de Ordem de Serviço inválido.' });
     }
 
-    const db = getDatabase();
+    const dbSnapshot = getDatabase();
     const idLower = idOrNum.toLowerCase();
-    const osIndex = (db.workOrders || []).findIndex(o => 
-      String(o.id).toLowerCase() === idLower || String(o.number) === idOrNum
+    const osSnapshot = (dbSnapshot.workOrders || []).find(
+      (o) => String(o.id).toLowerCase() === idLower || String(o.number) === idOrNum
     );
 
-    if (osIndex === -1) {
+    if (!osSnapshot) {
       return res.status(404).json({ error: 'Ordem de Serviço não encontrada.' });
     }
 
@@ -1927,13 +1810,11 @@ app.post('/api/work-orders/:id/photos', requireAuth, async (req, res) => {
       return res.status(400).json({ error: 'Dados da imagem não fornecidos.' });
     }
 
-    // Validação estrita do estágio
     const validStages = ['entrada', 'reparo', 'conclusao'];
     const safeStage = validStages.includes(stage) ? stage : 'entrada';
 
-    // Extrai a parte binária do data URI ou base64 puro
-    const cleanBase64 = String(base64Data).includes(',') 
-      ? String(base64Data).split(',')[1] 
+    const cleanBase64 = String(base64Data).includes(',')
+      ? String(base64Data).split(',')[1]
       : String(base64Data);
 
     const buffer = Buffer.from(cleanBase64, 'base64');
@@ -1946,12 +1827,11 @@ app.post('/api/work-orders/:id/photos', requireAuth, async (req, res) => {
       return res.status(413).json({ error: 'O arquivo excede o limite máximo permitido de 10MB.' });
     }
 
-    const os = db.workOrders[osIndex];
     const username = req.user?.username || req.user?.name || 'Técnico';
 
-    // 3. Salva o arquivo no Storage (Supabase ou Local)
+    // 3. Salva o arquivo no Storage fora do lock transacional
     const photoMetadata = await savePhotoFile({
-      workOrderId: os.id,
+      workOrderId: osSnapshot.id,
       stage: safeStage,
       fileName: fileName || `foto_${Date.now()}.jpg`,
       mimeType: mimeType || 'image/jpeg',
@@ -1959,20 +1839,47 @@ app.post('/api/work-orders/:id/photos', requireAuth, async (req, res) => {
       username
     });
 
-    if (!os.photos) {
-      os.photos = [];
-    }
+    // 4. Persiste metadados na OS dentro de transação serializada + OCC com rollback compensatório do arquivo
+    const txOutcome = await runDatabaseTransaction(async ({ getDatabase: txGetDb, getCurrentDbVersion: txGetVersion, saveDatabase: txSaveDb }) => {
+      const db = txGetDb();
+      const expectedVersion = txGetVersion();
+      const workOrders = Array.isArray(db.workOrders) ? [...db.workOrders] : [];
+      const osIndex = workOrders.findIndex(
+        (o) => String(o.id).toLowerCase() === idLower || String(o.number) === idOrNum
+      );
 
-    os.photos.push(photoMetadata);
+      if (osIndex === -1) {
+        await deletePhotoFile(photoMetadata).catch(() => {});
+        res.status(404).json({ error: 'Ordem de Serviço não encontrada.' });
+        return { committed: false, responded: true };
+      }
 
-    // 4. Gravação atômica com compensação em caso de falha no banco
-    try {
-      await saveDatabase(db);
-    } catch (dbErr) {
-      // Rollback imediato: remove do storage o arquivo recém-salvo para evitar arquivo órfão
-      os.photos.pop();
-      await deletePhotoFile(photoMetadata).catch(() => {});
-      throw new Error(`Falha ao persistir metadados da foto no banco de dados: ${dbErr.message}`);
+      const targetOS = workOrders[osIndex];
+      const nextPhotos = [...(Array.isArray(targetOS.photos) ? targetOS.photos : []), photoMetadata];
+      workOrders[osIndex] = { ...targetOS, photos: nextPhotos };
+      const nextDb = { ...db, workOrders };
+
+      try {
+        await txSaveDb(nextDb, expectedVersion);
+        return { committed: true };
+      } catch (dbErr) {
+        // Compensação imediata: remove do storage o arquivo recém-enviado e trata OCC/infraestrutura
+        await deletePhotoFile(photoMetadata).catch(() => {});
+        if (dbErr && (dbErr.code === 'OCC_CONFLICT' || (dbErr.message && dbErr.message.includes('CONFLITO_CONCORRENCIA')))) {
+          invalidateDatabaseCache();
+          res.status(409).json({
+            success: false,
+            error: 'Conflito de concorrência ao anexar fotografia na OS. Tente novamente.',
+            code: 'OCC_CONFLICT'
+          });
+          return { committed: false, responded: true };
+        }
+        throw dbErr;
+      }
+    });
+
+    if (!txOutcome?.committed) {
+      return;
     }
 
     const token = req.headers['authorization']?.split(' ')[1] || '';
@@ -1992,15 +1899,18 @@ app.post('/api/work-orders/:id/photos', requireAuth, async (req, res) => {
     });
   } catch (error) {
     console.error('[Photos API] Erro no upload de fotografia:', error.message);
-    res.status(500).json({ error: `Falha ao salvar fotografia: ${error.message}` });
+    res.status(error?.statusCode || 500).json({
+      error: `Falha ao salvar fotografia: ${error.message}`,
+      ...(error?.code ? { code: error.code } : {})
+    });
   }
 });
 
-// Exclusão de fotografia vinculada à OS com fila recuperável (Outbox Pattern) e validação de permissão
+// Exclusão de fotografia vinculada à OS com fila recuperável (Outbox Pattern) e transações OCC
 app.delete('/api/work-orders/:id/photos/:photoId', requireAuth, async (req, res) => {
   try {
     // 1. Verificação de permissão estrita de exclusão
-    if (req.user && req.user.role !== 'admin' && req.user.permissions && 
+    if (req.user && req.user.role !== 'admin' && req.user.permissions &&
         (req.user.permissions.workOrdersDelete === false || req.user.permissions.workOrders === false)) {
       return res.status(403).json({ error: 'Você não possui permissão para excluir fotografias de Ordens de Serviço.' });
     }
@@ -2016,55 +1926,81 @@ app.delete('/api/work-orders/:id/photos/:photoId', requireAuth, async (req, res)
       return res.status(400).json({ error: 'Identificador de fotografia inválido.' });
     }
 
-    const db = getDatabase();
     const idLower = idOrNum.toLowerCase();
-    const osIndex = (db.workOrders || []).findIndex(o => 
-      String(o.id).toLowerCase() === idLower || String(o.number) === idOrNum
-    );
-
-    if (osIndex === -1) {
-      return res.status(404).json({ error: 'Ordem de Serviço não encontrada.' });
-    }
-
-    const os = db.workOrders[osIndex];
-    const photoIndex = (os.photos || []).findIndex(p => p.id === photoId);
-
-    if (photoIndex === -1) {
-      return res.status(404).json({ error: 'Fotografia não encontrada nesta Ordem de Serviço.' });
-    }
-
     const username = req.user?.username || req.user?.name || 'Técnico';
 
-    // 3. FASE 1: Desvinculação atômica da OS com registro imediato no Outbox de pendências
-    const [removedPhoto] = os.photos.splice(photoIndex, 1);
-    const pendingItem = addPendingDeletion({
-      db,
-      photo: removedPhoto,
-      workOrderId: os.id,
-      username
+    // 3. FASE 1 (Transacional + OCC): desvinculação imutável da OS + registro no Outbox de pendências
+    const phase1 = await runDatabaseTransaction(async ({ getDatabase: txGetDb, getCurrentDbVersion: txGetVersion, saveDatabase: txSaveDb }) => {
+      const db = txGetDb();
+      const expectedVersion = txGetVersion();
+      const workOrders = Array.isArray(db.workOrders) ? [...db.workOrders] : [];
+      const osIndex = workOrders.findIndex(
+        (o) => String(o.id).toLowerCase() === idLower || String(o.number) === idOrNum
+      );
+
+      if (osIndex === -1) {
+        res.status(404).json({ error: 'Ordem de Serviço não encontrada.' });
+        return null;
+      }
+
+      const targetOS = workOrders[osIndex];
+      const currentPhotos = Array.isArray(targetOS.photos) ? [...targetOS.photos] : [];
+      const photoIndex = currentPhotos.findIndex((p) => p.id === photoId);
+
+      if (photoIndex === -1) {
+        res.status(404).json({ error: 'Fotografia não encontrada nesta Ordem de Serviço.' });
+        return null;
+      }
+
+      const [removedPhoto] = currentPhotos.splice(photoIndex, 1);
+      workOrders[osIndex] = { ...targetOS, photos: currentPhotos };
+      const clonedDb = {
+        ...db,
+        workOrders,
+        pendingPhotoDeletions: Array.isArray(db.pendingPhotoDeletions)
+          ? db.pendingPhotoDeletions.map((item) => (item ? { ...item } : item))
+          : []
+      };
+      const pendingItem = addPendingDeletion({
+        db: clonedDb,
+        photo: removedPhoto,
+        workOrderId: targetOS.id,
+        username
+      });
+
+      const committed = await commitTransactionalDb(
+        txSaveDb,
+        clonedDb,
+        expectedVersion,
+        res,
+        'Conflito de concorrência ao desvincular fotografia da OS. Tente novamente.'
+      );
+      if (!committed) return null;
+
+      return { removedPhoto, pendingId: pendingItem.id, workOrderId: targetOS.id };
     });
 
-    try {
-      await saveDatabase(db);
-    } catch (dbErr) {
-      // Rollback: restaura metadados na OS e remove a pendência se a persistência falhar
-      os.photos.splice(photoIndex, 0, removedPhoto);
-      removePendingDeletion(db, pendingItem.id);
-      throw new Error(`Falha ao persistir alterações no banco de dados: ${dbErr.message}`);
+    if (!phase1) {
+      return;
     }
 
-    // 4. FASE 2: Tentativa imediata de exclusão física do arquivo no Storage
-    const deleteResult = await deletePhotoFile(removedPhoto);
+    // 4. FASE 2 (I/O externo fora do lock): remoção física do arquivo no Storage
+    const deleteResult = await deletePhotoFile(phase1.removedPhoto);
 
+    // 5. FASE 3 (Transacional + OCC): conclui remoção do Outbox ou registra falha de Storage
     if (deleteResult.success) {
-      // Sucesso na remoção física: conclui e remove da fila de pendências
-      removePendingDeletion(db, pendingItem.id);
-      try {
-        await saveDatabase(db);
-      } catch (saveErr) {
-        // Se o salvamento falhar aqui, o arquivo já foi excluído fisicamente;
-        // a limpeza futura será idempotente e detectará notFound sem erro
-      }
+      await runDatabaseTransaction(async ({ getDatabase: txGetDb, getCurrentDbVersion: txGetVersion, saveDatabase: txSaveDb }) => {
+        const db = txGetDb();
+        const expectedVersion = txGetVersion();
+        const clonedDb = {
+          ...db,
+          pendingPhotoDeletions: Array.isArray(db.pendingPhotoDeletions)
+            ? db.pendingPhotoDeletions.map((item) => (item ? { ...item } : item))
+            : []
+        };
+        removePendingDeletion(clonedDb, phase1.pendingId);
+        await txSaveDb(clonedDb, expectedVersion);
+      }).catch(() => {});
 
       return res.json({
         success: true,
@@ -2072,38 +2008,44 @@ app.delete('/api/work-orders/:id/photos/:photoId', requireAuth, async (req, res)
       });
     }
 
-    // Se a remoção física falhar (ex: Supabase temporariamente indisponível ou erro de rede):
-    // A foto permanece desvinculada da OS (sem corromper a OS), e a exclusão fica registrada na fila
-    pendingItem.status = 'failed';
-    pendingItem.attempts = (pendingItem.attempts || 0) + 1;
-    pendingItem.lastAttemptAt = new Date().toISOString();
-    pendingItem.lastError = sanitizeErrorMessage(deleteResult.error || 'Erro no storage');
-
-    try {
-      await saveDatabase(db);
-    } catch (saveErr) {
+    await runDatabaseTransaction(async ({ getDatabase: txGetDb, getCurrentDbVersion: txGetVersion, saveDatabase: txSaveDb }) => {
+      const db = txGetDb();
+      const expectedVersion = txGetVersion();
+      const nextPending = (Array.isArray(db.pendingPhotoDeletions) ? db.pendingPhotoDeletions : []).map((item) =>
+        item && item.id === phase1.pendingId
+          ? {
+              ...item,
+              status: 'failed',
+              attempts: (item.attempts || 0) + 1,
+              lastAttemptAt: new Date().toISOString(),
+              lastError: sanitizeErrorMessage(deleteResult.error || 'Erro no storage')
+            }
+          : item
+      );
+      await txSaveDb({ ...db, pendingPhotoDeletions: nextPending }, expectedVersion);
+    }).catch((saveErr) => {
       console.error('[Photos API] Erro ao registrar falha de storage na pendência:', sanitizeErrorMessage(saveErr.message));
-    }
+    });
 
-    console.warn(`[Photos API] Exclusão física remota pendente para foto ${photoId} (OS ${os.id}). Registrado para retry.`);
+    console.warn(`[Photos API] Exclusão física remota pendente para foto ${photoId} (OS ${phase1.workOrderId}). Registrado para retry.`);
 
     return res.json({
       success: true,
       message: 'Fotografia removida da OS. A exclusão definitiva no armazenamento remoto está pendente e será reprocessada.',
       pendingStorageDeletion: true,
-      pendingId: pendingItem.id
+      pendingId: phase1.pendingId
     });
   } catch (error) {
     const safeMsg = sanitizeErrorMessage(error.message);
     console.error('[Photos API] Erro ao excluir fotografia:', safeMsg);
-    res.status(500).json({ error: `Falha ao excluir fotografia: ${safeMsg}` });
+    res.status(error?.statusCode || 500).json({ error: `Falha ao excluir fotografia: ${safeMsg}` });
   }
 });
 
 // Consulta a fila de fotografias com exclusão pendente
 app.get('/api/work-orders/photos/pending-deletions', requireAuth, async (req, res) => {
   try {
-    if (req.user && req.user.role !== 'admin' && req.user.permissions && 
+    if (req.user && req.user.role !== 'admin' && req.user.permissions &&
         (req.user.permissions.workOrdersDelete === false || req.user.permissions.workOrders === false)) {
       return res.status(403).json({ error: 'Você não possui permissão para consultar exclusões pendentes.' });
     }
@@ -2122,19 +2064,32 @@ app.get('/api/work-orders/photos/pending-deletions', requireAuth, async (req, re
   }
 });
 
-// Reprocessa manualmente ou via job a exclusão de arquivos pendentes
+// Reprocessa manualmente ou via job a exclusão de arquivos pendentes (Storage fora do lock + atualização OCC)
 app.post('/api/work-orders/photos/cleanup-pending', requireAuth, async (req, res) => {
   try {
-    if (req.user && req.user.role !== 'admin' && req.user.permissions && 
+    if (req.user && req.user.role !== 'admin' && req.user.permissions &&
         (req.user.permissions.workOrdersDelete === false || req.user.permissions.workOrders === false)) {
       return res.status(403).json({ error: 'Você não possui permissão para processar exclusões de fotografias.' });
     }
 
-    const db = getDatabase();
-    const results = await processPendingDeletions(db);
+    const currentDb = getDatabase();
+    const snapshotQueue = Array.isArray(currentDb.pendingPhotoDeletions)
+      ? currentDb.pendingPhotoDeletions.map((x) => (x ? { ...x } : x))
+      : [];
+    const workSnap = { pendingPhotoDeletions: snapshotQueue };
+    const results = await processPendingDeletions(workSnap);
 
     if (results.processed > 0) {
-      await saveDatabase(db);
+      await runDatabaseTransaction(async ({ getDatabase: txGetDb, getCurrentDbVersion: txGetVersion, saveDatabase: txSaveDb }) => {
+        const freshDb = txGetDb();
+        const expectedVersion = txGetVersion();
+        const remainingMap = new Map((workSnap.pendingPhotoDeletions || []).map((r) => [r.id, r]));
+        const processedIds = new Set(snapshotQueue.map((x) => x.id));
+        const nextPending = (Array.isArray(freshDb.pendingPhotoDeletions) ? freshDb.pendingPhotoDeletions : [])
+          .filter((item) => !processedIds.has(item.id) || remainingMap.has(item.id))
+          .map((item) => remainingMap.get(item.id) || item);
+        await txSaveDb({ ...freshDb, pendingPhotoDeletions: nextPending }, expectedVersion);
+      });
     }
 
     res.json({
@@ -2145,7 +2100,7 @@ app.post('/api/work-orders/photos/cleanup-pending', requireAuth, async (req, res
   } catch (error) {
     const safeMsg = sanitizeErrorMessage(error.message);
     console.error('[Photos API] Erro ao reprocessar exclusões pendentes:', safeMsg);
-    res.status(500).json({ error: 'Falha ao processar fila de exclusões pendentes.' });
+    res.status(error?.statusCode || 500).json({ error: 'Falha ao processar fila de exclusões pendentes.' });
   }
 });
 
@@ -2248,177 +2203,183 @@ app.get('/api/sales', requireAuth, (req, res) => {
   res.json(db.sales || []);
 });
 
-app.post('/api/sales', requireAuth, async (req, res) => {
-  const db = getDatabase();
-  const nextNumber = ((db.sales || []).reduce((max, s) => Math.max(max, s.number || 100), 100)) + 1;
-
-  const items = (req.body.items || []).map(it => ({
-    ...it,
-    costPrice: resolveItemCost(db, it),
-    warrantyDays: resolveItemWarranty(db, it)
-  }));
-  // Dá baixa no estoque de cada produto vendido
-  items.forEach(item => {
-    if (item.productId) {
-      const prod = (db.products || []).find(p => p.id === item.productId);
-      if (prod) {
-        prod.stock = Math.max(0, prod.stock - Number(item.quantity || 1));
-      }
-    }
-  });
-
-  let customerCpf = req.body.customerCpf;
-  let customerAddress = toUpper(req.body.customerAddress);
-  let customerPhone = req.body.customerPhone;
-
-  if (req.body.customerId) {
-    const cust = (db.customers || []).find(c => c.id === req.body.customerId);
-    if (cust) {
-      if (!customerCpf && (cust.document || cust.cpfCnpj)) {
-        customerCpf = cust.document || cust.cpfCnpj;
-      }
-      if (!customerPhone && (cust.phone || cust.whatsapp)) {
-        customerPhone = cust.phone || cust.whatsapp;
-      }
-      if (!customerAddress) {
-        const addrParts = [
-          cust.street,
-          cust.number,
-          cust.neighborhood,
-          cust.city ? `${cust.city}/${cust.state || ''}` : ''
-        ].filter(Boolean);
-        if (addrParts.length > 0) {
-          customerAddress = toUpper(addrParts.join(', '));
-        }
-      }
-    }
+function requirePosPermission(req, res, next) {
+  const currentDb = getDatabase();
+  const users = Array.isArray(currentDb?.users) ? currentDb.users : [];
+  const freshUser = req.user?.id ? users.find((u) => u && u.id === req.user.id) : null;
+  const effectiveUser = freshUser || req.user;
+  if (
+    effectiveUser &&
+    effectiveUser.role !== 'admin' &&
+    effectiveUser.permissions &&
+    effectiveUser.permissions.pos === false
+  ) {
+    return res.status(403).json({
+      error: 'Você não possui permissão para operar o PDV e gerenciar vendas.',
+      code: 'FORBIDDEN_POS_PERMISSION'
+    });
   }
+  next();
+}
 
-  // Garante vínculo ou cadastro automático do cliente no banco
-  const associatedCust = findOrCreateCustomer(db, {
-    customerName: req.body.customerName,
-    customerCpf: customerCpf,
-    customerPhone: customerPhone,
-    customerAddress: customerAddress,
-    customerId: req.body.customerId
-  }, `Venda #${nextNumber}`);
-  const finalCustomerId = associatedCust ? associatedCust.id : (req.body.customerId || undefined);
+app.post('/api/sales', requireAuth, requirePosPermission, async (req, res) => {
+  return runDatabaseTransaction(async ({ getDatabase: txGetDb, getCurrentDbVersion: txGetVersion, saveDatabase: txSaveDb }) => {
+    const db = txGetDb();
+    const expectedVersion = txGetVersion();
+    const clientRequestId = extractClientRequestId(req);
 
-  const newSale = {
-    id: `sale-${Date.now()}`,
-    number: nextNumber,
-    receiptToken: generateSecureToken(),
-    customerId: finalCustomerId,
-    customerName: toUpper(req.body.customerName, 'CLIENTE BALCÃO'),
-    customerCpf: customerCpf || undefined,
-    customerAddress: customerAddress || undefined,
-    customerPhone: customerPhone || undefined,
-    ...resolveSellerInfo(db, req.body.sellerId, req.body.sellerName),
-    notes: toUpper(req.body.notes),
-    items,
-    subtotal: Number(req.body.subtotal || 0),
-    discount: Number(req.body.discount || 0),
-    total: Number(req.body.total || 0),
-    warrantyDays: req.body.warrantyDays !== undefined && req.body.warrantyDays !== null
-      ? Math.max(0, Number(req.body.warrantyDays))
-      : computeWarrantyFromItems(db, items, 90),
-    paymentMethod: req.body.paymentMethod || 'dinheiro',
-    installments: Number(req.body.installments || 1),
-    receivedAmount: Number(req.body.receivedAmount || req.body.total || 0),
-    changeAmount: Number(req.body.changeAmount || 0),
-    createdAt: new Date().toISOString(),
-    fiscalStatus: req.body.fiscalStatus || 'nao_emitida'
-  };
+    let result;
+    try {
+      result = createSaleTransactional(db, req.body || {}, {
+        findOrCreateCustomer,
+        generateSecureToken,
+        resolveItemCost,
+        resolveItemWarranty,
+        computeWarrantyFromItems,
+        resolveSellerInfo,
+        clientRequestId,
+        user: req.user,
+      });
+    } catch (err) {
+      if (err instanceof StockServiceError || (err && err.name === 'StockServiceError')) {
+        return sendStockErrorResponse(res, err);
+      }
+      throw err;
+    }
 
-  if (!db.sales) db.sales = [];
-  db.sales.unshift(newSale);
-  await saveDatabase(db);
+    if (!result.idempotentReplay) {
+      const committed = await commitTransactionalDb(
+        txSaveDb,
+        result.nextDb,
+        expectedVersion,
+        res,
+        'Conflito de concorrência ao registrar a venda. Recarregue e tente novamente.'
+      );
+      if (!committed) return;
+    }
 
-  res.status(201).json(newSale);
+    res.status(result.idempotentReplay ? 200 : 201).json(result.sale);
+  });
 });
 
 // Atualizar vendedor vinculado a uma venda
-app.put('/api/sales/:id/seller', requireAuth, async (req, res) => {
-  const db = getDatabase();
-  const idOrNum = String(req.params.id).trim().toLowerCase();
-  const index = (db.sales || []).findIndex(s =>
-    String(s.id).toLowerCase() === idOrNum || String(s.number) === idOrNum
-  );
-  if (index === -1) {
-    return res.status(404).json({ error: 'Venda não encontrada' });
-  }
-  const { sellerId, sellerName } = resolveSellerInfo(db, req.body.sellerId, req.body.sellerName);
-  db.sales[index] = {
-    ...db.sales[index],
-    sellerId,
-    sellerName
-  };
-  await saveDatabase(db);
-  res.json(db.sales[index]);
+app.put('/api/sales/:id/seller', requireAuth, requirePosPermission, async (req, res) => {
+  return runDatabaseTransaction(async ({ getDatabase: txGetDb, getCurrentDbVersion: txGetVersion, saveDatabase: txSaveDb }) => {
+    const db = txGetDb();
+    const expectedVersion = txGetVersion();
+    const clientRequestId = extractClientRequestId(req);
+
+    let result;
+    try {
+      result = updateSaleSellerTransactional(db, req.params.id, req.body || {}, {
+        resolveSellerInfo,
+        clientRequestId,
+        user: req.user,
+      });
+    } catch (err) {
+      if (err instanceof StockServiceError || (err && err.name === 'StockServiceError')) {
+        return sendStockErrorResponse(res, err);
+      }
+      throw err;
+    }
+
+    if (!result.idempotentReplay) {
+      const committed = await commitTransactionalDb(
+        txSaveDb,
+        result.nextDb,
+        expectedVersion,
+        res,
+        'Conflito de concorrência ao atualizar vendedor da venda. Recarregue e tente novamente.'
+      );
+      if (!committed) return;
+    }
+
+    res.json(result.sale);
+  });
 });
 
 // Cancelamento de Venda com estorno automático de estoque
-app.post('/api/sales/:id/cancel', requireAuth, requireAdminPassword, async (req, res) => {
-  const db = getDatabase();
-  const idOrNum = String(req.params.id).trim().toLowerCase();
-  const sale = (db.sales || []).find(s => 
-    String(s.id).toLowerCase() === idOrNum || String(s.number) === idOrNum
-  );
+app.post('/api/sales/:id/cancel', requireAuth, requirePosPermission, requireAdminPassword, async (req, res) => {
+  return runDatabaseTransaction(async ({ getDatabase: txGetDb, getCurrentDbVersion: txGetVersion, saveDatabase: txSaveDb }) => {
+    const db = txGetDb();
+    const expectedVersion = txGetVersion();
+    const clientRequestId = extractClientRequestId(req);
 
-  if (!sale) {
-    return res.status(404).json({ error: 'Venda não encontrada' });
-  }
-
-  if (sale.status === 'cancelada') {
-    return res.status(400).json({ error: 'Esta venda já está cancelada' });
-  }
-
-  // Estorna o estoque dos itens vendidos
-  (sale.items || []).forEach(item => {
-    if (item.productId) {
-      const prod = (db.products || []).find(p => p.id === item.productId);
-      if (prod) {
-        prod.stock = (Number(prod.stock) || 0) + Number(item.quantity || 1);
+    let result;
+    try {
+      result = cancelSaleTransactional(db, req.params.id, {
+        clientRequestId,
+        user: req.user,
+      });
+    } catch (err) {
+      if (err instanceof StockServiceError || (err && err.name === 'StockServiceError')) {
+        return sendStockErrorResponse(res, err);
       }
+      throw err;
     }
+
+    if (!result.idempotentReplay) {
+      const committed = await commitTransactionalDb(
+        txSaveDb,
+        result.nextDb,
+        expectedVersion,
+        res,
+        'Conflito de concorrência ao cancelar a venda. Recarregue e tente novamente.'
+      );
+      if (!committed) return;
+    }
+
+    res.json({
+      success: true,
+      message: 'Venda cancelada e estoque estornado com sucesso',
+      sale: result.sale,
+      movements: result.movements,
+      stockAudit: result.stockAudit,
+      ...(result.idempotentReplay ? { idempotentReplay: true } : {}),
+    });
   });
-
-  sale.status = 'cancelada';
-  sale.cancelledAt = new Date().toISOString();
-  await saveDatabase(db);
-
-  res.json({ success: true, message: 'Venda cancelada e estoque estornado com sucesso', sale });
 });
 
 // Exclusão definitiva de venda
-app.delete('/api/sales/:id', requireAuth, requireAdminPassword, async (req, res) => {
-  const db = getDatabase();
-  const idOrNum = String(req.params.id).trim().toLowerCase();
-  const saleIndex = (db.sales || []).findIndex(s => 
-    String(s.id).toLowerCase() === idOrNum || String(s.number) === idOrNum
-  );
+app.delete('/api/sales/:id', requireAuth, requirePosPermission, requireAdminPassword, async (req, res) => {
+  return runDatabaseTransaction(async ({ getDatabase: txGetDb, getCurrentDbVersion: txGetVersion, saveDatabase: txSaveDb }) => {
+    const db = txGetDb();
+    const expectedVersion = txGetVersion();
+    const clientRequestId = extractClientRequestId(req);
 
-  if (saleIndex === -1) {
-    return res.status(404).json({ error: 'Venda não encontrada' });
-  }
-
-  const sale = db.sales[saleIndex];
-  // Se a venda não estava cancelada, estorna o estoque antes de remover
-  if (sale.status !== 'cancelada') {
-    (sale.items || []).forEach(item => {
-      if (item.productId) {
-        const prod = (db.products || []).find(p => p.id === item.productId);
-        if (prod) {
-          prod.stock = (Number(prod.stock) || 0) + Number(item.quantity || 1);
-        }
+    let result;
+    try {
+      result = deleteSaleTransactional(db, req.params.id, {
+        clientRequestId,
+        user: req.user,
+      });
+    } catch (err) {
+      if (err instanceof StockServiceError || (err && err.name === 'StockServiceError')) {
+        return sendStockErrorResponse(res, err);
       }
+      throw err;
+    }
+
+    if (!result.idempotentReplay) {
+      const committed = await commitTransactionalDb(
+        txSaveDb,
+        result.nextDb,
+        expectedVersion,
+        res,
+        'Conflito de concorrência ao remover a venda. Recarregue e tente novamente.'
+      );
+      if (!committed) return;
+    }
+
+    res.json({
+      success: true,
+      message: 'Venda removida com sucesso',
+      deletedSale: result.deletedSale,
+      movements: result.movements,
+      stockAudit: result.stockAudit,
+      ...(result.idempotentReplay ? { idempotentReplay: true } : {}),
     });
-  }
-
-  db.sales.splice(saleIndex, 1);
-  await saveDatabase(db);
-
-  res.json({ success: true, message: 'Venda removida com sucesso' });
+  });
 });
 
 // ==========================================
@@ -2430,219 +2391,424 @@ app.get('/api/quotes', requireAuth, (req, res) => {
 });
 
 app.post('/api/quotes', requireAuth, async (req, res) => {
-  const db = getDatabase();
-  const nextNumber = ((db.quotes || []).reduce((max, q) => Math.max(max, q.number || 500), 500)) + 1;
-  const validDays = Number(req.body.validDays || 10);
-  const validUntil = new Date(Date.now() + validDays * 86400000).toISOString();
+  return runDatabaseTransaction(async ({ getDatabase: txGetDb, getCurrentDbVersion: txGetVersion, saveDatabase: txSaveDb }) => {
+    const db = txGetDb();
+    const expectedVersion = txGetVersion();
+    const existingQuotes = Array.isArray(db.quotes) ? [...db.quotes] : [];
+    const nextNumber = (existingQuotes.reduce((max, q) => Math.max(max, q.number || 500), 500)) + 1;
+    const validDays = Number(req.body.validDays || 10);
+    const validUntil = new Date(Date.now() + validDays * 86400000).toISOString();
 
-  const newQuote = {
-    id: `orc-${Date.now()}`,
-    number: nextNumber,
-    customerId: req.body.customerId,
-    customerName: toUpper(req.body.customerName),
-    customerPhone: req.body.customerPhone,
-    equipmentDesc: toUpper(req.body.equipmentDesc),
-    reportedIssue: toUpper(req.body.reportedIssue),
-    items: (req.body.items || []).map(it => ({
-      ...it,
-      description: toUpper(it.description),
-      costPrice: resolveItemCost(db, it),
-      warrantyDays: resolveItemWarranty(db, it)
-    })),
-    subtotal: Number(req.body.subtotal || 0),
-    discount: Number(req.body.discount || 0),
-    total: Number(req.body.total || 0),
-    validDays,
-    validUntil,
-    status: 'pendente',
-    notes: toUpper(req.body.notes),
-    createdAt: new Date().toISOString()
-  };
+    const newQuote = {
+      id: `orc-${Date.now()}`,
+      number: nextNumber,
+      customerId: req.body.customerId,
+      customerName: toUpper(req.body.customerName),
+      customerPhone: req.body.customerPhone,
+      equipmentDesc: toUpper(req.body.equipmentDesc),
+      reportedIssue: toUpper(req.body.reportedIssue),
+      items: (req.body.items || []).map((it) => ({
+        ...it,
+        description: toUpper(it.description),
+        costPrice: resolveItemCost(db, it),
+        warrantyDays: resolveItemWarranty(db, it)
+      })),
+      subtotal: Number(req.body.subtotal || 0),
+      discount: Number(req.body.discount || 0),
+      total: Number(req.body.total || 0),
+      validDays,
+      validUntil,
+      status: 'pendente',
+      notes: toUpper(req.body.notes),
+      createdAt: new Date().toISOString()
+    };
 
-  if (!db.quotes) db.quotes = [];
-  db.quotes.unshift(newQuote);
-  await saveDatabase(db);
+    const nextDb = {
+      ...db,
+      quotes: [newQuote, ...existingQuotes]
+    };
 
-  res.status(201).json(newQuote);
+    const committed = await commitTransactionalDb(
+      txSaveDb,
+      nextDb,
+      expectedVersion,
+      res,
+      'Conflito de concorrência ao cadastrar orçamento. Recarregue e tente novamente.'
+    );
+    if (!committed) return;
+
+    res.status(201).json(newQuote);
+  });
 });
 
 app.put('/api/quotes/:id', requireAuth, async (req, res) => {
-  const db = getDatabase();
-  const index = (db.quotes || []).findIndex(q => q.id === req.params.id);
-  if (index === -1) {
-    return res.status(404).json({ error: 'Orçamento não encontrado' });
-  }
+  return runDatabaseTransaction(async ({ getDatabase: txGetDb, getCurrentDbVersion: txGetVersion, saveDatabase: txSaveDb }) => {
+    const db = txGetDb();
+    const expectedVersion = txGetVersion();
+    const existingQuotes = Array.isArray(db.quotes) ? [...db.quotes] : [];
+    const index = existingQuotes.findIndex((q) => q.id === req.params.id);
+    if (index === -1) {
+      return res.status(404).json({ error: 'Orçamento não encontrado' });
+    }
 
-  const body = req.body;
-  const updated = {
-    ...db.quotes[index],
-    ...body,
-    customerName: body.customerName !== undefined ? toUpper(body.customerName) : db.quotes[index].customerName,
-    equipmentDesc: body.equipmentDesc !== undefined ? toUpper(body.equipmentDesc) : db.quotes[index].equipmentDesc,
-    reportedIssue: body.reportedIssue !== undefined ? toUpper(body.reportedIssue) : db.quotes[index].reportedIssue,
-    notes: body.notes !== undefined ? toUpper(body.notes) : db.quotes[index].notes
-  };
-  db.quotes[index] = updated;
-  await saveDatabase(db);
-  res.json(updated);
+    const body = req.body || {};
+    const existing = existingQuotes[index];
+    const updated = {
+      ...existing,
+      ...body,
+      customerName: body.customerName !== undefined ? toUpper(body.customerName) : existing.customerName,
+      equipmentDesc: body.equipmentDesc !== undefined ? toUpper(body.equipmentDesc) : existing.equipmentDesc,
+      reportedIssue: body.reportedIssue !== undefined ? toUpper(body.reportedIssue) : existing.reportedIssue,
+      notes: body.notes !== undefined ? toUpper(body.notes) : existing.notes
+    };
+    existingQuotes[index] = updated;
+    const nextDb = { ...db, quotes: existingQuotes };
+
+    const committed = await commitTransactionalDb(
+      txSaveDb,
+      nextDb,
+      expectedVersion,
+      res,
+      'Conflito de concorrência ao atualizar orçamento. Recarregue e tente novamente.'
+    );
+    if (!committed) return;
+
+    res.json(updated);
+  });
 });
 
 app.delete('/api/quotes/:id', requireAuth, requireAdminPassword, async (req, res) => {
-  const db = getDatabase();
-  const initialCount = (db.quotes || []).length;
-  db.quotes = (db.quotes || []).filter(q => q.id !== req.params.id);
-  if (db.quotes.length === initialCount) {
-    return res.status(404).json({ error: 'Orçamento não encontrado' });
-  }
-  await saveDatabase(db);
-  res.json({ success: true, message: 'Orçamento removido com sucesso' });
+  return runDatabaseTransaction(async ({ getDatabase: txGetDb, getCurrentDbVersion: txGetVersion, saveDatabase: txSaveDb }) => {
+    const db = txGetDb();
+    const expectedVersion = txGetVersion();
+    const existingQuotes = Array.isArray(db.quotes) ? db.quotes : [];
+    const nextQuotes = existingQuotes.filter((q) => q.id !== req.params.id);
+    if (nextQuotes.length === existingQuotes.length) {
+      return res.status(404).json({ error: 'Orçamento não encontrado' });
+    }
+
+    const nextDb = { ...db, quotes: nextQuotes };
+    const committed = await commitTransactionalDb(
+      txSaveDb,
+      nextDb,
+      expectedVersion,
+      res,
+      'Conflito de concorrência ao excluir orçamento. Recarregue e tente novamente.'
+    );
+    if (!committed) return;
+
+    res.json({ success: true, message: 'Orçamento removido com sucesso' });
+  });
 });
 
 // Converter Orçamento em Ordem de Serviço em 1 clique
-app.post('/api/quotes/:id/convert-to-os', requireAuth, async (req, res) => {
-  const db = getDatabase();
-  const quote = (db.quotes || []).find(q => q.id === req.params.id);
-  if (!quote) {
-    return res.status(404).json({ error: 'Orçamento não encontrado' });
-  }
+app.post('/api/quotes/:id/convert-to-os', requireAuth, requireQuoteConvertPermission, async (req, res) => {
+  return runDatabaseTransaction(async ({ getDatabase: txGetDb, getCurrentDbVersion: txGetVersion, saveDatabase: txSaveDb }) => {
+    const db = txGetDb();
+    const expectedVersion = txGetVersion();
+    const clientRequestId = extractClientRequestId(req);
 
-  const nextOSNumber = ((db.workOrders || []).reduce((max, o) => Math.max(max, o.number || 1000), 1000)) + 1;
+    let result;
+    try {
+      result = convertQuoteToWorkOrderTransactional(db, req.params.id, req.body || {}, {
+        generateSecureToken,
+        computeWarrantyFromItems,
+        clientRequestId,
+        user: req.user
+      });
+    } catch (err) {
+      if (err instanceof StockServiceError || (err && err.name === 'StockServiceError')) {
+        return sendStockErrorResponse(res, err);
+      }
+      throw err;
+    }
 
-  let partsTotal = 0;
-  let servicesTotal = 0;
-  quote.items.forEach(it => {
-    if (it.type === 'peca') partsTotal += it.total;
-    else servicesTotal += it.total;
+    if (!result.idempotentReplay) {
+      const committed = await commitTransactionalDb(
+        txSaveDb,
+        result.nextDb,
+        expectedVersion,
+        res,
+        'Conflito de concorrência ao converter orçamento em OS. Recarregue e tente novamente.'
+      );
+      if (!committed) return;
+    }
+
+    res.status(result.idempotentReplay ? 200 : 201).json({
+      message: 'Orçamento convertido em OS com sucesso!',
+      workOrder: result.workOrder,
+      quote: result.quote,
+      ...(result.idempotentReplay ? { idempotentReplay: true } : {})
+    });
   });
-
-  const customer = quote.customerId ? (db.customers || []).find(c => c.id === quote.customerId) : null;
-  const customerAddress = customer ? [
-    customer.street ? `${customer.street}${customer.number ? ', ' + customer.number : ''}` : '',
-    customer.complement ? `(${customer.complement})` : '',
-    customer.neighborhood,
-    customer.city ? `${customer.city}${customer.state ? '/' + customer.state : ''}` : '',
-    customer.cep ? `CEP: ${customer.cep}` : ''
-  ].filter(Boolean).join(' - ') : '';
-
-  const newOS = {
-    id: `os-${Date.now()}`,
-    number: nextOSNumber,
-    trackingToken: generateSecureToken(),
-    customerId: quote.customerId,
-    customerName: quote.customerName,
-    customerPhone: quote.customerPhone,
-    customerAddress: toUpper(customerAddress),
-    customerCpf: customer ? (customer.document || '') : '',
-    customerEmail: customer ? (customer.email || '') : '',
-    equipmentType: 'outro',
-    brand: '',
-    model: quote.equipmentDesc || 'Equipamento do Orçamento',
-    serialNumber: '',
-    accessories: '',
-    reportedIssue: quote.reportedIssue || 'Aprovado a partir de Orçamento prévio',
-    technicalReport: `Gerado a partir do Orçamento #${quote.number}`,
-    additionalInfo: quote.notes ? toUpper(quote.notes) : '',
-    status: 'aprovada',
-    checklist: {
-      ligando: true,
-      carregadorFonte: false,
-      caboForca: false,
-      avariasVisiveis: '',
-      senhaAparelho: '',
-      testadoNaEntrada: true
-    },
-    items: quote.items,
-    partsTotal,
-    servicesTotal,
-    discount: quote.discount || 0,
-    total: quote.total,
-    warrantyDays: computeWarrantyFromItems(db, quote.items || [], 90),
-    entryDate: new Date().toISOString(),
-    technicianName: 'Técnico Responsável',
-    paymentStatus: 'pendente'
-  };
-
-  quote.status = 'convertido_os';
-
-  if (!db.workOrders) db.workOrders = [];
-  db.workOrders.unshift(newOS);
-  await saveDatabase(db);
-
-  res.status(201).json({ message: 'Orçamento convertido em OS com sucesso!', workOrder: newOS });
 });
 
 // ==========================================
-// PRODUTOS & PEÇAS (ESTOQUE)
+// PRODUTOS & PEÇAS (ESTOQUE E MOVIMENTAÇÕES)
 // ==========================================
+function requireInventoryPermission(req, res, next) {
+  const currentDb = getDatabase();
+  const users = Array.isArray(currentDb?.users) ? currentDb.users : [];
+  const freshUser = req.user?.id ? users.find((u) => u && u.id === req.user.id) : null;
+  const effectiveUser = freshUser || req.user;
+  if (
+    effectiveUser &&
+    effectiveUser.role !== 'admin' &&
+    effectiveUser.permissions &&
+    effectiveUser.permissions.inventory === false
+  ) {
+    return res.status(403).json({
+      error: 'Você não possui permissão para cadastrar, editar, inativar ou movimentar produtos e estoque.',
+      code: 'FORBIDDEN_INVENTORY_PERMISSION'
+    });
+  }
+  next();
+}
+
+function sendStockErrorResponse(res, err) {
+  if (err instanceof StockServiceError || (err && err.name === 'StockServiceError' && err.statusCode)) {
+    return res.status(err.statusCode || 400).json({
+      error: err.message,
+      code: err.code || 'STOCK_ERROR',
+      ...(err.details ? { details: err.details } : {})
+    });
+  }
+  throw err;
+}
+
+function extractClientRequestId(req) {
+  const bodyKey = req.body && req.body.clientRequestId !== undefined ? req.body.clientRequestId : undefined;
+  const headerKey = req.headers['x-idempotency-key'];
+  const raw = bodyKey !== undefined ? bodyKey : headerKey;
+  if (raw === undefined || raw === null) return undefined;
+  const trimmed = String(raw).trim();
+  return trimmed === '' ? undefined : trimmed;
+}
+
 app.get('/api/products', requireAuth, (req, res) => {
   const db = getDatabase();
   res.json(db.products || []);
 });
 
-app.post('/api/products', requireAuth, async (req, res) => {
-  const db = getDatabase();
-  const newProduct = {
-    id: `prod-${Date.now()}`,
-    code: toUpper(req.body.code, `PRD${Date.now().toString().slice(-4)}`),
-    name: toUpper(req.body.name),
-    category: req.body.category || 'pecas',
-    brand: toUpper(req.body.brand),
-    costPrice: Number(req.body.costPrice || 0),
-    sellingPrice: Number(req.body.sellingPrice || 0),
-    stock: Number(req.body.stock || 0),
-    minStock: Number(req.body.minStock || 2),
-    unit: toUpper(req.body.unit, 'UN'),
-    ncm: toUpper(req.body.ncm, '84717090'),
-    cfop: toUpper(req.body.cfop, '5102'),
-    warrantyDays: req.body.warrantyDays !== undefined && req.body.warrantyDays !== '' ? Math.max(0, Number(req.body.warrantyDays)) : 90,
-    imageUrl: req.body.imageUrl || undefined,
-    isActive: true
-  };
+app.post('/api/products', requireAuth, requireInventoryPermission, async (req, res) => {
+  return runDatabaseTransaction(async ({ getDatabase: txGetDb, getCurrentDbVersion: txGetVersion, saveDatabase: txSaveDb }) => {
+    const db = txGetDb();
+    const expectedVersion = txGetVersion();
+    const clientRequestId = extractClientRequestId(req);
 
-  if (!db.products) db.products = [];
-  db.products.push(newProduct);
-  await saveDatabase(db);
+    let result;
+    try {
+      result = createProductTransactional(db, req.body || {}, {
+        clientRequestId,
+        user: req.user
+      });
+    } catch (err) {
+      if (err instanceof StockServiceError || (err && err.name === 'StockServiceError')) {
+        return sendStockErrorResponse(res, err);
+      }
+      throw err;
+    }
 
-  res.status(201).json(newProduct);
+    if (!result.idempotentReplay) {
+      const committed = await commitTransactionalDb(
+        txSaveDb,
+        result.nextDb,
+        expectedVersion,
+        res,
+        'Conflito de concorrência ao cadastrar produto. Tente novamente.'
+      );
+      if (!committed) return;
+    }
+
+    res.status(result.idempotentReplay ? 200 : 201).json(result.product);
+  });
 });
 
-app.put('/api/products/:id', requireAuth, async (req, res) => {
+app.put('/api/products/:id', requireAuth, requireInventoryPermission, async (req, res) => {
+  return runDatabaseTransaction(async ({ getDatabase: txGetDb, getCurrentDbVersion: txGetVersion, saveDatabase: txSaveDb }) => {
+    const db = txGetDb();
+    const expectedVersion = txGetVersion();
+    const clientRequestId = extractClientRequestId(req);
+
+    let result;
+    try {
+      result = updateProductTransactional(db, req.params.id, req.body || {}, {
+        clientRequestId,
+        user: req.user
+      });
+    } catch (err) {
+      if (err instanceof StockServiceError || (err && err.name === 'StockServiceError')) {
+        return sendStockErrorResponse(res, err);
+      }
+      throw err;
+    }
+
+    if (!result.idempotentReplay) {
+      const committed = await commitTransactionalDb(
+        txSaveDb,
+        result.nextDb,
+        expectedVersion,
+        res,
+        'Conflito de concorrência ao atualizar produto. Tente novamente.'
+      );
+      if (!committed) return;
+    }
+
+    res.json(result.product);
+  });
+});
+
+app.post('/api/products/:id/inactivate', requireAuth, requireInventoryPermission, async (req, res) => {
+  return runDatabaseTransaction(async ({ getDatabase: txGetDb, getCurrentDbVersion: txGetVersion, saveDatabase: txSaveDb }) => {
+    const db = txGetDb();
+    const expectedVersion = txGetVersion();
+    const clientRequestId = extractClientRequestId(req);
+
+    let result;
+    try {
+      result = inactivateProductTransactional(db, req.params.id, {
+        clientRequestId,
+        user: req.user
+      });
+    } catch (err) {
+      if (err instanceof StockServiceError || (err && err.name === 'StockServiceError')) {
+        return sendStockErrorResponse(res, err);
+      }
+      throw err;
+    }
+
+    if (!result.idempotentReplay) {
+      const committed = await commitTransactionalDb(
+        txSaveDb,
+        result.nextDb,
+        expectedVersion,
+        res,
+        'Conflito de concorrência ao inativar produto. Tente novamente.'
+      );
+      if (!committed) return;
+    }
+
+    res.json({
+      success: true,
+      product: result.product,
+      idempotentReplay: result.idempotentReplay
+    });
+  });
+});
+
+app.delete('/api/products/:id', requireAuth, requireInventoryPermission, requireAdminPassword, async (req, res) => {
+  return runDatabaseTransaction(async ({ getDatabase: txGetDb, getCurrentDbVersion: txGetVersion, saveDatabase: txSaveDb }) => {
+    const db = txGetDb();
+    const expectedVersion = txGetVersion();
+
+    let result;
+    try {
+      result = deleteProductTransactional(db, req.params.id);
+    } catch (err) {
+      if (err instanceof StockServiceError || (err && err.name === 'StockServiceError')) {
+        return sendStockErrorResponse(res, err);
+      }
+      throw err;
+    }
+
+    const committed = await commitTransactionalDb(
+      txSaveDb,
+      result.nextDb,
+      expectedVersion,
+      res,
+      'Conflito de concorrência ao excluir produto. Tente novamente.'
+    );
+    if (!committed) return;
+
+    res.json({ success: true });
+  });
+});
+
+app.get('/api/stock-movements', requireAuth, requireInventoryPermission, (req, res) => {
   const db = getDatabase();
-  const index = (db.products || []).findIndex(p => p.id === req.params.id);
-  if (index === -1) {
-    return res.status(404).json({ error: 'Produto não encontrado' });
+  const productId = req.query.productId ? String(req.query.productId).trim() : '';
+  const type = req.query.type ? String(req.query.type).trim() : '';
+  const referenceType = req.query.referenceType ? String(req.query.referenceType).trim() : '';
+  const limitParam = req.query.limit ? Number(req.query.limit) : 0;
+
+  let list = Array.isArray(db.stockMovements) ? [...db.stockMovements] : [];
+  if (productId) {
+    list = list.filter((m) => m && m.productId === productId);
+  }
+  if (type) {
+    list = list.filter((m) => m && m.type === type);
+  }
+  if (referenceType) {
+    list = list.filter((m) => m && m.referenceType === referenceType);
   }
 
-  const body = req.body;
-  const updated = {
-    ...db.products[index],
-    ...body,
-    code: body.code !== undefined ? toUpper(body.code) : db.products[index].code,
-    name: body.name !== undefined ? toUpper(body.name) : db.products[index].name,
-    brand: body.brand !== undefined ? toUpper(body.brand) : db.products[index].brand,
-    unit: body.unit !== undefined ? toUpper(body.unit) : db.products[index].unit,
-    ncm: body.ncm !== undefined ? toUpper(body.ncm) : db.products[index].ncm,
-    cfop: body.cfop !== undefined ? toUpper(body.cfop) : db.products[index].cfop,
-    costPrice: Number(body.costPrice !== undefined ? body.costPrice : db.products[index].costPrice),
-    sellingPrice: Number(body.sellingPrice !== undefined ? body.sellingPrice : db.products[index].sellingPrice),
-    stock: Number(body.stock !== undefined ? body.stock : db.products[index].stock),
-    minStock: Number(body.minStock !== undefined ? body.minStock : db.products[index].minStock),
-    warrantyDays: body.warrantyDays !== undefined && body.warrantyDays !== ''
-      ? Math.max(0, Number(body.warrantyDays))
-      : (db.products[index].warrantyDays !== undefined ? Number(db.products[index].warrantyDays) : 90),
-    imageUrl: body.imageUrl !== undefined ? body.imageUrl : db.products[index].imageUrl
-  };
+  list = list
+    .map((item, idx) => ({ item, idx }))
+    .sort((a, b) => {
+      const ta = a.item?.createdAt ? Date.parse(a.item.createdAt) : 0;
+      const tb = b.item?.createdAt ? Date.parse(b.item.createdAt) : 0;
+      if (tb !== ta) return tb - ta;
+      return b.idx - a.idx;
+    })
+    .map((entry) => entry.item);
 
-  db.products[index] = updated;
-  await saveDatabase(db);
-  res.json(updated);
+  if (Number.isFinite(limitParam) && limitParam > 0) {
+    list = list.slice(0, Math.min(limitParam, 1000));
+  }
+
+  res.json(list);
 });
 
-app.delete('/api/products/:id', requireAuth, requireAdminPassword, async (req, res) => {
-  const db = getDatabase();
-  db.products = (db.products || []).filter(p => p.id !== req.params.id);
-  await saveDatabase(db);
-  res.json({ success: true });
+app.post('/api/stock-movements', requireAuth, requireInventoryPermission, async (req, res) => {
+  return runDatabaseTransaction(async ({ getDatabase: txGetDb, getCurrentDbVersion: txGetVersion, saveDatabase: txSaveDb }) => {
+    const db = txGetDb();
+    const expectedVersion = txGetVersion();
+    const body = req.body || {};
+    const clientRequestId = extractClientRequestId(req);
+
+    let result;
+    try {
+      result = applyManualStockMovement(db, {
+        productId: body.productId,
+        type: body.type,
+        quantity: body.quantity,
+        reason: body.reason,
+        unitCost: body.unitCost,
+        clientRequestId,
+        user: req.user
+      });
+    } catch (err) {
+      if (err instanceof StockServiceError || (err && err.name === 'StockServiceError')) {
+        return sendStockErrorResponse(res, err);
+      }
+      throw err;
+    }
+
+    if (!result.idempotentReplay) {
+      const committed = await commitTransactionalDb(
+        txSaveDb,
+        result.nextDb,
+        expectedVersion,
+        res,
+        'Conflito de concorrência ao registrar movimentação de estoque. Tente novamente.'
+      );
+      if (!committed) return;
+    }
+
+    res.status(result.idempotentReplay ? 200 : 201).json({
+      success: true,
+      movement: result.movement,
+      product: result.product,
+      idempotentReplay: result.idempotentReplay
+    });
+  });
+});
+
+app.all('/api/stock-movements/:id', requireAuth, requireInventoryPermission, (req, res) => {
+  return res.status(405).json({
+    error: 'Movimentações de estoque são imutáveis (append-only) e não podem ser alteradas ou excluídas.',
+    code: 'STOCK_MOVEMENT_IMMUTABLE'
+  });
 });
 
 // ==========================================
@@ -3366,7 +3532,7 @@ app.post('/api/fiscal/emit', requireAuth, async (req, res) => {
   if (result.success) {
     res.json(result);
   } else {
-    res.status(400).json(result);
+    res.status(result.statusCode || 400).json(result);
   }
 });
 
@@ -3376,61 +3542,114 @@ app.get('/api/fiscal/config', requireAuth, (req, res) => {
 });
 
 app.put('/api/fiscal/config', requireAuth, async (req, res) => {
-  const db = getDatabase();
-  db.fiscalConfig = {
-    ...db.fiscalConfig,
-    ...req.body
-  };
-  await saveDatabase(db);
-  res.json(db.fiscalConfig);
+  return runDatabaseTransaction(async ({ getDatabase: txGetDb, getCurrentDbVersion: txGetVersion, saveDatabase: txSaveDb }) => {
+    const db = txGetDb();
+    const expectedVersion = txGetVersion();
+    const nextConfig = {
+      ...db.fiscalConfig,
+      ...(req.body || {})
+    };
+    const nextDb = {
+      ...db,
+      fiscalConfig: nextConfig
+    };
+
+    const committed = await commitTransactionalDb(
+      txSaveDb,
+      nextDb,
+      expectedVersion,
+      res,
+      'Conflito de concorrência ao atualizar configurações fiscais. Tente novamente.'
+    );
+    if (!committed) return;
+
+    res.json(nextConfig);
+  });
 });
 
 // ==========================================
 // BACKUP DIÁRIO & RESTAURAÇÃO
 // ==========================================
+function requireBackupPermission(req, res, next) {
+  const currentDb = getDatabase();
+  const users = Array.isArray(currentDb?.users) ? currentDb.users : [];
+  const freshUser = req.user?.id ? users.find((u) => u && u.id === req.user.id) : null;
+  const effectiveUser = freshUser || req.user;
+  if (
+    effectiveUser &&
+    effectiveUser.role !== 'admin' &&
+    effectiveUser.permissions &&
+    effectiveUser.permissions.backup === false
+  ) {
+    return res.status(403).json({
+      error: 'Você não possui permissão para executar ou restaurar backups.',
+      code: 'FORBIDDEN_BACKUP_PERMISSION'
+    });
+  }
+  next();
+}
+
 app.get('/api/backup', requireAuth, (req, res) => {
   const db = getDatabase();
   const settings = db.backupSettings || {};
-  const physicalFiles = listPhysicalBackups(settings.backupDirectory);
+  const effectiveBackupDirectory = resolveBackupDirectory(settings);
+  const physicalFiles = listPhysicalBackups(effectiveBackupDirectory);
 
   res.json({
     settings,
+    effectiveBackupDirectory,
     history: db.backupHistory || [],
     files: physicalFiles
   });
 });
 
-app.post('/api/backup/run', requireAuth, (req, res) => {
-  const { customDestination } = req.body;
-  const result = executeBackup('manual', customDestination);
+app.post('/api/backup/run', requireAuth, requireBackupPermission, async (req, res) => {
+  const { customDestination } = req.body || {};
+  const result = await executeBackup('manual', customDestination);
   if (result.success) {
     res.json(result);
   } else {
-    res.status(500).json(result);
+    res.status(result.statusCode || 500).json(result);
   }
 });
 
-app.put('/api/backup/settings', requireAuth, async (req, res) => {
-  const db = getDatabase();
-  db.backupSettings = {
-    ...db.backupSettings,
-    ...req.body
-  };
-  await saveDatabase(db);
-  res.json(db.backupSettings);
+app.put('/api/backup/settings', requireAuth, requireBackupPermission, async (req, res) => {
+  return runDatabaseTransaction(async ({ getDatabase: txGetDb, getCurrentDbVersion: txGetVersion, saveDatabase: txSaveDb }) => {
+    const db = txGetDb();
+    const expectedVersion = txGetVersion();
+    const nextSettings = {
+      ...db.backupSettings,
+      ...(req.body || {})
+    };
+    const nextDb = {
+      ...db,
+      backupSettings: nextSettings
+    };
+
+    const committed = await commitTransactionalDb(
+      txSaveDb,
+      nextDb,
+      expectedVersion,
+      res,
+      'Conflito de concorrência ao atualizar configurações de backup. Tente novamente.'
+    );
+    if (!committed) return;
+
+    res.json(nextSettings);
+  });
 });
 
-app.post('/api/backup/restore', requireAuth, (req, res) => {
-  const { backupFilePath } = req.body;
+app.post('/api/backup/restore', requireAuth, requireBackupPermission, async (req, res) => {
+  const { backupFilePath } = req.body || {};
   if (!backupFilePath) {
     return res.status(400).json({ error: 'Caminho do arquivo de backup é obrigatório' });
   }
 
-  const result = restoreBackup(backupFilePath);
+  const result = await restoreBackup(backupFilePath);
   if (result.success) {
     res.json(result);
   } else {
-    res.status(500).json(result);
+    res.status(result.statusCode || 500).json(result);
   }
 });
 
@@ -4182,14 +4401,14 @@ async function commitTransactionalDb(txSaveFn, nextDb, expectedVersion, res, con
     await txSaveFn(nextDb, expectedVersion);
     return true;
   } catch (err) {
-    if (typeof invalidateDatabaseCache === 'function') {
-      invalidateDatabaseCache();
-    }
     if (
       err &&
       (err.code === 'OCC_CONFLICT' ||
         (err.message && err.message.includes('CONFLITO_CONCORRENCIA')))
     ) {
+      if (typeof invalidateDatabaseCache === 'function') {
+        invalidateDatabaseCache();
+      }
       res.status(409).json({
         success: false,
         error:
@@ -4199,6 +4418,7 @@ async function commitTransactionalDb(txSaveFn, nextDb, expectedVersion, res, con
       });
       return false;
     }
+    // Fail-closed preservando cache e estado anterior em RAM em caso de erro de schema OCC ou falha de persistência
     res.status(503).json({
       success: false,
       error:
@@ -8186,7 +8406,7 @@ app.post('/api/whatsapp/send-sale-pdf', requireAuth, async (req, res) => {
       autoSend !== false,
       storeDdd,
       text,
-      store.documentsDirectory
+      resolveDocumentsDirectory(store)
     );
     res.json(result);
   } catch (err) {
@@ -8215,7 +8435,7 @@ app.post('/api/whatsapp/send-work-order-pdf', requireAuth, async (req, res) => {
       autoSend !== false,
       storeDdd,
       text,
-      store.documentsDirectory
+      resolveDocumentsDirectory(store)
     );
     res.json(result);
   } catch (err) {
@@ -8233,7 +8453,7 @@ app.post('/api/documents/save-report', requireAuth, (req, res) => {
     }
     const db = getDatabase();
     const store = db.storeSettings || {};
-    const documentsDir = store.documentsDirectory || path.join(osNode.homedir(), 'Documents', 'InfoTech_Documentos');
+    const documentsDir = resolveDocumentsDirectory(store);
     if (!fs.existsSync(documentsDir)) {
       fs.mkdirSync(documentsDir, { recursive: true });
     }

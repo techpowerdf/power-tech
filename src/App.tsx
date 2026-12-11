@@ -20,7 +20,8 @@ import {
   AuthUser,
   Seller,
   Expense,
-  DreContractFinancialEvent
+  DreContractFinancialEvent,
+  ManualStockMovementPayload
 } from './types';
 import { Sidebar, NavTab } from './components/Sidebar';
 import { Header } from './components/Header';
@@ -354,35 +355,68 @@ export const App: React.FC = () => {
 
   // Handlers para OS
   const handleSaveWorkOrder = async (osData: Partial<WorkOrder>): Promise<WorkOrder | void> => {
-    let result: WorkOrder | undefined;
-    if (osData.id) {
-      result = await api.updateWorkOrder(osData.id, osData);
-    } else {
-      const created = await api.createWorkOrder(osData);
-      result = created;
-      if (storeSettings?.autoPrintAfterSave) {
-        setPrintModalData({ type: 'os', data: created });
+    try {
+      let result: WorkOrder | undefined;
+      if (osData.id) {
+        result = await api.updateWorkOrder(osData.id, osData, osData.clientRequestId);
+      } else {
+        const created = await api.createWorkOrder(osData, osData.clientRequestId);
+        result = created;
+        if (storeSettings?.autoPrintAfterSave) {
+          setPrintModalData({ type: 'os', data: created });
+        }
       }
+      await loadAllData();
+      return result;
+    } catch (err: any) {
+      if (err?.code === 'OCC_CONFLICT') {
+        await loadAllData().catch(() => {});
+      }
+      throw err;
     }
-    await loadAllData();
-    return result;
   };
 
   const handleDeleteWorkOrder = async (id: string, adminPassword?: string) => {
-    await api.deleteWorkOrder(id, adminPassword);
-    await loadAllData();
+    try {
+      await api.deleteWorkOrder(id, adminPassword);
+      await loadAllData();
+    } catch (err: any) {
+      if (err?.code === 'OCC_CONFLICT') {
+        await loadAllData().catch(() => {});
+      }
+      throw err;
+    }
   };
 
   // Handlers para Vendas (PDV)
-  const handleFinishSale = async (saleData: Partial<Sale>) => {
-    const created = await api.createSale(saleData);
-    await loadAllData();
-    return created;
+  const handleFinishSale = async (saleData: Partial<Sale> & { clientRequestId?: string }) => {
+    try {
+      const created = await api.createSale(saleData);
+      await loadAllData();
+      return created;
+    } catch (err: any) {
+      if (
+        err?.code === 'OCC_CONFLICT' ||
+        err?.code === 'INSUFFICIENT_STOCK' ||
+        err?.code === 'INACTIVE_PRODUCT' ||
+        err?.code === 'PRODUCT_NOT_FOUND'
+      ) {
+        await loadAllData().catch(() => {});
+      }
+      throw err;
+    }
   };
 
-  const handleCancelSale = async (id: string, adminPassword?: string) => {
-    await api.cancelSale(id, adminPassword);
-    await loadAllData();
+  const handleCancelSale = async (id: string, adminPassword?: string, clientRequestId?: string) => {
+    try {
+      await api.cancelSale(id, adminPassword, clientRequestId);
+      await loadAllData();
+    } catch (err: any) {
+      if (err?.code === 'OCC_CONFLICT' || err?.code === 'SALE_ALREADY_CANCELED') {
+        await loadAllData().catch(() => {});
+      }
+      throw err;
+    }
   };
 
   // Handlers para Orçamentos
@@ -396,21 +430,40 @@ export const App: React.FC = () => {
     await loadAllData();
   };
 
-  const handleConvertToOS = async (quoteId: string) => {
-    const res = await api.convertQuoteToOS(quoteId);
-    alert(res.message);
-    await loadAllData();
-    setCurrentTab('os');
-    setResetToOverviewTrigger((prev) => prev + 1);
+  const handleConvertToOS = async (quoteId: string, clientRequestId?: string) => {
+    try {
+      const res = await api.convertQuoteToOS(quoteId, clientRequestId);
+      alert(res.message);
+      await loadAllData();
+      setCurrentTab('os');
+      setResetToOverviewTrigger((prev) => prev + 1);
+    } catch (err: any) {
+      if (err?.code === 'OCC_CONFLICT' || err?.code === 'QUOTE_ALREADY_CONVERTED') {
+        await loadAllData().catch(() => {});
+      }
+      throw err;
+    }
   };
 
-  // Handlers para Produtos
-  const handleSaveProduct = async (prodData: Partial<Product>) => {
+  // Handlers para Produtos e Movimentações Manuais de Estoque
+  const handleSaveProduct = async (prodData: Partial<Product>): Promise<Product> => {
+    let saved: Product;
     if (prodData.id) {
-      await api.updateProduct(prodData.id, prodData);
+      saved = await api.updateProduct(prodData.id, prodData);
     } else {
-      await api.createProduct(prodData);
+      saved = await api.createProduct(prodData);
     }
+    await loadAllData();
+    return saved;
+  };
+
+  const handleInactivateProduct = async (id: string, clientRequestId?: string) => {
+    await api.inactivateProduct(id, clientRequestId);
+    await loadAllData();
+  };
+
+  const handleCreateStockMovement = async (payload: ManualStockMovementPayload) => {
+    await api.createStockMovement(payload);
     await loadAllData();
   };
 
@@ -420,13 +473,15 @@ export const App: React.FC = () => {
   };
 
   // Handlers para Serviços
-  const handleSaveService = async (srvData: Partial<ServiceItem>) => {
+  const handleSaveService = async (srvData: Partial<ServiceItem>): Promise<ServiceItem> => {
+    let saved: ServiceItem;
     if (srvData.id) {
-      await api.updateService(srvData.id, srvData);
+      saved = await api.updateService(srvData.id, srvData);
     } else {
-      await api.createService(srvData);
+      saved = await api.createService(srvData);
     }
     await loadAllData();
+    return saved;
   };
 
   const handleDeleteService = async (id: string, adminPassword?: string) => {
@@ -466,9 +521,21 @@ export const App: React.FC = () => {
     await loadAllData();
   };
 
-  const handleUpdateSaleSeller = async (saleId: string, sellerId: string, sellerName: string) => {
-    await api.updateSaleSeller(saleId, sellerId, sellerName);
-    await loadAllData();
+  const handleUpdateSaleSeller = async (
+    saleId: string,
+    sellerId: string,
+    sellerName: string,
+    clientRequestId?: string
+  ) => {
+    try {
+      await api.updateSaleSeller(saleId, sellerId, sellerName, clientRequestId);
+      await loadAllData();
+    } catch (err: any) {
+      if (err?.code === 'OCC_CONFLICT') {
+        await loadAllData().catch(() => {});
+      }
+      throw err;
+    }
   };
 
   // Handlers para Despesas / Gastos da Empresa
@@ -700,8 +767,10 @@ export const App: React.FC = () => {
               sellers={sellers}
               storeSettings={storeSettings || undefined}
               canDelete={currentUser?.role === 'admin' || currentUser?.permissions?.workOrdersDelete !== false}
+              canManageInventory={!currentUser || currentUser.role === 'admin' || !currentUser.permissions || currentUser.permissions.inventory !== false}
               onSaveWorkOrder={handleSaveWorkOrder}
               onDeleteWorkOrder={handleDeleteWorkOrder}
+              onRefreshData={loadAllData}
               onPrintWorkOrder={(os, copiesMode) => setPrintModalData({ type: 'os', data: os, initialOSCopiesMode: copiesMode })}
               onSaveProduct={handleSaveProduct}
               onSaveService={handleSaveService}
@@ -732,6 +801,8 @@ export const App: React.FC = () => {
               onSaveCustomer={handleSaveCustomer}
               onSaveProduct={handleSaveProduct}
               onSaveService={handleSaveService}
+              onRefreshData={loadAllData}
+              canManageInventory={!currentUser || currentUser.role === 'admin' || !currentUser.permissions || currentUser.permissions.inventory !== false}
               initialCustomer={preselectedCustomerForSale}
               onClearInitialCustomer={() => setPreselectedCustomerForSale(null)}
               onOpenGeneralReport={() => setCurrentTab('relatorios')}
@@ -747,6 +818,8 @@ export const App: React.FC = () => {
               products={products}
               services={services}
               storeSettings={storeSettings || undefined}
+              hideRevenue={hideRevenue}
+              canConvertToOS={!currentUser || currentUser.role === 'admin' || !currentUser.permissions || (currentUser.permissions.quotes !== false && currentUser.permissions.workOrders !== false)}
               onCreateQuote={handleCreateQuote}
               onUpdateQuote={handleUpdateQuote}
               onConvertToOS={handleConvertToOS}
@@ -758,7 +831,11 @@ export const App: React.FC = () => {
             <InventoryView
               products={products}
               services={services}
+              hideRevenue={hideRevenue}
+              canManageInventory={!currentUser || currentUser.role === 'admin' || !currentUser.permissions || currentUser.permissions.inventory !== false}
               onSaveProduct={handleSaveProduct}
+              onInactivateProduct={handleInactivateProduct}
+              onCreateStockMovement={handleCreateStockMovement}
               onDeleteProduct={handleDeleteProduct}
               onSaveService={handleSaveService}
               onDeleteService={handleDeleteService}
@@ -768,7 +845,7 @@ export const App: React.FC = () => {
           {currentTab === 'servicos' && (
             <ServicesView
               services={services}
-              onSaveService={handleSaveService}
+              onSaveService={async (s) => { await handleSaveService(s); }}
               onDeleteService={handleDeleteService}
             />
           )}

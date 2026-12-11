@@ -11,9 +11,11 @@ import {
   Clock,
   CheckCircle,
   XCircle,
+  AlertCircle,
   X
 } from 'lucide-react';
 import { Quote, Customer, Product, ServiceItem, StoreSettings } from '../types';
+import { generateClientRequestId, formatStockApiError } from '../services/api';
 import { WarrantySelect } from '../components/WarrantySelect';
 import { formatWarrantyShort, resolveItemWarrantyDays } from '../utils/warrantyHelpers';
 
@@ -23,9 +25,11 @@ interface QuotesViewProps {
   products: Product[];
   services: ServiceItem[];
   storeSettings?: StoreSettings;
+  hideRevenue?: boolean;
+  canConvertToOS?: boolean;
   onCreateQuote: (quote: Partial<Quote>) => Promise<void>;
   onUpdateQuote: (id: string, quote: Partial<Quote>) => Promise<void>;
-  onConvertToOS: (id: string) => Promise<void>;
+  onConvertToOS: (id: string, clientRequestId?: string) => Promise<void>;
   onPrintQuote: (quote: Quote) => void;
 }
 
@@ -35,6 +39,8 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
   products,
   services,
   storeSettings,
+  hideRevenue = false,
+  canConvertToOS = true,
   onCreateQuote,
   onUpdateQuote,
   onConvertToOS,
@@ -42,6 +48,16 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
 }) => {
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
+  const [convertingQuoteId, setConvertingQuoteId] = useState<string | null>(null);
+  const [conversionError, setConversionError] = useState<string | null>(null);
+  const [isSubmittingQuote, setIsSubmittingQuote] = useState<boolean>(false);
+  const [quoteModalError, setQuoteModalError] = useState<string | null>(null);
+  const convertingQuoteRef = React.useRef<string | null>(null);
+  const convertRequestKeysRef = React.useRef<Record<string, string>>({});
+
+  const physicalActiveProducts = products.filter(
+    (p) => p && p.isActive !== false && p.category !== 'mao_de_obra'
+  );
 
   // Form State
   const [customerId, setCustomerId] = useState<string>('');
@@ -228,29 +244,67 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmittingQuote) return;
     if (!customerName || items.length === 0) {
-      alert('Informe o cliente e ao menos um item ou serviço no orçamento.');
+      setQuoteModalError('Informe o cliente e ao menos um item ou serviço no orçamento.');
       return;
     }
 
-    await onCreateQuote({
-      customerId,
-      customerName: customerName.trim().toUpperCase(),
-      customerPhone: customerPhone.trim(),
-      equipmentDesc: equipmentDesc.trim().toUpperCase(),
-      reportedIssue: reportedIssue.trim().toUpperCase(),
-      items: items.map((it) => ({
-        ...it,
-        description: (it.description || '').toUpperCase()
-      })),
-      subtotal,
-      discount,
-      total,
-      validDays,
-      notes: notes.trim().toUpperCase()
-    });
+    setIsSubmittingQuote(true);
+    setQuoteModalError(null);
+    try {
+      await onCreateQuote({
+        customerId,
+        customerName: customerName.trim().toUpperCase(),
+        customerPhone: customerPhone.trim(),
+        equipmentDesc: equipmentDesc.trim().toUpperCase(),
+        reportedIssue: reportedIssue.trim().toUpperCase(),
+        items: items.map((it) => ({
+          ...it,
+          description: (it.description || '').toUpperCase()
+        })),
+        subtotal,
+        discount,
+        total,
+        validDays,
+        notes: notes.trim().toUpperCase()
+      });
 
-    setIsModalOpen(false);
+      setIsModalOpen(false);
+    } catch (err: any) {
+      setQuoteModalError(formatStockApiError(err, 'Erro ao salvar orçamento.'));
+    } finally {
+      setIsSubmittingQuote(false);
+    }
+  };
+
+  const handleConvertQuote = async (quote: Quote) => {
+    if (!canConvertToOS || convertingQuoteRef.current === quote.id) return;
+    if (!window.confirm(`Aprovar e gerar automaticamente Ordem de Serviço da proposta #${quote.number}?`)) {
+      return;
+    }
+
+    if (!convertRequestKeysRef.current[quote.id]) {
+      convertRequestKeysRef.current[quote.id] = generateClientRequestId('quote-os');
+    }
+    const reqKey = convertRequestKeysRef.current[quote.id];
+
+    convertingQuoteRef.current = quote.id;
+    setConvertingQuoteId(quote.id);
+    setConversionError(null);
+    try {
+      await onConvertToOS(quote.id, reqKey);
+      delete convertRequestKeysRef.current[quote.id];
+    } catch (err: any) {
+      if (err?.code === 'IDEMPOTENCY_KEY_CONFLICT' || err?.code === 'QUOTE_ALREADY_CONVERTED') {
+        delete convertRequestKeysRef.current[quote.id];
+      }
+      const msg = formatStockApiError(err, 'Não foi possível converter o orçamento em Ordem de Serviço.');
+      setConversionError(`Orçamento #${quote.number}: ${msg}`);
+    } finally {
+      convertingQuoteRef.current = null;
+      setConvertingQuoteId(null);
+    }
   };
 
   const sendWhatsApp = (quote: Quote) => {
@@ -310,6 +364,24 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
         </button>
       </div>
 
+      {/* Erro de conversão de orçamento / estoque */}
+      {conversionError && (
+        <div className="p-3.5 rounded-xl bg-rose-950 border border-rose-500 text-rose-100 text-xs font-medium flex items-start justify-between gap-3 shadow-lg">
+          <div className="flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+            <span>{conversionError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setConversionError(null)}
+            className="text-rose-200 hover:text-white shrink-0"
+            title="Fechar aviso"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {/* Tabela de Orçamentos */}
       <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-xl">
         {/* Tabela Desktop (>= md) */}
@@ -360,22 +432,20 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                     )}
                   </td>
                   <td className="py-3 px-4 text-right font-bold text-white whitespace-nowrap">
-                    R$ {Number(quote.total).toFixed(2)}
+                    {hideRevenue ? 'R$ •••••' : `R$ ${Number(quote.total).toFixed(2)}`}
                   </td>
                   <td className="py-3 px-4 text-center whitespace-nowrap">
                     <div className="flex items-center justify-center gap-1.5">
-                      {quote.status === 'pendente' && (
+                      {quote.status === 'pendente' && canConvertToOS && (
                         <button
-                          onClick={() => {
-                            if (confirm(`Aprovar e gerar automaticamente Ordem de Serviço da proposta #${quote.number}?`)) {
-                              onConvertToOS(quote.id);
-                            }
-                          }}
-                          className="px-2 py-1 rounded bg-blue-600 hover:bg-blue-500 text-white font-bold text-[10px] flex items-center gap-1 shadow-sm transition"
+                          type="button"
+                          disabled={convertingQuoteId === quote.id}
+                          onClick={() => handleConvertQuote(quote)}
+                          className="px-2 py-1 rounded bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-bold text-[10px] flex items-center gap-1 shadow-sm transition"
                           title="Aprovar e Gerar OS em 1 clique"
                         >
                           <Wrench className="w-3 h-3" />
-                          <span>Gerar OS</span>
+                          <span>{convertingQuoteId === quote.id ? 'Convertendo...' : 'Gerar OS'}</span>
                         </button>
                       )}
 
@@ -445,7 +515,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                   </div>
                   <div className="text-right">
                     <span className="font-mono font-black text-white text-base block">
-                      R$ {Number(quote.total).toFixed(2)}
+                      {hideRevenue ? 'R$ •••••' : `R$ ${Number(quote.total).toFixed(2)}`}
                     </span>
                     <span className="text-[10px] text-slate-400 block">
                       Val: {new Date(quote.validUntil).toLocaleDateString('pt-BR')}
@@ -462,17 +532,15 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
 
                 {/* Ações Touch-Friendly */}
                 <div className="flex items-center gap-2 pt-2 border-t border-slate-800/80 flex-wrap">
-                  {quote.status === 'pendente' && (
+                  {quote.status === 'pendente' && canConvertToOS && (
                     <button
-                      onClick={() => {
-                        if (confirm(`Aprovar e gerar automaticamente Ordem de Serviço da proposta #${quote.number}?`)) {
-                          onConvertToOS(quote.id);
-                        }
-                      }}
-                      className="flex-1 py-2 px-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm transition"
+                      type="button"
+                      disabled={convertingQuoteId === quote.id}
+                      onClick={() => handleConvertQuote(quote)}
+                      className="flex-1 py-2 px-3 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm transition"
                     >
                       <Wrench className="w-3.5 h-3.5" />
-                      <span>Gerar OS</span>
+                      <span>{convertingQuoteId === quote.id ? 'Convertendo...' : 'Gerar OS'}</span>
                     </button>
                   )}
                   <button
@@ -624,7 +692,9 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                         >
                           <option value="">Selecione o serviço...</option>
                           {services.map((s) => (
-                            <option key={s.id} value={s.id}>{s.name} (Padrão: R$ {Number(s.price).toFixed(2)})</option>
+                            <option key={s.id} value={s.id}>
+                              {s.name} ({hideRevenue ? 'R$ •••••' : `Padrão: R$ ${Number(s.price).toFixed(2)}`})
+                            </option>
                           ))}
                         </select>
                       </div>
@@ -641,8 +711,10 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                           className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-white"
                         >
                           <option value="">Selecione a peça...</option>
-                          {products.map((p) => (
-                            <option key={p.id} value={p.id}>{p.name} (Estoque: {p.stock}) - Padrão: R$ {Number(p.sellingPrice).toFixed(2)}</option>
+                          {physicalActiveProducts.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name} (Estoque: {p.stock}) - Padrão: {hideRevenue ? 'R$ •••••' : `R$ ${Number(p.sellingPrice).toFixed(2)}`}
+                            </option>
                           ))}
                         </select>
                       </div>
@@ -741,7 +813,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                         </div>
                       </div>
 
-                      {itemType === 'avulso' && (
+                      {itemType === 'avulso' && !hideRevenue && (
                         <>
                           <div>
                             <label className="text-[10px] text-amber-300 font-bold uppercase block mb-1">
@@ -772,6 +844,17 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                             />
                           </div>
                         </>
+                      )}
+                      {itemType === 'avulso' && hideRevenue && (
+                        <div className="min-w-[170px]">
+                          <label className="text-[10px] text-slate-400 font-bold uppercase block mb-1">
+                            Garantia Item Avulso:
+                          </label>
+                          <WarrantySelect
+                            value={customItemWarrantyDays}
+                            onChange={setCustomItemWarrantyDays}
+                          />
+                        </div>
                       )}
                     </div>
 
@@ -827,25 +910,29 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                           />
                         </div>
 
-                        <div className="flex items-center gap-1" title="Alterar valor unitário">
-                          <span className="text-[10px] text-slate-400">Unit:</span>
-                          <div className="relative flex items-center">
-                            <span className="absolute left-1.5 text-[9px] text-slate-500 font-bold">R$</span>
-                            <input
-                              type="number"
-                              step="any"
-                              min="0"
-                              value={it.unitPrice}
-                              onChange={(e) => {
-                                const val = Math.max(0, parseFloat(e.target.value) || 0);
-                                setItems(items.map((item, i) => i === idx ? { ...item, unitPrice: val, total: item.quantity * val } : item));
-                              }}
-                              className="w-20 bg-slate-950 border border-slate-700 rounded pl-5 pr-1.5 py-0.5 text-xs text-white font-bold text-right font-mono"
-                            />
+                        {!hideRevenue && (
+                          <div className="flex items-center gap-1" title="Alterar valor unitário">
+                            <span className="text-[10px] text-slate-400">Unit:</span>
+                            <div className="relative flex items-center">
+                              <span className="absolute left-1.5 text-[9px] text-slate-500 font-bold">R$</span>
+                              <input
+                                type="number"
+                                step="any"
+                                min="0"
+                                value={it.unitPrice}
+                                onChange={(e) => {
+                                  const val = Math.max(0, parseFloat(e.target.value) || 0);
+                                  setItems(items.map((item, i) => i === idx ? { ...item, unitPrice: val, total: item.quantity * val } : item));
+                                }}
+                                className="w-20 bg-slate-950 border border-slate-700 rounded pl-5 pr-1.5 py-0.5 text-xs text-white font-bold text-right font-mono"
+                              />
+                            </div>
                           </div>
-                        </div>
+                        )}
 
-                        <span className="font-bold text-white font-mono w-20 text-right">R$ {Number(it.total).toFixed(2)}</span>
+                        <span className="font-bold text-white font-mono w-20 text-right">
+                          {hideRevenue ? 'R$ •••••' : `R$ ${Number(it.total).toFixed(2)}`}
+                        </span>
                         <button
                           type="button"
                           onClick={() => setItems(items.filter((_, i) => i !== idx))}
@@ -881,10 +968,17 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                 <div>
                   <label className="text-[11px] text-slate-400 block mb-1">Valor Total</label>
                   <div className="p-2 rounded-lg bg-slate-950 border border-purple-500/50 font-black text-purple-400 text-sm">
-                    R$ {total.toFixed(2)}
+                    {hideRevenue ? 'R$ •••••' : `R$ ${total.toFixed(2)}`}
                   </div>
                 </div>
               </div>
+
+              {quoteModalError && (
+                <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-200 text-xs flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                  <span>{quoteModalError}</span>
+                </div>
+              )}
 
               <div>
                 <label className="text-[11px] text-slate-400 block mb-1">Observações e Condições de Pagamento</label>
@@ -906,9 +1000,10 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-6 py-2 bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs rounded-lg shadow-md shadow-purple-600/30"
+                  disabled={isSubmittingQuote}
+                  className="px-6 py-2 bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white font-bold text-xs rounded-lg shadow-md shadow-purple-600/30"
                 >
-                  Criar Orçamento
+                  {isSubmittingQuote ? 'Criando...' : 'Criar Orçamento'}
                 </button>
               </div>
             </form>

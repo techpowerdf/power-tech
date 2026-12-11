@@ -19,7 +19,13 @@ const crypto = require('crypto');
 const { isSupabaseConfigured, getSupabaseClient } = require('./supabaseService');
 const { DATA_DIR } = require('./db');
 
-const BUCKET_NAME = 'work-order-photos';
+function getPhotosBucketName() {
+  const configured = typeof process.env.SUPABASE_PHOTOS_BUCKET === 'string'
+    ? process.env.SUPABASE_PHOTOS_BUCKET.trim()
+    : '';
+  return configured || 'work-order-photos';
+}
+
 const LOCAL_PHOTOS_DIR = path.join(DATA_DIR, 'uploads', 'photos');
 
 // Flag de simulação para testes automatizados controlados
@@ -113,8 +119,9 @@ async function savePhotoFile({ workOrderId, stage, fileName, mimeType, buffer, u
       throw new Error('Supabase Storage não inicializado ou indisponível no ambiente de produção.');
     }
 
+    const photosBucket = getPhotosBucketName();
     const { error: uploadErr } = await supabase.storage
-      .from(BUCKET_NAME)
+      .from(photosBucket)
       .upload(storagePath, buffer, {
         contentType: effectiveMime,
         upsert: true
@@ -123,7 +130,7 @@ async function savePhotoFile({ workOrderId, stage, fileName, mimeType, buffer, u
     if (uploadErr) {
       if (uploadErr.message && (uploadErr.message.includes('not found') || uploadErr.message.includes('Bucket'))) {
         throw new Error(
-          `O bucket '${BUCKET_NAME}' não foi encontrado no projeto Supabase. Por favor, configure o bucket como PRIVADO (public: false) no painel do Supabase antes de realizar uploads.`
+          `O bucket '${photosBucket}' não foi encontrado no projeto Supabase. Por favor, configure o bucket como PRIVADO (public: false) no painel do Supabase antes de realizar uploads.`
         );
       }
       throw new Error(`Falha no envio da fotografia para o Supabase Storage: ${uploadErr.message}`);
@@ -184,7 +191,7 @@ async function resolvePhotoUrl(photo, reqBaseUrl = '') {
       .trim();
 
     const { data, error } = await supabase.storage
-      .from(BUCKET_NAME)
+      .from(getPhotosBucketName())
       .createSignedUrl(cleanPath, 3600); // 1 hora de validade temporária
 
     if (error || !data || !data.signedUrl) {
@@ -230,7 +237,7 @@ async function deletePhotoFile(photoOrTarget) {
   if (isSupabaseConfigured() || process.env.VERCEL) {
     const supabase = getSupabaseClient();
     if (supabase && supabase.storage) {
-      const { error } = await supabase.storage.from(BUCKET_NAME).remove([storagePath]);
+      const { error } = await supabase.storage.from(getPhotosBucketName()).remove([storagePath]);
       if (error) {
         const errMsg = error.message || '';
         // Idempotência estrita: se o arquivo já não existir (404/not found), considera concluído com sucesso
@@ -402,7 +409,10 @@ function getLocalPhotoPath(workOrderId, photo) {
 }
 
 module.exports = {
-  BUCKET_NAME,
+  get BUCKET_NAME() {
+    return getPhotosBucketName();
+  },
+  getPhotosBucketName,
   savePhotoFile,
   resolvePhotoUrl,
   deletePhotoFile,

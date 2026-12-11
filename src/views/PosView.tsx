@@ -52,7 +52,7 @@ import { SendWhatsAppModal } from '../components/SendWhatsAppModal';
 import { SendReviewModal } from '../components/SendReviewModal';
 import { CustomerHistoryModal } from '../components/CustomerHistoryModal';
 import { AdminPasswordModal, useAdminPasswordModal } from '../components/AdminPasswordModal';
-import { api } from '../services/api';
+import { api, generateClientRequestId, formatStockApiError } from '../services/api';
 import { compressImageFileToBase64 } from '../utils/imageHelper';
 import {
   UNASSIGNED_SELLER_KEY,
@@ -80,14 +80,16 @@ interface PosViewProps {
   workOrders?: WorkOrder[];
   sellers?: Seller[];
   storeSettings?: StoreSettings;
-  onFinishSale: (sale: Partial<Sale>) => Promise<Sale>;
-  onCancelSale?: (id: string, adminPassword?: string) => Promise<void>;
-  onUpdateSaleSeller?: (saleId: string, sellerId: string, sellerName: string) => Promise<void>;
+  onFinishSale: (sale: Partial<Sale> & { clientRequestId?: string }) => Promise<Sale>;
+  onCancelSale?: (id: string, adminPassword?: string, clientRequestId?: string) => Promise<void>;
+  onUpdateSaleSeller?: (saleId: string, sellerId: string, sellerName: string, clientRequestId?: string) => Promise<void>;
   onPrintSale: (sale: Sale) => void;
   onPrintOS?: (os: WorkOrder) => void;
   onSaveCustomer?: (customer: Partial<Customer>) => Promise<Customer | void>;
-  onSaveProduct?: (product: Partial<Product>) => Promise<void>;
-  onSaveService?: (service: Partial<ServiceItem>) => Promise<void>;
+  onSaveProduct?: (product: Partial<Product> & { clientRequestId?: string }) => Promise<Product | void>;
+  onSaveService?: (service: Partial<ServiceItem>) => Promise<ServiceItem | void>;
+  onRefreshData?: () => Promise<void>;
+  canManageInventory?: boolean;
   initialCustomer?: Customer | null;
   onClearInitialCustomer?: () => void;
   onOpenGeneralReport?: () => void;
@@ -111,6 +113,8 @@ export const PosView: React.FC<PosViewProps> = ({
   onSaveCustomer,
   onSaveProduct,
   onSaveService,
+  onRefreshData,
+  canManageInventory = true,
   initialCustomer = null,
   onClearInitialCustomer,
   onOpenGeneralReport,
@@ -340,8 +344,17 @@ export const PosView: React.FC<PosViewProps> = ({
   const [installments, setInstallments] = useState<number>(1);
   const [shouldEmitNFe, setShouldEmitNFe] = useState<boolean>(false);
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
+  const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [whatsAppModalData, setWhatsAppModalData] = useState<{ sale: Sale; customer?: Customer } | null>(null);
   const [reviewModalData, setReviewModalData] = useState<{ sale: Sale; customer?: Customer } | null>(null);
+
+  // Proteções síncronas anti-duplo-clique e chaves de idempotência estáveis
+  const isSubmittingSaleRef = useRef<boolean>(false);
+  const pendingSaleKeyRef = useRef<string | null>(null);
+  const pendingSaleFingerprintRef = useRef<string>('');
+  const isSavingCustomItemRef = useRef<boolean>(false);
+  const isRegisteringCartRef = useRef<boolean>(false);
+  const isCancellingSaleRef = useRef<boolean>(false);
 
   // Fechar modais ao pressionar tecla ESC
   useEffect(() => {
@@ -384,6 +397,14 @@ export const PosView: React.FC<PosViewProps> = ({
 
   // Adicionar produto ao carrinho
   const addToCart = (product: Product) => {
+    if (product.isActive === false) {
+      alert('Este produto está inativo no catálogo e não pode ser vendido.');
+      return;
+    }
+    if (product.category === 'mao_de_obra') {
+      alert('Itens da categoria Mão de Obra devem ser lançados como serviço ou item avulso sem controle físico.');
+      return;
+    }
     if (product.stock <= 0) {
       alert('Produto com estoque zerado no momento.');
       return;
@@ -625,8 +646,11 @@ export const PosView: React.FC<PosViewProps> = ({
       return;
     }
 
-    const costPrice = parseFloat(String(customItemCostPrice).replace(',', '.')) || 0;
+    const costPrice = hideRevenue ? 0 : parseFloat(String(customItemCostPrice).replace(',', '.')) || 0;
+    const shouldRegisterPermanently = Boolean(saveToInventory && canManageInventory);
 
+    if (isSavingCustomItemRef.current) return;
+    isSavingCustomItemRef.current = true;
     setIsSavingCustomItem(true);
     try {
       const qty = Math.max(1, parseInt(String(customItemQuantity)) || 1);
@@ -634,9 +658,10 @@ export const PosView: React.FC<PosViewProps> = ({
       const itemId = `avulso-${Date.now()}`;
       const itemCode = (customItemCode.trim() || `AVULSO-${Date.now().toString().slice(-4)}`).toUpperCase();
 
-      // Se o usuário solicitou salvar no catálogo/estoque permanente
+      // Se o usuário autorizado solicitou salvar no catálogo/estoque permanente
       let registeredProdId: string | undefined = undefined;
-      if (saveToInventory) {
+      let registeredServiceId: string | undefined = undefined;
+      if (shouldRegisterPermanently) {
         if (customItemCategory === 'mao_de_obra') {
           const srvData: Partial<ServiceItem> = {
             code: itemCode,
@@ -648,53 +673,51 @@ export const PosView: React.FC<PosViewProps> = ({
             defaultWarrantyDays: Number(customItemWarrantyDays),
             description: customItemName.trim().toUpperCase()
           };
-          if (onSaveService) {
-            await onSaveService(srvData);
-          } else {
-            const res = await api.createService(srvData);
-            registeredProdId = res.id;
+          const createdService = onSaveService
+            ? await onSaveService(srvData)
+            : await api.createService(srvData);
+          if (!createdService || !createdService.id) {
+            throw new Error('O servidor não retornou o identificador real do serviço cadastrado.');
           }
-        } else if (onSaveProduct) {
-          await onSaveProduct({
+          registeredServiceId = createdService.id;
+        } else {
+          const initialStock = Math.max(qty, Number(customItemStock) || qty);
+          const prodPayload: Partial<Product> & { clientRequestId?: string } = {
             code: itemCode,
             name: customItemName.trim().toUpperCase(),
             category: customItemCategory as any,
             brand: (customItemBrand.trim() || 'GENÉRICO').toUpperCase(),
             costPrice: costPrice,
             sellingPrice: unitPrice,
-            stock: Math.max(0, (customItemStock || qty) - qty),
+            stock: initialStock,
             minStock: customItemMinStock || 2,
             unit: (customItemUnit || 'UN').toUpperCase(),
             ncm: (customItemNcm.trim() || '84717090').toUpperCase(),
             cfop: (customItemCfop.trim() || '5102').toUpperCase(),
             warrantyDays: Number(customItemWarrantyDays),
             imageUrl: customItemImageUrl.trim() || undefined,
-            isActive: true
-          });
-        } else {
-          const res = await api.createProduct({
-            code: itemCode,
-            name: customItemName.trim().toUpperCase(),
-            category: customItemCategory as any,
-            brand: (customItemBrand.trim() || 'GENÉRICO').toUpperCase(),
-            costPrice: costPrice,
-            sellingPrice: unitPrice,
-            stock: Math.max(0, (customItemStock || qty) - qty),
-            minStock: customItemMinStock || 2,
-            unit: (customItemUnit || 'UN').toUpperCase(),
-            warrantyDays: Number(customItemWarrantyDays),
-            imageUrl: customItemImageUrl.trim() || undefined,
-            isActive: true
-          });
-          registeredProdId = res.id;
+            isActive: true,
+            clientRequestId: generateClientRequestId('pdv-prod')
+          };
+          const createdProduct = onSaveProduct
+            ? await onSaveProduct(prodPayload)
+            : await api.createProduct(prodPayload);
+          if (!createdProduct || !createdProduct.id) {
+            throw new Error('O servidor não retornou o identificador real do produto cadastrado.');
+          }
+          registeredProdId = createdProduct.id;
         }
       }
 
-      // Adiciona ao carrinho
+      // Adiciona ao carrinho (somente ID real quando salvo; avulso/serviço sem produto físico usa productId vazio + isCustom)
       const newCartItem: SaleItem = {
         id: itemId,
-        productId: registeredProdId || (saveToInventory ? `reg-${itemId}` : itemId),
-        productName: `${customItemName.trim().toUpperCase()} (AVULSO)`,
+        productId: registeredProdId || '',
+        ...(registeredServiceId ? { serviceId: registeredServiceId } : {}),
+        isCustom: !registeredProdId && !registeredServiceId,
+        productName: registeredProdId || registeredServiceId
+          ? customItemName.trim().toUpperCase()
+          : `${customItemName.trim().toUpperCase()} (AVULSO)`,
         code: itemCode,
         quantity: qty,
         unitPrice,
@@ -704,11 +727,12 @@ export const PosView: React.FC<PosViewProps> = ({
         imageUrl: customItemImageUrl.trim() || undefined
       };
 
-      setCartItems([...cartItems, newCartItem]);
+      setCartItems((prev) => [...prev, newCartItem]);
       setIsCustomItemModalOpen(false);
     } catch (err: any) {
-      alert(`Erro ao adicionar item avulso: ${err.message}`);
+      alert(formatStockApiError(err, 'Erro ao adicionar item avulso.'));
     } finally {
+      isSavingCustomItemRef.current = false;
       setIsSavingCustomItem(false);
     }
   };
@@ -716,14 +740,23 @@ export const PosView: React.FC<PosViewProps> = ({
   const [registeringCartIdx, setRegisteringCartIdx] = useState<number | null>(null);
 
   const handleRegisterCartItem = async (index: number) => {
+    if (!canManageInventory) {
+      alert('Você não possui permissão de Estoque para cadastrar produtos permanentemente.');
+      return;
+    }
     const item = cartItems[index];
-    if (!item) return;
+    if (!item || isRegisteringCartRef.current) return;
 
     const cleanName = item.productName.replace(/\(AVULSO\)/gi, '').trim().toUpperCase();
-    const isService = cleanName.includes('SERVIÇO') || cleanName.includes('MÃO DE OBRA') || cleanName.includes('MANUTENÇÃO') || cleanName.includes('FORMATAÇÃO');
+    const isService =
+      cleanName.includes('SERVIÇO') ||
+      cleanName.includes('MÃO DE OBRA') ||
+      cleanName.includes('MANUTENÇÃO') ||
+      cleanName.includes('FORMATAÇÃO');
     const confirmMsg = `Deseja cadastrar "${cleanName}" permanentemente no sistema como ${isService ? 'Mão de Obra / Serviço' : 'Produto no Estoque'}?`;
     if (!window.confirm(confirmMsg)) return;
 
+    isRegisteringCartRef.current = true;
     setRegisteringCartIdx(index);
     try {
       if (isService) {
@@ -738,43 +771,55 @@ export const PosView: React.FC<PosViewProps> = ({
           defaultWarrantyDays: item.warrantyDays !== undefined ? item.warrantyDays : 90,
           description: cleanName
         };
-        let createdId: string | undefined;
-        if (onSaveService) {
-          await onSaveService(srvData);
-        } else {
-          const res = await api.createService(srvData);
-          createdId = res.id;
+        const createdService = onSaveService
+          ? await onSaveService(srvData)
+          : await api.createService(srvData);
+        if (!createdService || !createdService.id) {
+          throw new Error('O servidor não retornou o identificador real do serviço cadastrado.');
         }
-        setCartItems(cartItems.map((it, i) => i === index ? { ...it, productId: createdId || `serv-${Date.now()}` } : it));
+        setCartItems((prev) =>
+          prev.map((it, i) =>
+            i === index
+              ? { ...it, productId: '', serviceId: createdService.id, isCustom: false, productName: cleanName }
+              : it
+          )
+        );
       } else {
         const code = item.code || `PRD-${Date.now().toString().slice(-4)}`;
-        const prodData: Partial<Product> = {
+        const prodData: Partial<Product> & { clientRequestId?: string } = {
           code,
           name: cleanName,
           category: 'pecas',
           brand: 'GENÉRICO',
           costPrice: item.costPrice || 0,
           sellingPrice: item.unitPrice || 0,
-          stock: 0,
+          stock: Math.max(1, Number(item.quantity || 1)),
           minStock: 1,
           unit: 'UN',
           warrantyDays: item.warrantyDays !== undefined ? item.warrantyDays : 90,
           imageUrl: item.imageUrl,
-          isActive: true
+          isActive: true,
+          clientRequestId: generateClientRequestId('pdv-cart-prod')
         };
-        let createdId: string | undefined;
-        if (onSaveProduct) {
-          await onSaveProduct(prodData);
-        } else {
-          const res = await api.createProduct(prodData);
-          createdId = res.id;
+        const createdProduct = onSaveProduct
+          ? await onSaveProduct(prodData)
+          : await api.createProduct(prodData);
+        if (!createdProduct || !createdProduct.id) {
+          throw new Error('O servidor não retornou o identificador real do produto cadastrado.');
         }
-        setCartItems(cartItems.map((it, i) => i === index ? { ...it, productId: createdId || `prod-${Date.now()}` } : it));
+        setCartItems((prev) =>
+          prev.map((it, i) =>
+            i === index
+              ? { ...it, productId: createdProduct.id, isCustom: false, productName: cleanName }
+              : it
+          )
+        );
       }
       alert(`"${cleanName}" foi cadastrado com sucesso no sistema!`);
     } catch (err: any) {
-      alert(`Erro ao cadastrar item no sistema: ${err.message}`);
+      alert(formatStockApiError(err, 'Erro ao cadastrar item no sistema. O vínculo não foi alterado.'));
     } finally {
+      isRegisteringCartRef.current = false;
       setRegisteringCartIdx(null);
     }
   };
@@ -792,9 +837,11 @@ export const PosView: React.FC<PosViewProps> = ({
   const total = Math.max(0, subtotal - discount);
   const changeAmount = paymentMethod === 'dinheiro' ? Math.max(0, receivedAmount - total) : 0;
 
-  // Filtragem de catálogo
+  // Filtragem de catálogo (exclui produtos inativos e categoria mao_de_obra do estoque físico)
   const filteredProducts = useMemo(() => {
     return products.filter((p) => {
+      if (!p || p.isActive === false) return false;
+      if (p.category === 'mao_de_obra') return false;
       const matchesCategory = selectedCategory === 'todas' || p.category === selectedCategory;
       const q = searchTerm.toLowerCase();
       const matchesSearch =
@@ -802,7 +849,7 @@ export const PosView: React.FC<PosViewProps> = ({
         p.name.toLowerCase().includes(q) ||
         p.code.toLowerCase().includes(q) ||
         p.brand.toLowerCase().includes(q);
-      return matchesCategory && matchesSearch && p.isActive;
+      return matchesCategory && matchesSearch;
     });
   }, [products, selectedCategory, searchTerm]);
 
@@ -811,12 +858,39 @@ export const PosView: React.FC<PosViewProps> = ({
       alert('Adicione ao menos um item ao carrinho para finalizar a venda.');
       return;
     }
+    setCheckoutError(null);
     setReceivedAmount(total);
     setIsCheckoutOpen(true);
   };
 
+  const buildSaleFingerprint = (payload: Partial<Sale>) =>
+    JSON.stringify({
+      customerId: payload.customerId || null,
+      sellerId: payload.sellerId || null,
+      notes: payload.notes || '',
+      discount: Number(payload.discount || 0),
+      total: Number(payload.total || 0),
+      paymentMethod: payload.paymentMethod || 'dinheiro',
+      installments: Number(payload.installments || 1),
+      receivedAmount: Number(payload.receivedAmount || 0),
+      warrantyDays: Number(payload.warrantyDays ?? 90),
+      fiscalStatus: payload.fiscalStatus || 'nao_emitida',
+      items: (payload.items || []).map((it) => ({
+        productId: it.productId || null,
+        serviceId: it.serviceId || null,
+        isCustom: Boolean(it.isCustom),
+        quantity: Number(it.quantity || 1),
+        unitPrice: Number(it.unitPrice || 0),
+        total: Number(it.total || 0),
+      })),
+    });
+
   const handleCompleteSale = async (action: 'print' | 'whatsapp' = 'print') => {
+    if (isSubmittingSaleRef.current) return;
+    isSubmittingSaleRef.current = true;
     setIsProcessing(true);
+    setCheckoutError(null);
+
     try {
       const selectedCustomer = customers.find((c) => c.id === customerId);
 
@@ -833,7 +907,7 @@ export const PosView: React.FC<PosViewProps> = ({
 
       const chosenSeller = sellers.find((s) => s.id === sellerId);
 
-      const salePayload: Partial<Sale> = {
+      const basePayload: Partial<Sale> = {
         customerId: customerId || undefined,
         customerName: selectedCustomer ? selectedCustomer.name : 'Consumidor Final',
         customerCpf: selectedCustomer?.document || (selectedCustomer as any)?.cpfCnpj || undefined,
@@ -854,7 +928,21 @@ export const PosView: React.FC<PosViewProps> = ({
         fiscalStatus: shouldEmitNFe ? 'emitida' : 'nao_emitida'
       };
 
+      const fingerprint = buildSaleFingerprint(basePayload);
+      if (!pendingSaleKeyRef.current || pendingSaleFingerprintRef.current !== fingerprint) {
+        pendingSaleKeyRef.current = generateClientRequestId('sale-create');
+        pendingSaleFingerprintRef.current = fingerprint;
+      }
+
+      const salePayload: Partial<Sale> & { clientRequestId?: string } = {
+        ...basePayload,
+        clientRequestId: pendingSaleKeyRef.current,
+      };
+
       const createdSale = await onFinishSale(salePayload);
+      pendingSaleKeyRef.current = null;
+      pendingSaleFingerprintRef.current = '';
+      setCheckoutError(null);
       setIsCheckoutOpen(false);
       setCartItems([]);
       setDiscount(0);
@@ -877,8 +965,18 @@ export const PosView: React.FC<PosViewProps> = ({
         onPrintSale(createdSale);
       }
     } catch (err: any) {
-      alert(`Erro ao finalizar venda: ${err.message}`);
+      if (err?.code === 'IDEMPOTENCY_KEY_CONFLICT') {
+        pendingSaleKeyRef.current = null;
+        pendingSaleFingerprintRef.current = '';
+      }
+      if (err?.code === 'OCC_CONFLICT' && onRefreshData) {
+        await onRefreshData().catch(() => {});
+      }
+      const friendlyMsg = formatStockApiError(err, 'Erro ao finalizar venda. Nenhum dado do carrinho foi perdido.');
+      setCheckoutError(friendlyMsg);
+      alert(friendlyMsg);
     } finally {
+      isSubmittingSaleRef.current = false;
       setIsProcessing(false);
     }
   };
@@ -893,21 +991,28 @@ export const PosView: React.FC<PosViewProps> = ({
   };
 
   const handleCancelSaleAction = (sale: Sale) => {
+    const stableCancelKey = generateClientRequestId('sale-cancel');
     requestAdminConfirmation({
       title: 'Cancelar Venda e Estornar',
-      itemDescription: `Venda #${sale.number || sale.id} - Total: R$ ${Number(sale.total).toFixed(2)} (${sale.customerName || 'Cliente não identificado'})`,
+      itemDescription: `Venda #${sale.number || sale.id}${hideRevenue ? '' : ` - Total: R$ ${Number(sale.total).toFixed(2)}`} (${sale.customerName || 'Cliente não identificado'})`,
       actionType: 'cancel',
       onConfirm: async (adminPassword) => {
+        if (isCancellingSaleRef.current) return;
+        isCancellingSaleRef.current = true;
         try {
           setCancellingSaleId(sale.id);
           if (onCancelSale) {
-            await onCancelSale(sale.id, adminPassword);
+            await onCancelSale(sale.id, adminPassword, stableCancelKey);
           } else {
-            await api.cancelSale(sale.id, adminPassword);
+            await api.cancelSale(sale.id, adminPassword, stableCancelKey);
           }
         } catch (err: any) {
-          alert(`Erro ao cancelar a venda: ${err.message || 'Falha na comunicação com o servidor'}`);
+          if (err?.code === 'OCC_CONFLICT' && onRefreshData) {
+            await onRefreshData().catch(() => {});
+          }
+          alert(formatStockApiError(err, 'Erro ao cancelar a venda.'));
         } finally {
+          isCancellingSaleRef.current = false;
           setCancellingSaleId(null);
         }
       }
@@ -1234,7 +1339,7 @@ export const PosView: React.FC<PosViewProps> = ({
 
                     <div className="mt-2.5 pt-2 border-t border-slate-800/80 flex items-center justify-between">
                       <span className="text-xs font-extrabold text-blue-400">
-                        R$ {p.sellingPrice.toFixed(2)}
+                        {hideRevenue ? 'R$ •••••' : `R$ ${p.sellingPrice.toFixed(2)}`}
                       </span>
                       <span className="text-[10px] bg-blue-500/10 group-hover:bg-blue-500/20 text-blue-300 px-2 py-0.5 rounded font-semibold transition">
                         + Carrinho
@@ -1253,7 +1358,7 @@ export const PosView: React.FC<PosViewProps> = ({
                     {cartItems.reduce((acc, it) => acc + it.quantity, 0)} {cartItems.reduce((acc, it) => acc + it.quantity, 0) === 1 ? 'item' : 'itens'} no carrinho
                   </p>
                   <p className="text-sm font-extrabold text-emerald-400 truncate">
-                    Total: R$ {total.toFixed(2)}
+                    Total: {hideRevenue ? 'R$ •••••' : `R$ ${total.toFixed(2)}`}
                   </p>
                 </div>
                 <button
@@ -1470,18 +1575,24 @@ export const PosView: React.FC<PosViewProps> = ({
                                 </span>
                               );
                             })()}
-                            {(item.id.startsWith('avulso') || item.productName.includes('(AVULSO)')) && (
-                              item.productId.startsWith('avulso') ? (
-                                <button
-                                  type="button"
-                                  onClick={() => handleRegisterCartItem(index)}
-                                  disabled={registeringCartIdx === index}
-                                  className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-purple-600/20 text-purple-300 hover:bg-purple-600 hover:text-white border border-purple-500/40 transition flex items-center gap-1 cursor-pointer"
-                                  title="Cadastrar este item avulso permanentemente no sistema"
-                                >
-                                  <PlusCircle className="w-2.5 h-2.5" />
-                                  <span>{registeringCartIdx === index ? 'Cadastrando...' : 'Cadastrar no Sistema'}</span>
-                                </button>
+                            {(item.isCustom || item.id.startsWith('avulso') || item.productName.includes('(AVULSO)')) && (
+                              (!item.productId || item.productId.startsWith('avulso')) && !item.serviceId ? (
+                                canManageInventory ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRegisterCartItem(index)}
+                                    disabled={registeringCartIdx === index}
+                                    className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-purple-600/20 text-purple-300 hover:bg-purple-600 hover:text-white border border-purple-500/40 transition flex items-center gap-1 cursor-pointer"
+                                    title="Cadastrar este item avulso permanentemente no sistema"
+                                  >
+                                    <PlusCircle className="w-2.5 h-2.5" />
+                                    <span>{registeringCartIdx === index ? 'Cadastrando...' : 'Cadastrar no Sistema'}</span>
+                                  </button>
+                                ) : (
+                                  <span className="text-[9px] font-semibold px-1.5 py-0.2 rounded bg-slate-800 text-slate-400 border border-slate-700">
+                                    Avulso
+                                  </span>
+                                )
                               ) : (
                                 <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 flex items-center gap-1">
                                   <CheckCircle2 className="w-2.5 h-2.5" />
@@ -1526,21 +1637,27 @@ export const PosView: React.FC<PosViewProps> = ({
                       {/* Editar Valor Unitário do Produto */}
                       <div className="flex items-center gap-1" title="Clique para editar o valor unitário deste produto">
                         <span className="text-[10px] text-slate-400 font-semibold">Unit: R$</span>
-                        <input
-                          type="number"
-                          step="any"
-                          min="0"
-                          value={item.unitPrice}
-                          onChange={(e) => updateItemPrice(index, parseFloat(e.target.value) || 0)}
-                          className="w-20 bg-slate-900 border border-slate-700 focus:border-blue-500 rounded px-1.5 py-0.5 text-xs text-emerald-400 font-bold text-right focus:outline-none"
-                          title="Altere o valor unitário deste produto nesta venda"
-                        />
+                        {hideRevenue ? (
+                          <span className="w-20 bg-slate-900 border border-slate-800 rounded px-1.5 py-0.5 text-xs text-emerald-400 font-bold text-right">
+                            •••••
+                          </span>
+                        ) : (
+                          <input
+                            type="number"
+                            step="any"
+                            min="0"
+                            value={item.unitPrice}
+                            onChange={(e) => updateItemPrice(index, parseFloat(e.target.value) || 0)}
+                            className="w-20 bg-slate-900 border border-slate-700 focus:border-blue-500 rounded px-1.5 py-0.5 text-xs text-emerald-400 font-bold text-right focus:outline-none"
+                            title="Altere o valor unitário deste produto nesta venda"
+                          />
+                        )}
                       </div>
 
                       {/* Total do Item */}
                       <div className="text-right">
                         <span className="text-xs font-black text-blue-400">
-                          R$ {item.total.toFixed(2)}
+                          {hideRevenue ? 'R$ •••••' : `R$ ${item.total.toFixed(2)}`}
                         </span>
                       </div>
                     </div>
@@ -1553,19 +1670,27 @@ export const PosView: React.FC<PosViewProps> = ({
             <div className="p-3 bg-slate-950 border-t border-slate-800 space-y-2">
               <div className="flex justify-between text-xs text-slate-400">
                 <span>Subtotal:</span>
-                <span className="font-semibold text-white">R$ {subtotal.toFixed(2)}</span>
+                <span className="font-semibold text-white">
+                  {hideRevenue ? 'R$ •••••' : `R$ ${subtotal.toFixed(2)}`}
+                </span>
               </div>
 
               <div className="flex items-center justify-between text-xs text-slate-400">
                 <span>Desconto (R$):</span>
-                <input
-                  type="number"
-                  min="0"
-                  step="0.5"
-                  value={discount}
-                  onChange={(e) => setDiscount(Math.max(0, parseFloat(e.target.value) || 0))}
-                  className="w-20 bg-slate-900 border border-slate-800 rounded px-2 py-0.5 text-right text-xs text-amber-400 font-bold focus:outline-none focus:border-amber-500"
-                />
+                {hideRevenue ? (
+                  <span className="w-20 bg-slate-900 border border-slate-800 rounded px-2 py-0.5 text-right text-xs text-amber-400 font-bold">
+                    •••••
+                  </span>
+                ) : (
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.5"
+                    value={discount}
+                    onChange={(e) => setDiscount(Math.max(0, parseFloat(e.target.value) || 0))}
+                    className="w-20 bg-slate-900 border border-slate-800 rounded px-2 py-0.5 text-right text-xs text-amber-400 font-bold focus:outline-none focus:border-amber-500"
+                  />
+                )}
               </div>
 
               {/* Campo de Observação no Carrinho */}
@@ -1585,7 +1710,7 @@ export const PosView: React.FC<PosViewProps> = ({
               <div className="pt-2 border-t border-slate-800 flex justify-between items-center">
                 <span className="text-xs font-bold text-slate-200">TOTAL A PAGAR:</span>
                 <span className="text-xl font-extrabold text-emerald-400">
-                  R$ {total.toFixed(2)}
+                  {hideRevenue ? 'R$ •••••' : `R$ ${total.toFixed(2)}`}
                 </span>
               </div>
 
@@ -1819,10 +1944,19 @@ export const PosView: React.FC<PosViewProps> = ({
                                 {onUpdateSaleSeller && sellers.length > 0 ? (
                                   <select
                                     value={sale.sellerId || ''}
-                                    onChange={(e) => {
+                                    onChange={async (e) => {
                                       const sId = e.target.value;
                                       const sObj = sellers.find((sl) => sl.id === sId);
-                                      onUpdateSaleSeller(sale.id, sId, sObj ? sObj.name : '');
+                                      try {
+                                        await onUpdateSaleSeller(
+                                          sale.id,
+                                          sId,
+                                          sObj ? sObj.name : '',
+                                          generateClientRequestId('sale-seller')
+                                        );
+                                      } catch (err: any) {
+                                        alert(formatStockApiError(err, 'Erro ao atualizar vendedor da venda.'));
+                                      }
                                     }}
                                     className="bg-slate-950 border border-slate-700/80 rounded px-1.5 py-0.5 text-[10px] text-emerald-300 font-semibold focus:outline-none focus:border-emerald-500"
                                     title="Alterar ou atribuir vendedor desta venda"
@@ -2383,7 +2517,7 @@ export const PosView: React.FC<PosViewProps> = ({
                         </div>
                       </div>
                       <span className="font-extrabold text-blue-400 shrink-0 ml-2">
-                        R$ {prod.revenue.toFixed(2)}
+                        {hideRevenue ? 'R$ •••••' : `R$ ${prod.revenue.toFixed(2)}`}
                       </span>
                     </div>
                   ))
@@ -2418,6 +2552,16 @@ export const PosView: React.FC<PosViewProps> = ({
             </div>
 
             <div className="p-5 space-y-4">
+              {checkoutError && (
+                <div className="p-3 rounded-xl bg-rose-950/70 border border-rose-500/40 text-rose-200 text-xs flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                  <div className="flex-1 min-w-0">
+                    <p className="font-bold text-rose-300">Não foi possível concluir a venda</p>
+                    <p className="mt-0.5 leading-relaxed">{checkoutError}</p>
+                  </div>
+                </div>
+              )}
+
               {/* Valor Total Destacado */}
               <div className="bg-slate-950 border border-slate-800 p-4 rounded-xl flex items-center justify-between">
                 <div>
@@ -2425,12 +2569,16 @@ export const PosView: React.FC<PosViewProps> = ({
                     Valor Total a Receber
                   </span>
                   <h2 className="text-2xl font-black text-emerald-400">
-                    R$ {total.toFixed(2)}
+                    {hideRevenue ? 'R$ •••••' : `R$ ${total.toFixed(2)}`}
                   </h2>
                 </div>
                 <div className="text-right text-xs text-slate-400">
                   <p>{cartItems.length} item(ns)</p>
-                  {discount > 0 && <p className="text-amber-400">Desconto: R$ {discount.toFixed(2)}</p>}
+                  {discount > 0 && (
+                    <p className="text-amber-400">
+                      Desconto: {hideRevenue ? 'R$ •••••' : `R$ ${discount.toFixed(2)}`}
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -2473,18 +2621,24 @@ export const PosView: React.FC<PosViewProps> = ({
                 <div className="p-3 bg-slate-950 rounded-xl border border-slate-800 space-y-2">
                   <div className="flex items-center justify-between">
                     <label className="text-xs text-slate-300">Valor Recebido do Cliente:</label>
-                    <input
-                      type="number"
-                      step="0.5"
-                      value={receivedAmount}
-                      onChange={(e) => setReceivedAmount(parseFloat(e.target.value) || 0)}
-                      className="w-28 bg-slate-900 border border-slate-800 rounded px-2.5 py-1 text-right text-xs text-white font-bold focus:outline-none focus:border-blue-500"
-                    />
+                    {hideRevenue ? (
+                      <span className="w-28 bg-slate-900 border border-slate-800 rounded px-2.5 py-1 text-right text-xs text-white font-bold">
+                        R$ •••••
+                      </span>
+                    ) : (
+                      <input
+                        type="number"
+                        step="0.5"
+                        value={receivedAmount}
+                        onChange={(e) => setReceivedAmount(parseFloat(e.target.value) || 0)}
+                        className="w-28 bg-slate-900 border border-slate-800 rounded px-2.5 py-1 text-right text-xs text-white font-bold focus:outline-none focus:border-blue-500"
+                      />
+                    )}
                   </div>
                   <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-850">
                     <span className="text-slate-400">Troco a Devolver:</span>
                     <span className="text-sm font-extrabold text-amber-400">
-                      R$ {changeAmount.toFixed(2)}
+                      {hideRevenue ? 'R$ •••••' : `R$ ${changeAmount.toFixed(2)}`}
                     </span>
                   </div>
                 </div>
@@ -2501,7 +2655,7 @@ export const PosView: React.FC<PosViewProps> = ({
                   >
                     {[1, 2, 3, 4, 5, 6, 10, 12].map((num) => (
                       <option key={num} value={num}>
-                        {num}x de R$ {(total / num).toFixed(2)} {num === 1 ? '(à vista)' : 'sem juros'}
+                        {num}x de {hideRevenue ? 'R$ •••••' : `R$ ${(total / num).toFixed(2)}`} {num === 1 ? '(à vista)' : 'sem juros'}
                       </option>
                     ))}
                   </select>
@@ -3288,20 +3442,22 @@ export const PosView: React.FC<PosViewProps> = ({
                   />
                 </div>
 
-                <div>
-                  <label className="text-xs text-slate-400 font-semibold block mb-1">
-                    Preço Custo (R$)
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="any"
-                    placeholder="Ex: 30 ou 30.00"
-                    value={customItemCostPrice}
-                    onChange={(e) => setCustomItemCostPrice(e.target.value)}
-                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-300 font-bold text-right focus:outline-none focus:border-indigo-500"
-                  />
-                </div>
+                {!hideRevenue && (
+                  <div>
+                    <label className="text-xs text-slate-400 font-semibold block mb-1">
+                      Preço Custo (R$)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      placeholder="Ex: 30 ou 30.00"
+                      value={customItemCostPrice}
+                      onChange={(e) => setCustomItemCostPrice(e.target.value)}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-300 font-bold text-right focus:outline-none focus:border-indigo-500"
+                    />
+                  </div>
+                )}
 
                 <div className="col-span-2 sm:col-span-4 pt-1 border-t border-slate-800/80">
                   <label className="text-xs text-slate-300 font-semibold flex items-center gap-1.5 mb-1">
@@ -3349,52 +3505,54 @@ export const PosView: React.FC<PosViewProps> = ({
                 </div>
               </div>
 
-              {/* Linha 5: Salvar no Estoque Permanente */}
-              <div className="p-3 bg-slate-950/80 rounded-xl border border-slate-800 space-y-2.5">
-                <div className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    id="save-to-inventory"
-                    checked={saveToInventory}
-                    onChange={(e) => setSaveToInventory(e.target.checked)}
-                    className="rounded border-slate-700 text-indigo-600 focus:ring-0"
-                  />
-                  <label htmlFor="save-to-inventory" className="text-xs text-slate-200 font-semibold cursor-pointer">
-                    {customItemCategory === 'mao_de_obra'
-                      ? 'Cadastrar também no catálogo de serviços do sistema para futuros atendimentos e vendas'
-                      : 'Cadastrar também no estoque permanente de produtos para futuras vendas'}
-                  </label>
-                </div>
-
-                {saveToInventory && customItemCategory !== 'mao_de_obra' && (
-                  <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-850">
-                    <div>
-                      <label className="text-[11px] text-slate-400 block mb-1">
-                        Estoque Cadastrado (un)
-                      </label>
-                      <input
-                        type="number"
-                        min="1"
-                        value={customItemStock}
-                        onChange={(e) => setCustomItemStock(parseInt(e.target.value) || 1)}
-                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1 text-xs text-white focus:outline-none focus:border-indigo-500"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-[11px] text-slate-400 block mb-1">
-                        Estoque Mínimo para Alerta
-                      </label>
-                      <input
-                        type="number"
-                        min="0"
-                        value={customItemMinStock}
-                        onChange={(e) => setCustomItemMinStock(parseInt(e.target.value) || 2)}
-                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1 text-xs text-white focus:outline-none focus:border-indigo-500"
-                      />
-                    </div>
+              {/* Linha 5: Salvar no Estoque Permanente (somente para permissão inventory) */}
+              {canManageInventory && (
+                <div className="p-3 bg-slate-950/80 rounded-xl border border-slate-800 space-y-2.5">
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      id="save-to-inventory"
+                      checked={saveToInventory}
+                      onChange={(e) => setSaveToInventory(e.target.checked)}
+                      className="rounded border-slate-700 text-indigo-600 focus:ring-0"
+                    />
+                    <label htmlFor="save-to-inventory" className="text-xs text-slate-200 font-semibold cursor-pointer">
+                      {customItemCategory === 'mao_de_obra'
+                        ? 'Cadastrar também no catálogo de serviços do sistema para futuros atendimentos e vendas'
+                        : 'Cadastrar também no estoque permanente de produtos para futuras vendas'}
+                    </label>
                   </div>
-                )}
-              </div>
+
+                  {saveToInventory && customItemCategory !== 'mao_de_obra' && (
+                    <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-850">
+                      <div>
+                        <label className="text-[11px] text-slate-400 block mb-1">
+                          Estoque Inicial Cadastrado (un)
+                        </label>
+                        <input
+                          type="number"
+                          min="1"
+                          value={customItemStock}
+                          onChange={(e) => setCustomItemStock(parseInt(e.target.value) || 1)}
+                          className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1 text-xs text-white focus:outline-none focus:border-indigo-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[11px] text-slate-400 block mb-1">
+                          Estoque Mínimo para Alerta
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          value={customItemMinStock}
+                          onChange={(e) => setCustomItemMinStock(parseInt(e.target.value) || 2)}
+                          className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1 text-xs text-white focus:outline-none focus:border-indigo-500"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Total do Item em Destaque */}
               <div className="p-3 bg-indigo-950/30 border border-indigo-500/30 rounded-xl flex items-center justify-between">
@@ -3403,16 +3561,19 @@ export const PosView: React.FC<PosViewProps> = ({
                     Total deste Item
                   </span>
                   <p className="text-xs text-slate-400">
-                    {customItemQuantity} un x R${' '}
-                    {(parseFloat(String(customItemPrice).replace(',', '.')) || 0).toFixed(2)}
+                    {customItemQuantity} un x{' '}
+                    {hideRevenue
+                      ? 'R$ •••••'
+                      : `R$ ${(parseFloat(String(customItemPrice).replace(',', '.')) || 0).toFixed(2)}`}
                   </p>
                 </div>
                 <span className="text-xl font-black text-emerald-400">
-                  R${' '}
-                  {(
-                    customItemQuantity *
-                    (parseFloat(String(customItemPrice).replace(',', '.')) || 0)
-                  ).toFixed(2)}
+                  {hideRevenue
+                    ? 'R$ •••••'
+                    : `R$ ${(
+                        customItemQuantity *
+                        (parseFloat(String(customItemPrice).replace(',', '.')) || 0)
+                      ).toFixed(2)}`}
                 </span>
               </div>
 
