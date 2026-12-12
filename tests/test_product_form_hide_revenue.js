@@ -10,15 +10,24 @@ const {
 async function main() {
   const helperSource = fs.readFileSync('src/utils/productFormHelpers.ts', 'utf8');
   const stripped = stripTypeScriptTypes(helperSource, { mode: 'transform' })
-    .replace(/\bexport\s+function\s+(\w+)/g, 'exports.$1 = function $1');
+    .replace(/\bexport\s+function\s+(\w+)/g, 'exports.$1 = function $1')
+    .replace(/\bexport\s+const\s+(\w+)\s*=/g, 'const $1 = exports.$1 =');
 
   const mod = { exports: {} };
   vm.runInNewContext(stripped, {
     module: mod,
     exports: mod.exports,
   });
-  const { buildProductSavePayload } = mod.exports;
+  const {
+    PRODUCT_CATEGORIES,
+    formatProductCategoryLabel,
+    formatServiceCategoryLabel,
+    buildProductSavePayload,
+    buildServiceSavePayload,
+  } = mod.exports;
   assert.strictEqual(typeof buildProductSavePayload, 'function');
+  assert.strictEqual(typeof buildServiceSavePayload, 'function');
+  assert.ok(Array.isArray(PRODUCT_CATEGORIES) && PRODUCT_CATEGORIES.length === 9);
 
   const baseDraft = {
     code: 'TEC-001',
@@ -145,24 +154,79 @@ async function main() {
   assert.strictEqual(backendEdited.product.stock, 7);
   console.log('[PASS] 5. Backend cria cadastro e preserva custo/preço originais quando campos financeiros são omitidos');
 
-  // 6. Verificação estrutural de InventoryView.tsx: tanto cadastro quanto edição ocultam inputs financeiros sob hideRevenue
+  // 6. Verificação estrutural de ProductFormModal.tsx e InventoryView.tsx: tanto cadastro quanto edição ocultam inputs financeiros sob hideRevenue
   const inventorySource = fs.readFileSync('src/views/InventoryView.tsx', 'utf8');
+  const productModalSource = fs.readFileSync('src/components/inventory/ProductFormModal.tsx', 'utf8');
   assert.strictEqual(
-    inventorySource.includes('editingProduct && hideRevenue'),
+    inventorySource.includes('editingProduct && hideRevenue') || productModalSource.includes('editingProduct && hideRevenue'),
     false,
     'Não deve restringir ocultação apenas à edição; deve proteger também o cadastro (!editingProduct)'
   );
   assert.ok(
-    inventorySource.includes('{hideRevenue ? ('),
-    'InventoryView.tsx deve usar {hideRevenue ? (...)} cobrindo cadastro e edição'
+    productModalSource.includes('{hideRevenue ? ('),
+    'ProductFormModal.tsx deve usar {hideRevenue ? (...)} cobrindo cadastro e edição'
   );
   assert.ok(
-    inventorySource.includes('!hideRevenue && !editingProduct && Number(prodSellingPrice) <= 0'),
-    'Validação de preço na criação deve ser ignorada quando hideRevenue estiver ativo'
+    productModalSource.includes('!hideRevenue && canViewFinancial && !editingProduct && Number(prodSellingPrice) <= 0'),
+    'Validação de preço na criação deve ser ignorada quando hideRevenue estiver ativo ou sem permissão financeira'
   );
-  console.log('[PASS] 6. InventoryView.tsx oculta inputs editáveis de custo/venda tanto no cadastro quanto na edição sob hideRevenue');
+  console.log('[PASS] 6. ProductFormModal.tsx e InventoryView.tsx ocultam inputs editáveis de custo/venda tanto no cadastro quanto na edição sob hideRevenue');
 
-  console.log('\nResumo hideRevenue produtos (cadastro e edição): 6/6 aprovados.');
+  // 7. Categorias amigáveis (9 categorias) e proteção hideRevenue em Serviços
+  const expectedCategories = [
+    ['pecas', 'Peças'],
+    ['notebook', 'Notebook'],
+    ['computador', 'Computador'],
+    ['monitor', 'Monitor'],
+    ['impressora', 'Impressora'],
+    ['suprimentos', 'Suprimentos'],
+    ['perifericos', 'Periféricos'],
+    ['cabos', 'Cabos'],
+    ['mao_de_obra', 'Mão de obra'],
+  ];
+  assert.strictEqual(PRODUCT_CATEGORIES.length, 9);
+  for (const [id, label] of expectedCategories) {
+    assert.strictEqual(formatProductCategoryLabel(id), label, `Categoria ${id} deve mapear para ${label}`);
+  }
+  assert.strictEqual(formatServiceCategoryLabel('formatacao'), 'Formatação & Software');
+
+  const serviceEditHiddenPayload = buildServiceSavePayload({
+    editingService: {
+      id: 'srv-1',
+      code: 'SRV01',
+      name: 'FORMATAÇÃO COMPLETA',
+      category: 'formatacao',
+      costPrice: 35,
+      price: 150,
+      estimatedHours: 2,
+      defaultWarrantyDays: 90,
+    },
+    hideRevenue: true,
+    draft: {
+      code: 'SRV01',
+      name: 'Formatação Completa Atualizada',
+      description: 'Reinstalação Windows',
+      category: 'formatacao',
+      costPrice: 0,
+      price: 0,
+      estimatedHours: 3,
+      defaultWarrantyDays: 90,
+      serviceCode: '14.01',
+      cnae: '9511-8/00',
+      issRate: 3.5,
+      issRetention: false,
+      municipalTaxCode: '',
+    },
+  });
+  assert.strictEqual('costPrice' in serviceEditHiddenPayload, false, 'costPrice deve ser omitido no serviço quando hideRevenue=true');
+  assert.strictEqual('price' in serviceEditHiddenPayload, false, 'price deve ser omitido no serviço quando hideRevenue=true');
+  assert.strictEqual(serviceEditHiddenPayload.name, 'FORMATAÇÃO COMPLETA ATUALIZADA');
+  assert.strictEqual(serviceEditHiddenPayload.estimatedHours, 3);
+  assert.ok(inventorySource.includes('PRODUCT_CATEGORIES'), 'Filtros devem usar as 9 categorias oficiais');
+  assert.ok(inventorySource.includes('canManageServices'), 'Sub-aba de serviços deve respeitar permissão canManageServices');
+  console.log('[PASS] 7. Nove categorias amigáveis, sigilo financeiro em serviços e permissão canManageServices validados');
+
+  console.log('\nResumo hideRevenue produtos, categorias e serviços: 7/7 aprovados.');
 }
 
 main().catch((err) => {

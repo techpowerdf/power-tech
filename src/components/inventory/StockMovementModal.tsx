@@ -13,6 +13,7 @@ import {
   ManualStockMovementType,
   Product
 } from '../../types';
+import { formatStockApiError } from '../../services/api';
 
 interface StockMovementModalProps {
   isOpen: boolean;
@@ -46,20 +47,23 @@ export const StockMovementModal: React.FC<StockMovementModalProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const attemptRequestIdRef = useRef<string>(generateRequestId('mov-ui'));
 
+  const activeProductId = product?.id || null;
+  const activeProductCost = product?.costPrice ?? 0;
+
   useEffect(() => {
-    if (!isOpen || !product) return;
+    if (!isOpen || !activeProductId) return;
     setMovementType(initialType);
     setQuantityStr('1');
     setReason('');
     setUnitCostStr(
-      !hideRevenue && initialType === 'entrada_manual' && product.costPrice > 0
-        ? String(product.costPrice)
+      !hideRevenue && initialType === 'entrada_manual' && activeProductCost > 0
+        ? String(activeProductCost)
         : ''
     );
     setErrorMsg(null);
     setIsSubmitting(false);
     attemptRequestIdRef.current = generateRequestId('mov-ui');
-  }, [isOpen, product, initialType, hideRevenue]);
+  }, [isOpen, activeProductId, initialType, hideRevenue]);
 
   // Gera uma nova chave sempre que os dados do formulário forem alterados,
   // preservando a mesma chave apenas em tentativas repetidas do mesmo envio.
@@ -142,7 +146,10 @@ export const StockMovementModal: React.FC<StockMovementModalProps> = ({
       });
       onClose();
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Erro ao registrar movimentação de estoque.');
+      if (err?.code === 'IDEMPOTENCY_KEY_CONFLICT') {
+        resetAttemptKey();
+      }
+      setErrorMsg(formatStockApiError(err, 'Erro ao registrar movimentação de estoque.'));
     } finally {
       setIsSubmitting(false);
     }

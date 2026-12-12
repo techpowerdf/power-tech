@@ -1,4 +1,42 @@
-import type { Product } from '../types';
+import type { Product, ServiceItem } from '../types';
+
+export interface ProductCategoryOption {
+  id: Product['category'];
+  label: string;
+  formLabel: string;
+}
+
+export const PRODUCT_CATEGORIES: readonly ProductCategoryOption[] = [
+  { id: 'pecas', label: 'Peças', formLabel: 'Peças & Hardware (SSD, RAM, Fonte...)' },
+  { id: 'notebook', label: 'Notebook', formLabel: 'Notebooks & Acessórios' },
+  { id: 'computador', label: 'Computador', formLabel: 'Computadores Montados' },
+  { id: 'monitor', label: 'Monitor', formLabel: 'Monitores' },
+  { id: 'impressora', label: 'Impressora', formLabel: 'Impressoras' },
+  { id: 'suprimentos', label: 'Suprimentos', formLabel: 'Suprimentos (Toners, Tintas...)' },
+  { id: 'perifericos', label: 'Periféricos', formLabel: 'Periféricos (Teclado, Mouse...)' },
+  { id: 'cabos', label: 'Cabos', formLabel: 'Cabos & Adaptadores' },
+  { id: 'mao_de_obra', label: 'Mão de obra', formLabel: 'Mão de Obra' }
+];
+
+export const SERVICE_CATEGORY_LABELS: Record<string, string> = {
+  formatacao: 'Formatação & Software',
+  limpeza: 'Limpeza Térmica',
+  hardware: 'Placa-Mãe & Hardware',
+  tela_teclado: 'Telas & Teclados',
+  impressora: 'Impressoras',
+  outro: 'Outro Serviço'
+};
+
+export function formatProductCategoryLabel(category?: string | null): string {
+  const found = PRODUCT_CATEGORIES.find((c) => c.id === category);
+  if (found) return found.label;
+  return category ? String(category) : 'Sem categoria';
+}
+
+export function formatServiceCategoryLabel(category?: string | null): string {
+  if (!category) return 'Outro Serviço';
+  return SERVICE_CATEGORY_LABELS[category] || String(category);
+}
 
 export interface ProductFormDraft {
   code: string;
@@ -14,6 +52,22 @@ export interface ProductFormDraft {
   cfop: string;
   warrantyDays: number;
   imageUrl?: string;
+}
+
+export interface ServiceFormDraft {
+  code: string;
+  name: string;
+  description?: string;
+  category: ServiceItem['category'];
+  costPrice: number;
+  price: number;
+  estimatedHours: number;
+  defaultWarrantyDays: number;
+  serviceCode: string;
+  cnae: string;
+  issRate: number;
+  issRetention: boolean;
+  municipalTaxCode: string;
 }
 
 export function buildProductSavePayload(params: {
@@ -48,5 +102,36 @@ export function buildProductSavePayload(params: {
     imageUrl: draft.imageUrl || undefined,
     isActive: editingProduct ? editingProduct.isActive !== false : true,
     ...(clientRequestId ? { clientRequestId } : {})
+  };
+}
+
+export function buildServiceSavePayload(params: {
+  editingService: ServiceItem | null;
+  hideRevenue: boolean;
+  draft: ServiceFormDraft;
+}): Partial<ServiceItem> {
+  const { editingService, hideRevenue, draft } = params;
+  const trimmedName = draft.name.trim().toUpperCase();
+  const trimmedDescription = (draft.description || draft.name).trim().toUpperCase();
+
+  return {
+    ...(editingService ? { id: editingService.id } : {}),
+    code: (draft.code || '').trim().toUpperCase(),
+    name: trimmedName,
+    description: trimmedDescription,
+    category: draft.category,
+    ...(hideRevenue
+      ? {}
+      : {
+          costPrice: Number(draft.costPrice || 0),
+          price: Number(draft.price)
+        }),
+    estimatedHours: Number(draft.estimatedHours),
+    defaultWarrantyDays: Number(draft.defaultWarrantyDays),
+    serviceCode: (draft.serviceCode || '14.01').trim().toUpperCase(),
+    cnae: (draft.cnae || '9511-8/00').trim().toUpperCase(),
+    issRate: Number(draft.issRate),
+    issRetention: Boolean(draft.issRetention),
+    municipalTaxCode: (draft.municipalTaxCode || '').trim().toUpperCase()
   };
 }

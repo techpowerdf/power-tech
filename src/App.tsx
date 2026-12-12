@@ -450,46 +450,100 @@ export const App: React.FC = () => {
 
   // Handlers para Produtos e Movimentações Manuais de Estoque
   const handleSaveProduct = async (prodData: Partial<Product>): Promise<Product> => {
-    let saved: Product;
-    if (prodData.id) {
-      saved = await api.updateProduct(prodData.id, prodData);
-    } else {
-      saved = await api.createProduct(prodData);
+    try {
+      let saved: Product;
+      if (prodData.id) {
+        saved = await api.updateProduct(prodData.id, prodData);
+      } else {
+        saved = await api.createProduct(prodData);
+      }
+      await loadAllData();
+      return saved;
+    } catch (err: any) {
+      if (err?.code === 'OCC_CONFLICT' || err?.code === 'IDEMPOTENCY_KEY_CONFLICT') {
+        await loadAllData().catch(() => {});
+      }
+      throw err;
     }
-    await loadAllData();
-    return saved;
   };
 
   const handleInactivateProduct = async (id: string, clientRequestId?: string) => {
-    await api.inactivateProduct(id, clientRequestId);
-    await loadAllData();
+    try {
+      await api.inactivateProduct(id, clientRequestId);
+      await loadAllData();
+    } catch (err: any) {
+      if (err?.code === 'OCC_CONFLICT' || err?.code === 'IDEMPOTENCY_KEY_CONFLICT') {
+        await loadAllData().catch(() => {});
+      }
+      throw err;
+    }
+  };
+
+  const handleReactivateProduct = async (id: string, clientRequestId?: string) => {
+    try {
+      await api.reactivateProduct(id, clientRequestId);
+      await loadAllData();
+    } catch (err: any) {
+      if (err?.code === 'OCC_CONFLICT' || err?.code === 'IDEMPOTENCY_KEY_CONFLICT') {
+        await loadAllData().catch(() => {});
+      }
+      throw err;
+    }
   };
 
   const handleCreateStockMovement = async (payload: ManualStockMovementPayload) => {
-    await api.createStockMovement(payload);
-    await loadAllData();
+    try {
+      await api.createStockMovement(payload);
+      await loadAllData();
+    } catch (err: any) {
+      if (err?.code === 'OCC_CONFLICT' || err?.code === 'IDEMPOTENCY_KEY_CONFLICT') {
+        await loadAllData().catch(() => {});
+      }
+      throw err;
+    }
   };
 
   const handleDeleteProduct = async (id: string, adminPassword?: string) => {
-    await api.deleteProduct(id, adminPassword);
-    await loadAllData();
+    try {
+      await api.deleteProduct(id, adminPassword);
+      await loadAllData();
+    } catch (err: any) {
+      if (err?.code === 'OCC_CONFLICT' || err?.code === 'IDEMPOTENCY_KEY_CONFLICT') {
+        await loadAllData().catch(() => {});
+      }
+      throw err;
+    }
   };
 
   // Handlers para Serviços
   const handleSaveService = async (srvData: Partial<ServiceItem>): Promise<ServiceItem> => {
-    let saved: ServiceItem;
-    if (srvData.id) {
-      saved = await api.updateService(srvData.id, srvData);
-    } else {
-      saved = await api.createService(srvData);
+    try {
+      let saved: ServiceItem;
+      if (srvData.id) {
+        saved = await api.updateService(srvData.id, srvData);
+      } else {
+        saved = await api.createService(srvData);
+      }
+      await loadAllData();
+      return saved;
+    } catch (err: any) {
+      if (err?.code === 'OCC_CONFLICT' || err?.code === 'IDEMPOTENCY_KEY_CONFLICT') {
+        await loadAllData().catch(() => {});
+      }
+      throw err;
     }
-    await loadAllData();
-    return saved;
   };
 
   const handleDeleteService = async (id: string, adminPassword?: string) => {
-    await api.deleteService(id, adminPassword);
-    await loadAllData();
+    try {
+      await api.deleteService(id, adminPassword);
+      await loadAllData();
+    } catch (err: any) {
+      if (err?.code === 'OCC_CONFLICT' || err?.code === 'IDEMPOTENCY_KEY_CONFLICT') {
+        await loadAllData().catch(() => {});
+      }
+      throw err;
+    }
   };
 
   // Handlers para Clientes
@@ -835,9 +889,13 @@ export const App: React.FC = () => {
               products={products}
               services={services}
               hideRevenue={hideRevenue}
+              canViewFinancial={canAccessReportsForUser(currentUser)}
+              onToggleHideRevenue={toggleHideRevenue}
               canManageInventory={!currentUser || currentUser.role === 'admin' || !currentUser.permissions || currentUser.permissions.inventory !== false}
+              canManageServices={!currentUser || currentUser.role === 'admin' || !currentUser.permissions || currentUser.permissions.services !== false}
               onSaveProduct={handleSaveProduct}
               onInactivateProduct={handleInactivateProduct}
+              onReactivateProduct={handleReactivateProduct}
               onCreateStockMovement={handleCreateStockMovement}
               onDeleteProduct={handleDeleteProduct}
               onSaveService={handleSaveService}

@@ -776,6 +776,160 @@ async function main() {
       assert.strictEqual(editRes.json.sellingPrice, 799.9);
       assert.strictEqual(editRes.json.stock, 3);
     });
+
+    await runCase('19. Reativação de produto inativo preserva saldo, histórico e preços, sem movimentação e com idempotência', async () => {
+      const targetProdRes = await apiRequest(port, 'POST', '/api/products', {
+        token: adminToken,
+        body: {
+          code: 'REACT-01',
+          name: 'FONTE ATX 600W TESTE REATIVAÇÃO',
+          category: 'pecas',
+          brand: 'CORSAIR',
+          costPrice: 210,
+          sellingPrice: 380,
+          stock: 6,
+          minStock: 2,
+          unit: 'UN',
+          clientRequestId: 'prod-react-create-01',
+        },
+      });
+      assert.strictEqual(targetProdRes.status, 201);
+      const reactId = targetProdRes.json.id;
+
+      // Inativa o produto
+      const inactRes = await apiRequest(port, 'POST', `/api/products/${reactId}/inactivate`, {
+        token: adminToken,
+        body: { clientRequestId: 'prod-react-inact-01' },
+      });
+      assert.strictEqual(inactRes.status, 200);
+      assert.strictEqual(inactRes.json.product.isActive, false);
+
+      // Usuário sem permissão inventory não pode reativar
+      const forbiddenReact = await apiRequest(port, 'PUT', `/api/products/${reactId}`, {
+        token: noInvToken,
+        body: { isActive: true, clientRequestId: 'prod-react-forbid-01' },
+      });
+      assert.strictEqual(forbiddenReact.status, 403);
+      assert.strictEqual(forbiddenReact.json.code, 'FORBIDDEN_INVENTORY_PERMISSION');
+
+      const movsBefore = await apiRequest(port, 'GET', `/api/stock-movements?productId=${reactId}`, { token: adminToken });
+      assert.strictEqual(movsBefore.status, 200);
+      const countBefore = movsBefore.json.length;
+
+      // Reativa via PUT com isActive: true e clientRequestId
+      const reactRes = await apiRequest(port, 'PUT', `/api/products/${reactId}`, {
+        token: adminToken,
+        body: { isActive: true, clientRequestId: 'prod-react-ok-01' },
+      });
+      assert.strictEqual(reactRes.status, 200);
+      assert.strictEqual(reactRes.json.isActive, true);
+      assert.strictEqual(reactRes.json.stock, 6);
+      assert.strictEqual(reactRes.json.costPrice, 210);
+      assert.strictEqual(reactRes.json.sellingPrice, 380);
+
+      // Não gera movimentação de estoque na reativação
+      const movsAfter = await apiRequest(port, 'GET', `/api/stock-movements?productId=${reactId}`, { token: adminToken });
+      assert.strictEqual(movsAfter.json.length, countBefore, 'Reativação não deve criar movimentação de estoque');
+
+      // Registra operação em stockOperations
+      const dbSnap = JSON.parse(fs.readFileSync(dbModule.DB_FILE, 'utf-8'));
+      const opRecord = (dbSnap.stockOperations || []).find((op) => op && op.key === 'prod-react-ok-01');
+      assert.ok(opRecord, 'Reativação com clientRequestId deve registrar stockOperation');
+      assert.strictEqual(opRecord.targetScope, reactId);
+      assert.deepStrictEqual(opRecord.movementIds, []);
+
+      // Replay idempotente retorna 200 sem duplicar operação
+      const replayReact = await apiRequest(port, 'PUT', `/api/products/${reactId}`, {
+        token: adminToken,
+        body: { isActive: true, clientRequestId: 'prod-react-ok-01' },
+      });
+      assert.strictEqual(replayReact.status, 200);
+      assert.strictEqual(replayReact.json.isActive, true);
+      const dbAfterReplay = JSON.parse(fs.readFileSync(dbModule.DB_FILE, 'utf-8'));
+      assert.strictEqual(
+        (dbAfterReplay.stockOperations || []).filter((op) => op && op.key === 'prod-react-ok-01').length,
+        1
+      );
+
+      // Reutilização da chave com payload divergente -> 409 IDEMPOTENCY_KEY_CONFLICT
+      const conflictReact = await apiRequest(port, 'PUT', `/api/products/${reactId}`, {
+        token: adminToken,
+        body: { isActive: false, clientRequestId: 'prod-react-ok-01' },
+      });
+      assert.strictEqual(conflictReact.status, 409);
+      assert.strictEqual(conflictReact.json.code, 'IDEMPOTENCY_KEY_CONFLICT');
+
+      // Produto reativado volta a permitir saída manual
+      const outAfterReact = await apiRequest(port, 'POST', '/api/stock-movements', {
+        token: adminToken,
+        body: {
+          productId: reactId,
+          type: 'ajuste_negativo',
+          quantity: 1,
+          reason: 'Teste de saída após reativação',
+          clientRequestId: 'prod-react-out-01',
+        },
+      });
+      assert.strictEqual(outAfterReact.status, 201);
+      assert.strictEqual(outAfterReact.json.product.stock, 5);
+    });
+
+    await runCase('20. Sub-aba Serviços respeita permissão services e preserva custo/preço quando omitidos (hideRevenue)', async () => {
+      // Usuário sem permissão services (noInvToken possui services: false)
+      const readServices = await apiRequest(port, 'GET', '/api/services', { token: noInvToken });
+      assert.strictEqual(readServices.status, 200);
+
+      const forbidCreateSrv = await apiRequest(port, 'POST', '/api/services', {
+        token: noInvToken,
+        body: { code: 'SRV-FORB', name: 'Serviço Sem Permissão', price: 100 },
+      });
+      assert.strictEqual(forbidCreateSrv.status, 403);
+      assert.strictEqual(forbidCreateSrv.json.code, 'FORBIDDEN_SERVICES_PERMISSION');
+
+      // Admin cadastra serviço normalmente
+      const createSrv = await apiRequest(port, 'POST', '/api/services', {
+        token: adminToken,
+        body: {
+          code: 'SRV-HR',
+          name: 'LIMPEZA COMPLETA NOTEBOOK',
+          category: 'limpeza',
+          costPrice: 25,
+          price: 160,
+          estimatedHours: 2,
+          defaultWarrantyDays: 90,
+        },
+      });
+      assert.strictEqual(createSrv.status, 201);
+      const srvId = createSrv.json.id;
+
+      // Usuário sem permissão services não edita nem exclui
+      const forbidEditSrv = await apiRequest(port, 'PUT', `/api/services/${srvId}`, {
+        token: noInvToken,
+        body: { name: 'Alterado indevidamente' },
+      });
+      assert.strictEqual(forbidEditSrv.status, 403);
+      assert.strictEqual(forbidEditSrv.json.code, 'FORBIDDEN_SERVICES_PERMISSION');
+
+      const forbidDelSrv = await apiRequest(port, 'DELETE', `/api/services/${srvId}`, {
+        token: noInvToken,
+        adminPassword: 'Admin@123',
+      });
+      assert.strictEqual(forbidDelSrv.status, 403);
+      assert.strictEqual(forbidDelSrv.json.code, 'FORBIDDEN_SERVICES_PERMISSION');
+
+      // Edição omitindo costPrice e price (cenário hideRevenue) preserva valores financeiros originais
+      const editHiddenSrv = await apiRequest(port, 'PUT', `/api/services/${srvId}`, {
+        token: adminToken,
+        body: {
+          name: 'LIMPEZA COMPLETA + PASTA TÉRMICA',
+          estimatedHours: 2.5,
+        },
+      });
+      assert.strictEqual(editHiddenSrv.status, 200);
+      assert.strictEqual(editHiddenSrv.json.name, 'LIMPEZA COMPLETA + PASTA TÉRMICA');
+      assert.strictEqual(editHiddenSrv.json.costPrice, 25);
+      assert.strictEqual(editHiddenSrv.json.price, 160);
+    });
   } finally {
     await new Promise((resolve) => server.close(resolve));
     fs.rmSync(tempDir, { recursive: true, force: true });

@@ -221,6 +221,31 @@ export function formatStockApiError(err: any, fallbackMessage = 'Não foi possí
       return rawMessage || 'Produto não encontrado no estoque. Atualize a tela e tente novamente.';
     case 'SALE_ALREADY_CANCELED':
       return rawMessage || 'Esta venda já foi cancelada anteriormente.';
+    case 'STOCK_DIRECT_EDIT_FORBIDDEN':
+      return (
+        rawMessage ||
+        'Não é permitido alterar o saldo diretamente na edição do produto. Utilize Entrada ou Ajuste Manual de Estoque.'
+      );
+    case 'PRODUCT_HAS_HISTORY_OR_STOCK':
+      return (
+        rawMessage ||
+        'Este produto possui saldo em estoque ou histórico vinculado e não pode ser excluído. Utilize Inativar produto.'
+      );
+    case 'NON_PHYSICAL_PRODUCT':
+      return (
+        rawMessage ||
+        'Produtos da categoria Mão de obra não possuem movimentação física de estoque.'
+      );
+    case 'FORBIDDEN_INVENTORY_PERMISSION':
+      return (
+        rawMessage ||
+        'Você não possui permissão de Estoque para realizar esta ação.'
+      );
+    case 'FORBIDDEN_SERVICES_PERMISSION':
+      return (
+        rawMessage ||
+        'Você não possui permissão de Serviços para realizar esta ação.'
+      );
     default:
       return rawMessage || fallbackMessage;
   }
@@ -361,13 +386,28 @@ export const api = {
   // Products (Estoque)
   getProducts: () => fetchJson<Product[]>('/products'),
   createProduct: (data: Partial<Product> & { clientRequestId?: string }) =>
-    fetchJson<Product>('/products', { method: 'POST', body: JSON.stringify(data) }),
-  updateProduct: (id: string, data: Partial<Product>) =>
-    fetchJson<Product>(`/products/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+    fetchJson<Product>('/products', {
+      method: 'POST',
+      headers: data.clientRequestId ? { 'x-idempotency-key': data.clientRequestId } : undefined,
+      body: JSON.stringify(data)
+    }),
+  updateProduct: (id: string, data: Partial<Product> & { clientRequestId?: string }) =>
+    fetchJson<Product>(`/products/${id}`, {
+      method: 'PUT',
+      headers: data.clientRequestId ? { 'x-idempotency-key': data.clientRequestId } : undefined,
+      body: JSON.stringify(data)
+    }),
   inactivateProduct: (id: string, clientRequestId?: string) =>
     fetchJson<{ success: boolean; product: Product; idempotentReplay?: boolean }>(`/products/${id}/inactivate`, {
       method: 'POST',
+      headers: clientRequestId ? { 'x-idempotency-key': clientRequestId } : undefined,
       body: JSON.stringify(clientRequestId ? { clientRequestId } : {})
+    }),
+  reactivateProduct: (id: string, clientRequestId?: string) =>
+    fetchJson<Product>(`/products/${id}`, {
+      method: 'PUT',
+      headers: clientRequestId ? { 'x-idempotency-key': clientRequestId } : undefined,
+      body: JSON.stringify({ isActive: true, ...(clientRequestId ? { clientRequestId } : {}) })
     }),
   deleteProduct: (id: string, adminPassword?: string) =>
     fetchJson<{ success: boolean }>(`/products/${id}`, { method: 'DELETE', headers: buildAdminHeader(adminPassword) }),
@@ -385,7 +425,11 @@ export const api = {
   createStockMovement: (payload: ManualStockMovementPayload) =>
     fetchJson<{ success: boolean; movement: StockMovement | null; product: Product; idempotentReplay?: boolean }>(
       '/stock-movements',
-      { method: 'POST', body: JSON.stringify(payload) }
+      {
+        method: 'POST',
+        headers: payload.clientRequestId ? { 'x-idempotency-key': payload.clientRequestId } : undefined,
+        body: JSON.stringify(payload)
+      }
     ),
 
   // Services (Mão de Obra)

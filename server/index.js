@@ -2815,12 +2815,31 @@ app.all('/api/stock-movements/:id', requireAuth, requireInventoryPermission, (re
 // ==========================================
 // SERVIÇOS & MÃO DE OBRA
 // ==========================================
+function requireServicesPermission(req, res, next) {
+  const currentDb = getDatabase();
+  const users = Array.isArray(currentDb?.users) ? currentDb.users : [];
+  const freshUser = req.user?.id ? users.find((u) => u && u.id === req.user.id) : null;
+  const effectiveUser = freshUser || req.user;
+  if (
+    effectiveUser &&
+    effectiveUser.role !== 'admin' &&
+    effectiveUser.permissions &&
+    effectiveUser.permissions.services === false
+  ) {
+    return res.status(403).json({
+      error: 'Você não possui permissão para cadastrar, editar ou excluir serviços.',
+      code: 'FORBIDDEN_SERVICES_PERMISSION'
+    });
+  }
+  next();
+}
+
 app.get('/api/services', requireAuth, (req, res) => {
   const db = getDatabase();
   res.json(db.services || []);
 });
 
-app.post('/api/services', requireAuth, async (req, res) => {
+app.post('/api/services', requireAuth, requireServicesPermission, async (req, res) => {
   const db = getDatabase();
   const newService = {
     id: `serv-${Date.now()}`,
@@ -2846,7 +2865,7 @@ app.post('/api/services', requireAuth, async (req, res) => {
   res.status(201).json(newService);
 });
 
-app.put('/api/services/:id', requireAuth, async (req, res) => {
+app.put('/api/services/:id', requireAuth, requireServicesPermission, async (req, res) => {
   const db = getDatabase();
   const index = (db.services || []).findIndex(s => s.id === req.params.id);
   if (index === -1) {
@@ -2875,7 +2894,7 @@ app.put('/api/services/:id', requireAuth, async (req, res) => {
   res.json(updated);
 });
 
-app.delete('/api/services/:id', requireAuth, requireAdminPassword, async (req, res) => {
+app.delete('/api/services/:id', requireAuth, requireServicesPermission, requireAdminPassword, async (req, res) => {
   const db = getDatabase();
   db.services = (db.services || []).filter(s => s.id !== req.params.id);
   await saveDatabase(db);
