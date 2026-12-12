@@ -690,7 +690,7 @@ export const PosView: React.FC<PosViewProps> = ({
             code: itemCode,
             name: customItemName.trim().toUpperCase(),
             category: 'outro',
-            costPrice: persistedCatalogCost,
+            ...(customCostValue !== undefined ? { costPrice: customCostValue } : {}),
             price: unitPrice,
             estimatedHours: 1,
             defaultWarrantyDays: Number(customItemWarrantyDays),
@@ -710,7 +710,7 @@ export const PosView: React.FC<PosViewProps> = ({
             name: customItemName.trim().toUpperCase(),
             category: customItemCategory as any,
             brand: (customItemBrand.trim() || 'GENÉRICO').toUpperCase(),
-            costPrice: persistedCatalogCost,
+            ...(customCostValue !== undefined ? { costPrice: customCostValue } : {}),
             sellingPrice: unitPrice,
             stock: initialStock,
             minStock: customItemMinStock || 2,
@@ -782,13 +782,22 @@ export const PosView: React.FC<PosViewProps> = ({
     isRegisteringCartRef.current = true;
     setRegisteringCartIdx(index);
     try {
+      const existingItemCost =
+        item.costPrice !== undefined && Number.isFinite(Number(item.costPrice))
+          ? Number(item.costPrice)
+          : undefined;
+      const shouldSendItemCost =
+        canViewReports &&
+        existingItemCost !== undefined &&
+        (existingItemCost > 0 || !hideRevenue);
+
       if (isService) {
         const code = item.code || `SRV-${Date.now().toString().slice(-4)}`;
         const srvData: Partial<ServiceItem> = {
           code,
           name: cleanName,
           category: 'outro',
-          costPrice: !canViewReports || hideRevenue ? 0 : (item.costPrice || 0),
+          ...(shouldSendItemCost ? { costPrice: existingItemCost } : {}),
           price: item.unitPrice || 0,
           estimatedHours: 1,
           defaultWarrantyDays: item.warrantyDays !== undefined ? item.warrantyDays : 90,
@@ -803,7 +812,16 @@ export const PosView: React.FC<PosViewProps> = ({
         setCartItems((prev) =>
           prev.map((it, i) =>
             i === index
-              ? { ...it, productId: '', serviceId: createdService.id, isCustom: false, productName: cleanName }
+              ? {
+                  ...it,
+                  productId: '',
+                  serviceId: createdService.id,
+                  isCustom: false,
+                  productName: cleanName,
+                  ...(canViewReports && createdService.costPrice !== undefined
+                    ? { costPrice: Number(createdService.costPrice) }
+                    : {})
+                }
               : it
           )
         );
@@ -814,7 +832,7 @@ export const PosView: React.FC<PosViewProps> = ({
           name: cleanName,
           category: 'pecas',
           brand: 'GENÉRICO',
-          costPrice: !canViewReports || hideRevenue ? 0 : (item.costPrice || 0),
+          ...(shouldSendItemCost ? { costPrice: existingItemCost } : {}),
           sellingPrice: item.unitPrice || 0,
           stock: Math.max(1, Number(item.quantity || 1)),
           minStock: 1,
@@ -833,7 +851,15 @@ export const PosView: React.FC<PosViewProps> = ({
         setCartItems((prev) =>
           prev.map((it, i) =>
             i === index
-              ? { ...it, productId: createdProduct.id, isCustom: false, productName: cleanName }
+              ? {
+                  ...it,
+                  productId: createdProduct.id,
+                  isCustom: false,
+                  productName: cleanName,
+                  ...(canViewReports && createdProduct.costPrice !== undefined
+                    ? { costPrice: Number(createdProduct.costPrice) }
+                    : {})
+                }
               : it
           )
         );
@@ -984,7 +1010,7 @@ export const PosView: React.FC<PosViewProps> = ({
       const chosenSeller = sellers.find((s) => s.id === sellerId);
 
       const saleItemsPayload = cartItems.map((it) => {
-        if (!canViewReports || hideRevenue) {
+        if (!canViewReports || (hideRevenue && (it.productId || it.serviceId))) {
           const { costPrice: _omitCost, ...rest } = it;
           return rest as SaleItem;
         }
@@ -1079,7 +1105,7 @@ export const PosView: React.FC<PosViewProps> = ({
     const stableCancelKey = generateClientRequestId('sale-cancel');
     requestAdminConfirmation({
       title: 'Cancelar Venda e Estornar',
-      itemDescription: `Venda #${sale.number || sale.id}${hideRevenue ? '' : ` - Total: R$ ${Number(sale.total).toFixed(2)}`} (${sale.customerName || 'Cliente não identificado'})`,
+      itemDescription: `Venda #${sale.number || sale.id} - Total: R$ ${Number(sale.total).toFixed(2)} (${sale.customerName || 'Cliente não identificado'})`,
       actionType: 'cancel',
       onConfirm: async (adminPassword) => {
         if (isCancellingSaleRef.current) return;
@@ -1439,7 +1465,7 @@ export const PosView: React.FC<PosViewProps> = ({
 
                     <div className="mt-2.5 pt-2 border-t border-slate-800/80 flex items-center justify-between">
                       <span className="text-xs font-extrabold text-blue-400">
-                        {hideRevenue ? 'R$ •••••' : `R$ ${p.sellingPrice.toFixed(2)}`}
+                        R$ {p.sellingPrice.toFixed(2)}
                       </span>
                       <span className="text-[10px] bg-blue-500/10 group-hover:bg-blue-500/20 text-blue-300 px-2 py-0.5 rounded font-semibold transition">
                         + Carrinho
@@ -1458,7 +1484,7 @@ export const PosView: React.FC<PosViewProps> = ({
                     {cartItems.reduce((acc, it) => acc + it.quantity, 0)} {cartItems.reduce((acc, it) => acc + it.quantity, 0) === 1 ? 'item' : 'itens'} no carrinho
                   </p>
                   <p className="text-sm font-extrabold text-emerald-400 truncate">
-                    Total: {hideRevenue ? 'R$ •••••' : `R$ ${total.toFixed(2)}`}
+                    Total: R$ {total.toFixed(2)}
                   </p>
                 </div>
                 <button
@@ -1737,27 +1763,21 @@ export const PosView: React.FC<PosViewProps> = ({
                       {/* Editar Valor Unitário do Produto */}
                       <div className="flex items-center gap-1" title="Clique para editar o valor unitário deste produto">
                         <span className="text-[10px] text-slate-400 font-semibold">Unit: R$</span>
-                        {hideRevenue ? (
-                          <span className="w-20 bg-slate-900 border border-slate-800 rounded px-1.5 py-0.5 text-xs text-emerald-400 font-bold text-right">
-                            •••••
-                          </span>
-                        ) : (
-                          <input
-                            type="number"
-                            step="any"
-                            min="0"
-                            value={item.unitPrice}
-                            onChange={(e) => updateItemPrice(index, parseFloat(e.target.value) || 0)}
-                            className="w-20 bg-slate-900 border border-slate-700 focus:border-blue-500 rounded px-1.5 py-0.5 text-xs text-emerald-400 font-bold text-right focus:outline-none"
-                            title="Altere o valor unitário deste produto nesta venda"
-                          />
-                        )}
+                        <input
+                          type="number"
+                          step="any"
+                          min="0"
+                          value={item.unitPrice}
+                          onChange={(e) => updateItemPrice(index, parseFloat(e.target.value) || 0)}
+                          className="w-20 bg-slate-900 border border-slate-700 focus:border-blue-500 rounded px-1.5 py-0.5 text-xs text-emerald-400 font-bold text-right focus:outline-none"
+                          title="Altere o valor unitário deste produto nesta venda"
+                        />
                       </div>
 
                       {/* Total do Item */}
                       <div className="text-right">
                         <span className="text-xs font-black text-blue-400">
-                          {hideRevenue ? 'R$ •••••' : `R$ ${item.total.toFixed(2)}`}
+                          R$ {item.total.toFixed(2)}
                         </span>
                       </div>
                     </div>
@@ -1771,35 +1791,29 @@ export const PosView: React.FC<PosViewProps> = ({
               <div className="flex justify-between text-xs text-slate-400">
                 <span>Subtotal:</span>
                 <span className="font-semibold text-white">
-                  {hideRevenue ? 'R$ •••••' : `R$ ${subtotal.toFixed(2)}`}
+                  R$ {subtotal.toFixed(2)}
                 </span>
               </div>
 
               <div className="flex items-center justify-between text-xs text-slate-400">
                 <span>Desconto (R$):</span>
-                {hideRevenue ? (
-                  <span className="w-20 bg-slate-900 border border-slate-800 rounded px-2 py-0.5 text-right text-xs text-amber-400 font-bold">
-                    •••••
-                  </span>
-                ) : (
-                  <input
-                    type="number"
-                    min="0"
-                    max={subtotal}
-                    step="0.5"
-                    value={effectiveDiscount}
-                    onChange={(e) => {
-                      const raw = parseFloat(e.target.value);
-                      if (!Number.isFinite(raw) || raw < 0) {
-                        setDiscount(0);
-                        return;
-                      }
-                      const clampedCents = Math.min(toCents(raw), subtotalCents);
-                      setDiscount(fromCents(clampedCents));
-                    }}
-                    className="w-20 bg-slate-900 border border-slate-800 rounded px-2 py-0.5 text-right text-xs text-amber-400 font-bold focus:outline-none focus:border-amber-500"
-                  />
-                )}
+                <input
+                  type="number"
+                  min="0"
+                  max={subtotal}
+                  step="0.5"
+                  value={effectiveDiscount}
+                  onChange={(e) => {
+                    const raw = parseFloat(e.target.value);
+                    if (!Number.isFinite(raw) || raw < 0) {
+                      setDiscount(0);
+                      return;
+                    }
+                    const clampedCents = Math.min(toCents(raw), subtotalCents);
+                    setDiscount(fromCents(clampedCents));
+                  }}
+                  className="w-20 bg-slate-900 border border-slate-800 rounded px-2 py-0.5 text-right text-xs text-amber-400 font-bold focus:outline-none focus:border-amber-500"
+                />
               </div>
 
               {/* Campo de Observação no Carrinho */}
@@ -1819,7 +1833,7 @@ export const PosView: React.FC<PosViewProps> = ({
               <div className="pt-2 border-t border-slate-800 flex justify-between items-center">
                 <span className="text-xs font-bold text-slate-200">TOTAL A PAGAR:</span>
                 <span className="text-xl font-extrabold text-emerald-400">
-                  {hideRevenue ? 'R$ •••••' : `R$ ${total.toFixed(2)}`}
+                  R$ {total.toFixed(2)}
                 </span>
               </div>
 
@@ -2118,18 +2132,12 @@ export const PosView: React.FC<PosViewProps> = ({
                             </div>
                           </td>
                           <td className="p-3 text-right text-slate-400">
-                            {hideRevenue ? (
-                              '•••••'
-                            ) : (
-                              <span className={isCancelled ? 'line-through text-slate-500' : ''}>
-                                R$ {(sale.subtotal || sale.total).toFixed(2)}
-                              </span>
-                            )}
+                            <span className={isCancelled ? 'line-through text-slate-500' : ''}>
+                              R$ {(sale.subtotal || sale.total).toFixed(2)}
+                            </span>
                           </td>
                           <td className="p-3 text-right font-extrabold text-sm">
-                            {hideRevenue ? (
-                              <span className="text-emerald-400">•••••</span>
-                            ) : isCancelled ? (
+                            {isCancelled ? (
                               <span className="line-through text-rose-400/80 font-semibold text-xs">
                                 R$ {sale.total.toFixed(2)}
                               </span>
@@ -2688,14 +2696,14 @@ export const PosView: React.FC<PosViewProps> = ({
                     Valor Total a Receber
                   </span>
                   <h2 className="text-2xl font-black text-emerald-400">
-                    {hideRevenue ? 'R$ •••••' : `R$ ${total.toFixed(2)}`}
+                    R$ {total.toFixed(2)}
                   </h2>
                 </div>
                 <div className="text-right text-xs text-slate-400">
                   <p>{cartItems.length} item(ns)</p>
                   {effectiveDiscount > 0 && (
                     <p className="text-amber-400">
-                      Desconto: {hideRevenue ? 'R$ •••••' : `R$ ${effectiveDiscount.toFixed(2)}`}
+                      Desconto: R$ {effectiveDiscount.toFixed(2)}
                     </p>
                   )}
                 </div>
@@ -2740,41 +2748,33 @@ export const PosView: React.FC<PosViewProps> = ({
                 <div className="p-3 bg-slate-950 rounded-xl border border-slate-800 space-y-2">
                   <div className="flex items-center justify-between">
                     <label className="text-xs text-slate-300">Valor Recebido do Cliente:</label>
-                    {hideRevenue ? (
-                      <span className="w-28 bg-slate-900 border border-slate-800 rounded px-2.5 py-1 text-right text-xs text-white font-bold">
-                        R$ •••••
-                      </span>
-                    ) : (
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.5"
-                        value={receivedAmount}
-                        onChange={(e) => {
-                          const parsed = parseFloat(e.target.value);
-                          setReceivedAmount(
-                            Number.isFinite(parsed) && parsed >= 0 ? fromCents(toCents(parsed)) : 0
-                          );
-                        }}
-                        className={`w-28 bg-slate-900 border rounded px-2.5 py-1 text-right text-xs text-white font-bold focus:outline-none ${
-                          isCashInsufficient
-                            ? 'border-rose-500 focus:border-rose-400'
-                            : 'border-slate-800 focus:border-blue-500'
-                        }`}
-                      />
-                    )}
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.5"
+                      value={receivedAmount}
+                      onChange={(e) => {
+                        const parsed = parseFloat(e.target.value);
+                        setReceivedAmount(
+                          Number.isFinite(parsed) && parsed >= 0 ? fromCents(toCents(parsed)) : 0
+                        );
+                      }}
+                      className={`w-28 bg-slate-900 border rounded px-2.5 py-1 text-right text-xs text-white font-bold focus:outline-none ${
+                        isCashInsufficient
+                          ? 'border-rose-500 focus:border-rose-400'
+                          : 'border-slate-800 focus:border-blue-500'
+                      }`}
+                    />
                   </div>
                   {isCashInsufficient && (
                     <p className="text-[11px] text-rose-400 font-semibold">
-                      {hideRevenue
-                        ? 'Valor recebido em dinheiro não pode ser inferior ao total da venda.'
-                        : `Faltam R$ ${fromCents(totalCents - receivedAmountCents).toFixed(2)} para completar o valor da venda.`}
+                      {`Faltam R$ ${fromCents(totalCents - receivedAmountCents).toFixed(2)} para completar o valor da venda.`}
                     </p>
                   )}
                   <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-850">
                     <span className="text-slate-400">Troco a Devolver:</span>
                     <span className="text-sm font-extrabold text-amber-400">
-                      {hideRevenue ? 'R$ •••••' : `R$ ${changeAmount.toFixed(2)}`}
+                      R$ {changeAmount.toFixed(2)}
                     </span>
                   </div>
                 </div>
@@ -2791,7 +2791,7 @@ export const PosView: React.FC<PosViewProps> = ({
                   >
                     {[1, 2, 3, 4, 5, 6, 10, 12].map((num) => (
                       <option key={num} value={num}>
-                        {num}x de {hideRevenue ? 'R$ •••••' : `R$ ${(total / num).toFixed(2)}`} {num === 1 ? '(à vista)' : 'sem juros'}
+                        {num}x de R$ {(total / num).toFixed(2)} {num === 1 ? '(à vista)' : 'sem juros'}
                       </option>
                     ))}
                   </select>
@@ -3696,19 +3696,14 @@ export const PosView: React.FC<PosViewProps> = ({
                     Total deste Item
                   </span>
                   <p className="text-xs text-slate-400">
-                    {customItemQuantity} un x{' '}
-                    {hideRevenue
-                      ? 'R$ •••••'
-                      : `R$ ${(parseFloat(String(customItemPrice).replace(',', '.')) || 0).toFixed(2)}`}
+                    {customItemQuantity} un x R$ {(parseFloat(String(customItemPrice).replace(',', '.')) || 0).toFixed(2)}
                   </p>
                 </div>
                 <span className="text-xl font-black text-emerald-400">
-                  {hideRevenue
-                    ? 'R$ •••••'
-                    : `R$ ${(
-                        customItemQuantity *
-                        (parseFloat(String(customItemPrice).replace(',', '.')) || 0)
-                      ).toFixed(2)}`}
+                  R$ {(
+                    customItemQuantity *
+                    (parseFloat(String(customItemPrice).replace(',', '.')) || 0)
+                  ).toFixed(2)}
                 </span>
               </div>
 

@@ -31,7 +31,7 @@ interface AddItemsToOSModalProps {
 
 type TabType = 'servico_cadastrado' | 'servico_avulso' | 'produto_cadastrado' | 'produto_avulso';
 
-interface PendingItem {
+export interface PendingItem {
   id: string;
   type: 'peca' | 'servico';
   description: string;
@@ -43,6 +43,31 @@ interface PendingItem {
   productId?: string;
   serviceId?: string;
   isCustom?: boolean;
+}
+
+export function updatePendingItemField(
+  it: PendingItem,
+  field: 'quantity' | 'unitPrice' | 'costPrice',
+  val: number
+): PendingItem {
+  const numericVal = Number(val);
+  const newQty = field === 'quantity' ? Math.max(1, Number.isFinite(numericVal) ? numericVal : 1) : it.quantity;
+  const newUnitPrice = field === 'unitPrice' ? Math.max(0, Number.isFinite(numericVal) ? numericVal : 0) : it.unitPrice;
+  const { costPrice: existingCostPrice, ...baseItem } = it;
+  const costUpdate =
+    field === 'costPrice'
+      ? { costPrice: Math.max(0, Number.isFinite(numericVal) ? numericVal : 0) }
+      : existingCostPrice !== undefined && existingCostPrice !== null
+        ? { costPrice: existingCostPrice }
+        : {};
+
+  return {
+    ...baseItem,
+    quantity: newQty,
+    unitPrice: newUnitPrice,
+    ...costUpdate,
+    total: newQty * newUnitPrice
+  };
 }
 
 export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
@@ -409,19 +434,7 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
 
   const handleUpdatePendingItem = (id: string, field: 'quantity' | 'unitPrice' | 'costPrice', val: number) => {
     setPendingItems((prev) =>
-      prev.map((it) => {
-        if (it.id !== id) return it;
-        const newQty = field === 'quantity' ? Math.max(1, val) : it.quantity;
-        const newUnitPrice = field === 'unitPrice' ? Math.max(0, val) : it.unitPrice;
-        const newCostPrice = field === 'costPrice' ? Math.max(0, val) : (it.costPrice ?? 0);
-        return {
-          ...it,
-          quantity: newQty,
-          unitPrice: newUnitPrice,
-          costPrice: newCostPrice,
-          total: newQty * newUnitPrice
-        };
-      })
+      prev.map((it) => (it.id === id ? updatePendingItemField(it, field, val) : it))
     );
   };
 
@@ -605,7 +618,7 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
                 <option value="">-- Escolha um serviço --</option>
                 {services.map((serv) => (
                   <option key={serv.id} value={serv.id}>
-                    {serv.name} ({hideRevenue ? 'R$ •••••' : `R$ ${Number(serv.price || 0).toFixed(2)}`} • {formatWarrantyShort(serv.defaultWarrantyDays)})
+                    {serv.name} (R$ {Number(serv.price || 0).toFixed(2)} • {formatWarrantyShort(serv.defaultWarrantyDays)})
                   </option>
                 ))}
               </select>
@@ -634,21 +647,15 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
                   <label className="text-[11px] text-slate-400 block mb-1">
                     Valor Unitário (R$): <span className="text-slate-500 font-normal">(padrão da tabela, pode alterar)</span>
                   </label>
-                  {hideRevenue ? (
-                    <div className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-xs text-slate-400 font-mono font-bold">
-                      R$ •••••
-                    </div>
-                  ) : (
-                    <input
-                      type="number"
-                      step="any"
-                      min="0"
-                      placeholder="0,00"
-                      value={servicePrice}
-                      onChange={(e) => setServicePrice(e.target.value)}
-                      className="w-full bg-slate-900 border border-slate-800 focus:border-blue-500 rounded-lg p-2 text-xs text-white font-mono focus:outline-none font-bold"
-                    />
-                  )}
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    placeholder="0,00"
+                    value={servicePrice}
+                    onChange={(e) => setServicePrice(e.target.value)}
+                    className="w-full bg-slate-900 border border-slate-800 focus:border-blue-500 rounded-lg p-2 text-xs text-white font-mono focus:outline-none font-bold"
+                  />
                 </div>
               </div>
 
@@ -692,21 +699,15 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
                 </div>
                 <div>
                   <label className="text-[11px] text-slate-400 block mb-1">Valor Unitário (R$):</label>
-                  {hideRevenue ? (
-                    <div className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-xs text-slate-400 font-mono">
-                      R$ •••••
-                    </div>
-                  ) : (
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      placeholder="0.00"
-                      value={customServicePrice || ''}
-                      onChange={(e) => setCustomServicePrice(Math.max(0, parseFloat(e.target.value) || 0))}
-                      className="w-full bg-slate-900 border border-slate-800 focus:border-blue-500 rounded-lg p-2 text-xs text-white font-mono focus:outline-none"
-                    />
-                  )}
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    placeholder="0.00"
+                    value={customServicePrice || ''}
+                    onChange={(e) => setCustomServicePrice(Math.max(0, parseFloat(e.target.value) || 0))}
+                    className="w-full bg-slate-900 border border-slate-800 focus:border-blue-500 rounded-lg p-2 text-xs text-white font-mono focus:outline-none"
+                  />
                 </div>
                 {!hideRevenue && canViewReports && (
                   <div>
@@ -773,7 +774,7 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
                   <option key={prod.id} value={prod.id} disabled={Number(prod.stock ?? 0) <= 0}>
                     {prod.name} (Estoque: {prod.stock} {prod.unit}
                     {Number(prod.stock ?? 0) <= 0 ? ' - Sem saldo' : ''}) -{' '}
-                    {hideRevenue ? 'R$ •••••' : `R$ ${Number(prod.sellingPrice || 0).toFixed(2)}`} •{' '}
+                    R$ {Number(prod.sellingPrice || 0).toFixed(2)} •{' '}
                     {formatWarrantyShort(prod.warrantyDays)}
                   </option>
                 ))}
@@ -803,21 +804,15 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
                   <label className="text-[11px] text-slate-400 block mb-1">
                     Valor Unitário (R$): <span className="text-slate-500 font-normal">(padrão do estoque, pode alterar)</span>
                   </label>
-                  {hideRevenue ? (
-                    <div className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-xs text-slate-400 font-mono font-bold">
-                      R$ •••••
-                    </div>
-                  ) : (
-                    <input
-                      type="number"
-                      step="any"
-                      min="0"
-                      placeholder="0,00"
-                      value={productPrice}
-                      onChange={(e) => setProductPrice(e.target.value)}
-                      className="w-full bg-slate-900 border border-slate-800 focus:border-amber-500 rounded-lg p-2 text-xs text-white font-mono focus:outline-none font-bold"
-                    />
-                  )}
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    placeholder="0,00"
+                    value={productPrice}
+                    onChange={(e) => setProductPrice(e.target.value)}
+                    className="w-full bg-slate-900 border border-slate-800 focus:border-amber-500 rounded-lg p-2 text-xs text-white font-mono focus:outline-none font-bold"
+                  />
                 </div>
               </div>
 
@@ -861,21 +856,15 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
                 </div>
                 <div>
                   <label className="text-[11px] text-slate-400 block mb-1">Valor Unitário (R$):</label>
-                  {hideRevenue ? (
-                    <div className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-xs text-slate-400 font-mono">
-                      R$ •••••
-                    </div>
-                  ) : (
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      placeholder="0.00"
-                      value={customProductPrice || ''}
-                      onChange={(e) => setCustomProductPrice(Math.max(0, parseFloat(e.target.value) || 0))}
-                      className="w-full bg-slate-900 border border-slate-800 focus:border-amber-500 rounded-lg p-2 text-xs text-white font-mono focus:outline-none"
-                    />
-                  )}
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    placeholder="0.00"
+                    value={customProductPrice || ''}
+                    onChange={(e) => setCustomProductPrice(Math.max(0, parseFloat(e.target.value) || 0))}
+                    className="w-full bg-slate-900 border border-slate-800 focus:border-amber-500 rounded-lg p-2 text-xs text-white font-mono focus:outline-none"
+                  />
                 </div>
                 {!hideRevenue && canViewReports && (
                   <div>
@@ -956,7 +945,7 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
               <span className="text-xs text-slate-400">
                 Subtotal novos:{' '}
                 <strong className="text-white font-mono">
-                  {hideRevenue ? 'R$ •••••' : `R$ ${newItemsTotal.toFixed(2)}`}
+                  R$ {newItemsTotal.toFixed(2)}
                 </strong>
               </span>
             </div>
@@ -1007,44 +996,40 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
                         />
                       </div>
 
-                      {!hideRevenue && (
-                        <>
-                          {canViewReports && (
-                            <div className="flex items-center gap-1" title="Preço de custo unitário (para cálculo nos relatórios)">
-                              <span className="text-[10px] text-amber-300">Custo:</span>
-                              <div className="relative flex items-center">
-                                <span className="absolute left-1.5 text-[9px] text-slate-500 font-bold">R$</span>
-                                <input
-                                  type="number"
-                                  step="any"
-                                  min="0"
-                                  value={item.costPrice ?? 0}
-                                  onChange={(e) => handleUpdatePendingItem(item.id, 'costPrice', parseFloat(e.target.value) || 0)}
-                                  className="w-20 bg-slate-950 border border-amber-500/30 focus:border-amber-400 rounded pl-5 pr-1.5 py-1 text-xs text-amber-300 font-bold text-right font-mono"
-                                />
-                              </div>
-                            </div>
-                          )}
-
-                          <div className="flex items-center gap-1" title="Alterar valor unitário deste item">
-                            <span className="text-[10px] text-slate-400">Unit:</span>
-                            <div className="relative flex items-center">
-                              <span className="absolute left-1.5 text-[9px] text-slate-500 font-bold">R$</span>
-                              <input
-                                type="number"
-                                step="any"
-                                min="0"
-                                value={item.unitPrice}
-                                onChange={(e) => handleUpdatePendingItem(item.id, 'unitPrice', parseFloat(e.target.value) || 0)}
-                                className="w-20 bg-slate-950 border border-slate-700 focus:border-blue-500 rounded pl-5 pr-1.5 py-1 text-xs text-white font-bold text-right font-mono"
-                              />
-                            </div>
+                      {!hideRevenue && canViewReports && (
+                        <div className="flex items-center gap-1" title="Preço de custo unitário (para cálculo nos relatórios)">
+                          <span className="text-[10px] text-amber-300">Custo:</span>
+                          <div className="relative flex items-center">
+                            <span className="absolute left-1.5 text-[9px] text-slate-500 font-bold">R$</span>
+                            <input
+                              type="number"
+                              step="any"
+                              min="0"
+                              value={item.costPrice ?? 0}
+                              onChange={(e) => handleUpdatePendingItem(item.id, 'costPrice', parseFloat(e.target.value) || 0)}
+                              className="w-20 bg-slate-950 border border-amber-500/30 focus:border-amber-400 rounded pl-5 pr-1.5 py-1 text-xs text-amber-300 font-bold text-right font-mono"
+                            />
                           </div>
-                        </>
+                        </div>
                       )}
 
+                      <div className="flex items-center gap-1" title="Alterar valor unitário deste item">
+                        <span className="text-[10px] text-slate-400">Unit:</span>
+                        <div className="relative flex items-center">
+                          <span className="absolute left-1.5 text-[9px] text-slate-500 font-bold">R$</span>
+                          <input
+                            type="number"
+                            step="any"
+                            min="0"
+                            value={item.unitPrice}
+                            onChange={(e) => handleUpdatePendingItem(item.id, 'unitPrice', parseFloat(e.target.value) || 0)}
+                            className="w-20 bg-slate-950 border border-slate-700 focus:border-blue-500 rounded pl-5 pr-1.5 py-1 text-xs text-white font-bold text-right font-mono"
+                          />
+                        </div>
+                      </div>
+
                       <span className="font-bold text-emerald-400 font-mono text-xs w-20 text-right">
-                        {hideRevenue ? 'R$ •••••' : `R$ ${Number(item.total).toFixed(2)}`}
+                        R$ {Number(item.total).toFixed(2)}
                       </span>
                       <button
                         type="button"
@@ -1133,13 +1118,13 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
             <div>
               <span className="text-slate-400">Total Atual da OS: </span>
               <strong className="text-slate-200 font-mono">
-                {hideRevenue ? 'R$ •••••' : `R$ ${currentTotal.toFixed(2)}`}
+                R$ {currentTotal.toFixed(2)}
               </strong>
             </div>
             <div className="text-right">
               <span className="text-slate-400">Novo Total da OS: </span>
               <strong className="text-emerald-400 font-extrabold text-sm font-mono">
-                {hideRevenue ? 'R$ •••••' : `R$ ${projectedTotal.toFixed(2)}`}
+                R$ {projectedTotal.toFixed(2)}
               </strong>
             </div>
           </div>

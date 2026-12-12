@@ -1081,7 +1081,9 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
           name: cleanName,
           category: 'pecas',
           brand: 'GENÉRICO',
-          costPrice: item.costPrice || 0,
+          ...(canViewReports && (Number(item.costPrice) > 0 || (!hideRevenue && item.costPrice !== undefined))
+            ? { costPrice: Number(item.costPrice) }
+            : {}),
           sellingPrice: item.unitPrice || 0,
           stock: 0,
           minStock: 1,
@@ -1101,7 +1103,9 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
           code,
           name: cleanName,
           category: 'outro',
-          costPrice: item.costPrice || 0,
+          ...(canViewReports && (Number(item.costPrice) > 0 || (!hideRevenue && item.costPrice !== undefined))
+            ? { costPrice: Number(item.costPrice) }
+            : {}),
           price: item.unitPrice || 0,
           estimatedHours: 1,
           defaultWarrantyDays: item.warrantyDays !== undefined ? item.warrantyDays : 90,
@@ -2008,7 +2012,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                           className="py-3 px-3 text-right font-black whitespace-nowrap align-top text-sm"
                           style={{ color: 'var(--app-price-color, #34d399)' }}
                         >
-                          {hideRevenue ? '•••••' : `R$ ${Number(os.total).toFixed(2)}`}
+                          R$ {Number(os.total).toFixed(2)}
                         </td>
                         <td className="py-3 px-3 text-center whitespace-nowrap align-top">
                           <WorkOrderActionsMenu
@@ -2144,7 +2148,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                         className="font-black text-xs shrink-0 ml-1"
                         style={{ color: 'var(--app-price-color, #34d399)' }}
                       >
-                        {hideRevenue ? '•••••' : `R$ ${Number(os.total).toFixed(2)}`}
+                        R$ {Number(os.total).toFixed(2)}
                       </span>
                     </div>
 
@@ -2451,13 +2455,13 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                           </div>
                         </td>
                         <td className="p-3 font-semibold text-indigo-300">
-                          {hideRevenue ? '•••••' : `R$ ${Number(os.servicesTotal || 0).toFixed(2)}`}
+                          R$ {Number(os.servicesTotal || 0).toFixed(2)}
                         </td>
                         <td className="p-3 font-semibold text-amber-300">
-                          {hideRevenue ? '•••••' : `R$ ${Number(os.partsTotal || 0).toFixed(2)}`}
+                          R$ {Number(os.partsTotal || 0).toFixed(2)}
                         </td>
                         <td className="p-3 text-right font-extrabold text-emerald-400 text-sm whitespace-nowrap">
-                          {hideRevenue ? '•••••' : `R$ ${Number(os.total).toFixed(2)}`}
+                          R$ {Number(os.total).toFixed(2)}
                         </td>
                         <td className="p-3 whitespace-nowrap">
                           {getStatusBadge(os.status)}
@@ -3914,8 +3918,8 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                   </div>
                   <div className="flex items-center gap-2">
                     <span className="text-xs text-slate-400">
-                      Peças: <strong>{hideRevenue ? 'R$ •••••' : `R$ ${partsTotal.toFixed(2)}`}</strong> | Mão de Obra:{' '}
-                      <strong>{hideRevenue ? 'R$ •••••' : `R$ ${servicesTotal.toFixed(2)}`}</strong>
+                      Peças: <strong>R$ {partsTotal.toFixed(2)}</strong> | Mão de Obra:{' '}
+                      <strong>R$ {servicesTotal.toFixed(2)}</strong>
                     </span>
                   </div>
                 </div>
@@ -3968,7 +3972,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                           <option value="">Selecione o serviço da tabela...</option>
                           {services.map((s) => (
                             <option key={s.id} value={s.id}>
-                              {s.name} ({hideRevenue ? 'R$ •••••' : `Padrão: R$ ${Number(s.price).toFixed(2)}`} • {formatWarrantyShort(s.defaultWarrantyDays)})
+                              {s.name} (Padrão: R$ {Number(s.price).toFixed(2)} • {formatWarrantyShort(s.defaultWarrantyDays)})
                             </option>
                           ))}
                         </select>
@@ -3988,7 +3992,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                           <option value="">Selecione a peça do estoque (saldo disponível)...</option>
                           {physicalActiveProducts.map((p) => (
                             <option key={p.id} value={p.id} disabled={Number(p.stock ?? 0) <= 0}>
-                              {p.name} (Estoque: {p.stock}{Number(p.stock ?? 0) <= 0 ? ' - Sem saldo' : ''}) - {hideRevenue ? 'R$ •••••' : `R$ ${Number(p.sellingPrice).toFixed(2)}`} • {formatWarrantyShort(p.warrantyDays)}
+                              {p.name} (Estoque: {p.stock}{Number(p.stock ?? 0) <= 0 ? ' - Sem saldo' : ''}) - R$ {Number(p.sellingPrice).toFixed(2)} • {formatWarrantyShort(p.warrantyDays)}
                             </option>
                           ))}
                         </select>
@@ -4068,43 +4072,37 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                         <label className="text-[10px] text-slate-400 font-bold uppercase block mb-1">
                           Valor Unitário (R$):
                         </label>
-                        {hideRevenue ? (
-                          <div className="w-36 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-slate-400 font-bold text-right font-mono">
-                            R$ •••••
-                          </div>
-                        ) : (
-                          <div className="relative flex items-center">
-                            <span className="absolute left-2.5 text-[11px] text-slate-400 font-bold">R$</span>
-                            <input
-                              type="number"
-                              step="any"
-                              min="0"
-                              placeholder="0,00"
-                              value={selectedItemType === 'avulso' ? customItemPrice : itemUnitPrice}
-                              onChange={(e) => {
-                                if (selectedItemType === 'avulso') {
-                                  setCustomItemPrice(e.target.value);
-                                } else {
-                                  setItemUnitPrice(e.target.value);
-                                }
-                              }}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
-                                  e.preventDefault();
-                                  handleAddItem();
-                                }
-                              }}
-                              className={`w-36 bg-slate-900 border border-slate-700 rounded-lg pl-8 pr-2.5 py-2 text-xs text-white font-bold text-right font-mono focus:outline-none ${
-                                selectedItemType === 'peca'
-                                  ? 'focus:border-amber-500'
-                                  : selectedItemType === 'avulso'
-                                  ? 'focus:border-purple-500'
-                                  : 'focus:border-blue-500'
-                              }`}
-                              title="Valor unitário (padrão cadastrado carregado, você pode alterar livremente)"
-                            />
-                          </div>
-                        )}
+                        <div className="relative flex items-center">
+                          <span className="absolute left-2.5 text-[11px] text-slate-400 font-bold">R$</span>
+                          <input
+                            type="number"
+                            step="any"
+                            min="0"
+                            placeholder="0,00"
+                            value={selectedItemType === 'avulso' ? customItemPrice : itemUnitPrice}
+                            onChange={(e) => {
+                              if (selectedItemType === 'avulso') {
+                                setCustomItemPrice(e.target.value);
+                              } else {
+                                setItemUnitPrice(e.target.value);
+                              }
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleAddItem();
+                              }
+                            }}
+                            className={`w-36 bg-slate-900 border border-slate-700 rounded-lg pl-8 pr-2.5 py-2 text-xs text-white font-bold text-right font-mono focus:outline-none ${
+                              selectedItemType === 'peca'
+                                ? 'focus:border-amber-500'
+                                : selectedItemType === 'avulso'
+                                ? 'focus:border-purple-500'
+                                : 'focus:border-blue-500'
+                            }`}
+                            title="Valor unitário (padrão cadastrado carregado, você pode alterar livremente)"
+                          />
+                        </div>
                       </div>
 
                       <div className="pl-1">
@@ -4112,11 +4110,11 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                           Subtotal Item:
                         </span>
                         <div className="py-2 text-xs font-mono font-bold text-emerald-400">
-                          {hideRevenue ? 'R$ •••••' : `R$ ${(() => {
+                          R$ {(() => {
                             const qty = selectedItemType === 'avulso' ? customItemQuantity : itemQuantity;
                             const pr = parseFloat(String(selectedItemType === 'avulso' ? customItemPrice : itemUnitPrice).replace(',', '.')) || 0;
                             return (qty * pr).toFixed(2);
-                          })()}`}
+                          })()}
                         </div>
                       </div>
 
@@ -4317,56 +4315,52 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                           />
                         </div>
 
-                        {!hideRevenue && (
-                          <>
-                            {canViewReports && (
-                              <div className="flex items-center gap-1" title="Preço de custo unitário (para cálculo nos relatórios)">
-                                <span className="text-[10px] text-amber-300">Custo:</span>
-                                <div className="relative flex items-center">
-                                  <span className="absolute left-1.5 text-[9px] text-slate-500 font-bold">R$</span>
-                                  <input
-                                    type="number"
-                                    step="any"
-                                    min="0"
-                                    value={
-                                      it.costPrice !== undefined
-                                        ? it.costPrice
-                                        : it.type === 'peca'
-                                        ? products.find((p) => p.id === it.productId)?.costPrice ?? 0
-                                        : services.find((s) => s.id === it.serviceId)?.costPrice ?? 0
-                                    }
-                                    onChange={(e) => {
-                                      const val = Math.max(0, parseFloat(e.target.value) || 0);
-                                      setItems(items.map((item, i) => (i === idx ? { ...item, costPrice: val } : item)));
-                                    }}
-                                    className="w-20 bg-slate-950 border border-amber-500/30 focus:border-amber-400 rounded pl-5 pr-1.5 py-1 text-xs text-amber-300 font-bold text-right font-mono"
-                                  />
-                                </div>
-                              </div>
-                            )}
-
-                            <div className="flex items-center gap-1" title="Alterar valor unitário deste item">
-                              <span className="text-[10px] text-slate-400">Unit:</span>
-                              <div className="relative flex items-center">
-                                <span className="absolute left-1.5 text-[9px] text-slate-500 font-bold">R$</span>
-                                <input
-                                  type="number"
-                                  step="any"
-                                  min="0"
-                                  value={it.unitPrice}
-                                  onChange={(e) => {
-                                    const val = Math.max(0, parseFloat(e.target.value) || 0);
-                                    setItems(items.map((item, i) => i === idx ? { ...item, unitPrice: val, total: item.quantity * val } : item));
-                                  }}
-                                  className="w-20 bg-slate-950 border border-slate-700 focus:border-blue-500 rounded pl-5 pr-1.5 py-1 text-xs text-white font-bold text-right font-mono"
-                                />
-                              </div>
+                        {!hideRevenue && canViewReports && (
+                          <div className="flex items-center gap-1" title="Preço de custo unitário (para cálculo nos relatórios)">
+                            <span className="text-[10px] text-amber-300">Custo:</span>
+                            <div className="relative flex items-center">
+                              <span className="absolute left-1.5 text-[9px] text-slate-500 font-bold">R$</span>
+                              <input
+                                type="number"
+                                step="any"
+                                min="0"
+                                value={
+                                  it.costPrice !== undefined
+                                    ? it.costPrice
+                                    : it.type === 'peca'
+                                    ? products.find((p) => p.id === it.productId)?.costPrice ?? 0
+                                    : services.find((s) => s.id === it.serviceId)?.costPrice ?? 0
+                                }
+                                onChange={(e) => {
+                                  const val = Math.max(0, parseFloat(e.target.value) || 0);
+                                  setItems(items.map((item, i) => (i === idx ? { ...item, costPrice: val } : item)));
+                                }}
+                                className="w-20 bg-slate-950 border border-amber-500/30 focus:border-amber-400 rounded pl-5 pr-1.5 py-1 text-xs text-amber-300 font-bold text-right font-mono"
+                              />
                             </div>
-                          </>
+                          </div>
                         )}
 
+                        <div className="flex items-center gap-1" title="Alterar valor unitário deste item">
+                          <span className="text-[10px] text-slate-400">Unit:</span>
+                          <div className="relative flex items-center">
+                            <span className="absolute left-1.5 text-[9px] text-slate-500 font-bold">R$</span>
+                            <input
+                              type="number"
+                              step="any"
+                              min="0"
+                              value={it.unitPrice}
+                              onChange={(e) => {
+                                const val = Math.max(0, parseFloat(e.target.value) || 0);
+                                setItems(items.map((item, i) => i === idx ? { ...item, unitPrice: val, total: item.quantity * val } : item));
+                              }}
+                              className="w-20 bg-slate-950 border border-slate-700 focus:border-blue-500 rounded pl-5 pr-1.5 py-1 text-xs text-white font-bold text-right font-mono"
+                            />
+                          </div>
+                        </div>
+
                         <span className="font-bold text-emerald-400 font-mono text-xs w-20 text-right">
-                          {hideRevenue ? 'R$ •••••' : `R$ ${Number(it.total).toFixed(2)}`}
+                          R$ {Number(it.total).toFixed(2)}
                         </span>
 
                         <button
@@ -4464,26 +4458,20 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                 </div>
                 <div>
                   <label className="text-[11px] text-slate-400 block mb-1">Desconto Concedido (R$)</label>
-                  {hideRevenue ? (
-                    <div className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-400 font-mono">
-                      R$ •••••
-                    </div>
-                  ) : (
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      value={discount}
-                      onChange={(e) => setDiscount(Number(e.target.value))}
-                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white"
-                    />
-                  )}
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={discount}
+                    onChange={(e) => setDiscount(Number(e.target.value))}
+                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white"
+                  />
                 </div>
                 <div>
                   <label className="text-[11px] text-slate-400 block mb-1">Valor Total da OS</label>
                   <div className="bg-slate-900 border border-blue-500/40 rounded-lg px-3 py-1.5 text-base font-black text-blue-400 flex items-center justify-between">
                     <span>R$</span>
-                    <span>{hideRevenue ? '•••••' : totalCalculated.toFixed(2)}</span>
+                    <span>{totalCalculated.toFixed(2)}</span>
                   </div>
                 </div>
 
@@ -4909,7 +4897,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                     3. Peças do Estoque & Mão de Obra
                   </h4>
                   <span className="text-xs text-slate-400">
-                    Peças: <strong className="text-white">{hideRevenue ? '•••••' : `R$ ${(viewingOS.partsTotal || 0).toFixed(2)}`}</strong> | Mão de Obra: <strong className="text-white">{hideRevenue ? '•••••' : `R$ ${(viewingOS.servicesTotal || 0).toFixed(2)}`}</strong>
+                    Peças: <strong className="text-white">R$ {(viewingOS.partsTotal || 0).toFixed(2)}</strong> | Mão de Obra: <strong className="text-white">R$ {(viewingOS.servicesTotal || 0).toFixed(2)}</strong>
                   </span>
                 </div>
                 <div className="overflow-x-auto rounded-lg border border-slate-800">
@@ -4951,8 +4939,8 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                               )}
                             </td>
                             <td className="py-2 px-3 text-center">{it.quantity}</td>
-                            <td className="py-2 px-3 text-right">{hideRevenue ? '•••••' : `R$ ${Number(it.unitPrice || 0).toFixed(2)}`}</td>
-                            <td className="py-2 px-3 text-right font-bold text-white">{hideRevenue ? '•••••' : `R$ ${Number(it.total || 0).toFixed(2)}`}</td>
+                            <td className="py-2 px-3 text-right">R$ {Number(it.unitPrice || 0).toFixed(2)}</td>
+                            <td className="py-2 px-3 text-right font-bold text-white">R$ {Number(it.total || 0).toFixed(2)}</td>
                           </tr>
                         ))
                       ) : (
@@ -5017,12 +5005,12 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                 )}
                 <div>
                   <span className="text-[10px] text-slate-400 uppercase font-bold block mb-0.5">Desconto Concedido</span>
-                  <strong className="text-rose-400 text-xs">{hideRevenue ? '•••••' : `R$ ${(viewingOS.discount || 0).toFixed(2)}`}</strong>
+                  <strong className="text-rose-400 text-xs">R$ {(viewingOS.discount || 0).toFixed(2)}</strong>
                 </div>
                 <div className="sm:text-right">
                   <span className="text-[10px] text-slate-400 uppercase font-bold block mb-0.5">Total Geral da OS</span>
                   <strong className="text-emerald-400 text-lg font-black leading-tight">
-                    {hideRevenue ? '•••••' : `R$ ${(viewingOS.total || 0).toFixed(2)}`}
+                    R$ {(viewingOS.total || 0).toFixed(2)}
                   </strong>
                 </div>
               </div>

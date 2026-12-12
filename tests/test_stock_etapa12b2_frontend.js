@@ -118,7 +118,9 @@ runCase('7. Proteção anti-duplo-clique, preservação de formulário/notifica�
 
   assert.ok(addItemsSrc.includes('hideRevenue'), 'AddItemsToOSModal deve respeitar hideRevenue');
   assert.ok(quotesSrc.includes('hideRevenue'), 'QuotesView deve respeitar hideRevenue');
-  assert.ok(workOrdersSrc.includes("{hideRevenue ? '•••••' : totalCalculated.toFixed(2)}"), 'WorkOrdersView deve mascarar totais sob hideRevenue');
+  assert.ok(workOrdersSrc.includes("{hideRevenue ? 'R$ •••••' : `R$ ${dailyOSMetrics.totalRevenue.toFixed(2)}`}"), 'WorkOrdersView deve mascarar faturamento diário consolidado sob hideRevenue');
+  assert.ok(workOrdersSrc.includes("{hideRevenue ? 'R$ •••••' : `R$ ${reportOSMetrics.totalRevenue.toFixed(2)}`}"), 'WorkOrdersView deve mascarar relatório consolidado sob hideRevenue');
+  assert.ok(workOrdersSrc.includes('<span>{totalCalculated.toFixed(2)}</span>'), 'WorkOrdersView mantém total individual da OS visível na operação');
 });
 
 const passedCount = results.filter((r) => r.passed).length;

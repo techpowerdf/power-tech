@@ -506,7 +506,7 @@ async function main() {
     );
     assert.ok(woHtmlAdmin.includes('Relatório Faturamento'), 'OS admin exibe aba Relatório Faturamento');
     assert.ok(!woHtmlRestricted.includes('Relatório Faturamento'), 'OS !reports oculta aba Relatório Faturamento');
-    assert.ok(woSrc.includes('{!hideRevenue && canViewReports && (') && woSrc.includes('{canViewReports && ('), 'OS oculta Preço Custo e Custo do item');
+    assert.ok(woSrc.includes('{!hideRevenue && canViewReports && (') && woSrc.includes('canViewReports && activeMainTab === \'relatorio\''), 'OS oculta Preço Custo, Custo do item e Relatório');
     assert.ok(woSrc.includes('...(canViewReports && !hideRevenue'), 'OS omite costPrice para !canViewReports');
     assert.ok(addItemsSrc.includes('!hideRevenue && canViewReports') && addItemsSrc.includes('canViewReports = true'), 'AddItemsToOSModal protege campos de custo');
 

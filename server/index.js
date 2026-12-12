@@ -1335,17 +1335,13 @@ function sanitizeSellerFinancialForUser(seller, user) {
 }
 
 function createScopedItemCostResolver(user, existingItems = []) {
-  if (canViewFinancialCostsForUser(user)) {
-    return resolveItemCost;
-  }
   const existingById = new Map(
     (Array.isArray(existingItems) ? existingItems : [])
       .filter((it) => it && it.id)
       .map((it) => [it.id, it])
   );
-  return (db, item) => {
-    if (!item || typeof item !== 'object') return 0;
-    const prev = item.id ? existingById.get(item.id) : null;
+  const findExistingCost = (item) => {
+    const prev = item?.id ? existingById.get(item.id) : null;
     if (
       prev &&
       prev.costPrice !== undefined &&
@@ -1356,6 +1352,26 @@ function createScopedItemCostResolver(user, existingItems = []) {
     ) {
       return Number(prev.costPrice) || 0;
     }
+    return null;
+  };
+
+  if (canViewFinancialCostsForUser(user)) {
+    return (db, item) => {
+      if (!item || typeof item !== 'object') return 0;
+      const hasExplicitCost =
+        item.costPrice !== undefined && item.costPrice !== null && item.costPrice !== '';
+      if (!hasExplicitCost) {
+        const preserved = findExistingCost(item);
+        if (preserved !== null) return preserved;
+      }
+      return resolveItemCost(db, item);
+    };
+  }
+
+  return (db, item) => {
+    if (!item || typeof item !== 'object') return 0;
+    const preserved = findExistingCost(item);
+    if (preserved !== null) return preserved;
     return resolveItemCost(db, omitFields(item, FINANCIAL_ITEM_PROTECTED_FIELDS));
   };
 }

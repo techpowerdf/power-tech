@@ -119,16 +119,17 @@ runCase('7. PosView.tsx respeita permissao inventory no cadastro permanente', ()
   assert.ok(posSrc.includes('canManageInventory ? ('));
 });
 
-runCase('8. PosView.tsx aplica hideRevenue em cards, carrinho, checkout, relatorios e dialogos', () => {
-  assert.ok(posSrc.includes("{hideRevenue ? 'R$ •••••' : `R$ ${p.sellingPrice.toFixed(2)}`}"));
-  assert.ok(posSrc.includes("Total: {hideRevenue ? 'R$ •••••' : `R$ ${total.toFixed(2)}`}"));
-  assert.ok(posSrc.includes("{hideRevenue ? 'R$ •••••' : `R$ ${item.total.toFixed(2)}`}"));
-  assert.ok(posSrc.includes("{hideRevenue ? 'R$ •••••' : `R$ ${subtotal.toFixed(2)}`}"));
-  assert.ok(posSrc.includes("{hideRevenue ? 'R$ •••••' : `R$ ${changeAmount.toFixed(2)}`}"));
-  assert.ok(posSrc.includes("{num}x de {hideRevenue ? 'R$ •••••' : `R$ ${(total / num).toFixed(2)}`}"));
+runCase('8. PosView.tsx aplica hideRevenue apenas em consolidados/custos e preserva valores operacionais da venda', () => {
+  assert.ok(posSrc.includes("{hideRevenue ? 'R$ •••••' : `R$ ${dailyMetrics.totalRevenue.toFixed(2)}`}"));
+  assert.ok(posSrc.includes("{hideRevenue ? 'R$ •••••' : `R$ ${reportMetrics.totalNet.toFixed(2)}`}"));
   assert.ok(posSrc.includes("{hideRevenue ? 'R$ •••••' : `R$ ${prod.revenue.toFixed(2)}`}"));
-  assert.ok(posSrc.includes("${hideRevenue ? '' : ` - Total: R$ ${Number(sale.total).toFixed(2)}`}"));
   assert.ok(posSrc.includes('{!hideRevenue && ('));
+  assert.ok(posSrc.includes('R$ {p.sellingPrice.toFixed(2)}'));
+  assert.ok(posSrc.includes('R$ {item.total.toFixed(2)}'));
+  assert.ok(posSrc.includes('R$ {subtotal.toFixed(2)}'));
+  assert.ok(posSrc.includes('R$ {changeAmount.toFixed(2)}'));
+  assert.ok(posSrc.includes('{num}x de R$ {(total / num).toFixed(2)}'));
+  assert.ok(posSrc.includes('- Total: R$ ${Number(sale.total).toFixed(2)}'));
 });
 
 const passedCount = results.filter((r) => r.passed).length;
