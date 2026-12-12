@@ -234,9 +234,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="flex justify-between items-start">
             <div>
               <p className="text-xs text-slate-400 font-medium">Vendas Hoje (Balcão)</p>
-              <h3 className="text-2xl font-black text-white mt-1">
-                {hideRevenue ? 'R$ •••••' : `R$ ${metrics.todaySalesTotal.toFixed(2)}`}
-              </h3>
+              {canViewReports && typeof metrics.todaySalesTotal === 'number' ? (
+                <h3 className="text-2xl font-black text-white mt-1">
+                  {hideRevenue ? 'R$ •••••' : `R$ ${metrics.todaySalesTotal.toFixed(2)}`}
+                </h3>
+              ) : (
+                <h3 className="text-sm font-bold text-slate-500 mt-1.5 uppercase tracking-wider">
+                  Restrito
+                </h3>
+              )}
               <p className="text-[11px] text-slate-500 mt-1">
                 {metrics.todaySalesCount} {metrics.todaySalesCount === 1 ? 'venda realizada' : 'vendas realizadas'}
               </p>
@@ -252,11 +258,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="flex justify-between items-start">
             <div>
               <p className="text-xs text-slate-400 font-medium">Faturamento do Mês</p>
-              <h3 className="text-2xl font-black text-white mt-1">
-                {hideRevenue ? 'R$ •••••' : `R$ ${metrics.monthRevenueTotal.toFixed(2)}`}
-              </h3>
+              {canViewReports && typeof metrics.monthRevenueTotal === 'number' ? (
+                <h3 className="text-2xl font-black text-white mt-1">
+                  {hideRevenue ? 'R$ •••••' : `R$ ${metrics.monthRevenueTotal.toFixed(2)}`}
+                </h3>
+              ) : (
+                <h3 className="text-sm font-bold text-slate-500 mt-1.5 uppercase tracking-wider">
+                  Restrito
+                </h3>
+              )}
               <p className="text-[11px] text-blue-400 mt-1">
-                Vendas + Manutenções entregues
+                {canViewReports && typeof metrics.monthRevenueTotal === 'number'
+                  ? 'Vendas + Manutenções entregues'
+                  : 'Indicador financeiro protegido'}
               </p>
             </div>
             <div className="p-2.5 rounded-lg bg-blue-500/10 text-blue-400 border border-blue-500/20">

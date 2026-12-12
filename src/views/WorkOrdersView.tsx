@@ -88,6 +88,7 @@ interface WorkOrdersViewProps {
   storeSettings?: StoreSettings;
   canDelete?: boolean;
   canManageInventory?: boolean;
+  canViewReports?: boolean;
   onSaveWorkOrder: (os: Partial<WorkOrder>, options?: { deferAutoPrint?: boolean }) => Promise<WorkOrder | void>;
   onDeleteWorkOrder: (id: string, adminPassword?: string) => Promise<void>;
   onRefreshData?: () => Promise<void>;
@@ -125,6 +126,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
   storeSettings,
   canDelete = true,
   canManageInventory = true,
+  canViewReports = true,
   onSaveWorkOrder,
   onDeleteWorkOrder,
   onRefreshData,
@@ -860,7 +862,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
             description: (s.name || '').toUpperCase(),
             quantity: qty,
             unitPrice: unitPrice,
-            costPrice: Number(s.costPrice || 0),
+            ...(canViewReports && !hideRevenue && s.costPrice !== undefined ? { costPrice: Number(s.costPrice || 0) } : {}),
             warrantyDays: itemWarranty,
             total: total,
             serviceId: s.id
@@ -918,7 +920,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
             description: (p.name || '').toUpperCase(),
             quantity: qty,
             unitPrice: unitPrice,
-            costPrice: Number(p.costPrice || 0),
+            ...(canViewReports && !hideRevenue && p.costPrice !== undefined ? { costPrice: Number(p.costPrice || 0) } : {}),
             warrantyDays: itemWarranty,
             total: total,
             productId: p.id
@@ -941,7 +943,13 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
         setOsModalError('Por favor, informe um valor válido para o item avulso.');
         return;
       }
-      const costPrice = Math.max(0, parseFloat(String(customItemCostPrice).replace(',', '.')) || 0);
+      const canSpecifyCustomCost = canViewReports && !hideRevenue && String(customItemCostPrice).trim() !== '';
+      const parsedCostPrice = parseFloat(String(customItemCostPrice).replace(',', '.'));
+      const customCostValue =
+        canSpecifyCustomCost && Number.isFinite(parsedCostPrice) && parsedCostPrice >= 0
+          ? parsedCostPrice
+          : undefined;
+      const costPrice = customCostValue ?? 0;
       const qty = Math.max(1, parseInt(String(customItemQuantity)) || 1);
       const itemTotal = qty * price;
 
@@ -1029,7 +1037,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
           description: registeredProductId || registeredServiceId ? desc.toUpperCase() : `${desc.toUpperCase()} (AVULSO)`,
           quantity: qty,
           unitPrice: price,
-          costPrice: costPrice,
+          ...(customCostValue !== undefined ? { costPrice: customCostValue } : {}),
           warrantyDays: Number(customItemWarrantyDays),
           total: itemTotal,
           ...(registeredProductId ? { productId: registeredProductId, isCustom: false } : {}),
@@ -1521,6 +1529,11 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
 
   // Aba Principal: 'ordens' | 'historico' | 'relatorio'
   const [activeMainTab, setActiveMainTab] = useState<'ordens' | 'historico' | 'relatorio'>('ordens');
+  useEffect(() => {
+    if (!canViewReports && activeMainTab === 'relatorio') {
+      setActiveMainTab('ordens');
+    }
+  }, [canViewReports, activeMainTab]);
 
   // Estados do Histórico Diário de OS
   const todayStr = useMemo(() => new Date().toISOString().split('T')[0], []);
@@ -1722,6 +1735,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
           ).length
         }
         onOpenCreateModal={openNewModal}
+        canViewReports={canViewReports}
         hideRevenue={hideRevenue}
         onToggleHideRevenue={onToggleHideRevenue}
       />
@@ -2477,7 +2491,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
       )}
 
       {/* ABA 3: RELATÓRIO DE FATURAMENTO DE ORDENS DE SERVIÇO */}
-      {activeMainTab === 'relatorio' && (
+      {canViewReports && activeMainTab === 'relatorio' && (
         <div className="space-y-4">
           {/* Seletor de Período */}
           <div className="bg-slate-900 border border-slate-800 p-3 rounded-xl flex flex-col sm:flex-row items-center justify-between gap-3">
@@ -4108,7 +4122,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
 
                       {selectedItemType === 'avulso' && (
                         <>
-                          {!hideRevenue && (
+                          {!hideRevenue && canViewReports && (
                             <div>
                               <label className="text-[10px] text-amber-300 font-bold uppercase block mb-1">
                                 Preço Custo (R$):
@@ -4305,29 +4319,31 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
 
                         {!hideRevenue && (
                           <>
-                            <div className="flex items-center gap-1" title="Preço de custo unitário (para cálculo nos relatórios)">
-                              <span className="text-[10px] text-amber-300">Custo:</span>
-                              <div className="relative flex items-center">
-                                <span className="absolute left-1.5 text-[9px] text-slate-500 font-bold">R$</span>
-                                <input
-                                  type="number"
-                                  step="any"
-                                  min="0"
-                                  value={
-                                    it.costPrice !== undefined
-                                      ? it.costPrice
-                                      : it.type === 'peca'
-                                      ? products.find((p) => p.id === it.productId)?.costPrice ?? 0
-                                      : services.find((s) => s.id === it.serviceId)?.costPrice ?? 0
-                                  }
-                                  onChange={(e) => {
-                                    const val = Math.max(0, parseFloat(e.target.value) || 0);
-                                    setItems(items.map((item, i) => (i === idx ? { ...item, costPrice: val } : item)));
-                                  }}
-                                  className="w-20 bg-slate-950 border border-amber-500/30 focus:border-amber-400 rounded pl-5 pr-1.5 py-1 text-xs text-amber-300 font-bold text-right font-mono"
-                                />
+                            {canViewReports && (
+                              <div className="flex items-center gap-1" title="Preço de custo unitário (para cálculo nos relatórios)">
+                                <span className="text-[10px] text-amber-300">Custo:</span>
+                                <div className="relative flex items-center">
+                                  <span className="absolute left-1.5 text-[9px] text-slate-500 font-bold">R$</span>
+                                  <input
+                                    type="number"
+                                    step="any"
+                                    min="0"
+                                    value={
+                                      it.costPrice !== undefined
+                                        ? it.costPrice
+                                        : it.type === 'peca'
+                                        ? products.find((p) => p.id === it.productId)?.costPrice ?? 0
+                                        : services.find((s) => s.id === it.serviceId)?.costPrice ?? 0
+                                    }
+                                    onChange={(e) => {
+                                      const val = Math.max(0, parseFloat(e.target.value) || 0);
+                                      setItems(items.map((item, i) => (i === idx ? { ...item, costPrice: val } : item)));
+                                    }}
+                                    className="w-20 bg-slate-950 border border-amber-500/30 focus:border-amber-400 rounded pl-5 pr-1.5 py-1 text-xs text-amber-300 font-bold text-right font-mono"
+                                  />
+                                </div>
                               </div>
-                            </div>
+                            )}
 
                             <div className="flex items-center gap-1" title="Alterar valor unitário deste item">
                               <span className="text-[10px] text-slate-400">Unit:</span>
@@ -5067,6 +5083,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
           services={services}
           isOpen={!!osForAddingItems}
           canManageInventory={canManageInventory}
+          canViewReports={canViewReports}
           hideRevenue={hideRevenue}
           onClose={() => setOsForAddingItems(null)}
           onSaveSuccess={async () => {

@@ -530,8 +530,8 @@ async function main() {
               total: (ramBefore + 5) * 190,
             },
           ],
-          subtotal: 1000,
-          total: 1000,
+          subtotal: 280 + (ramBefore + 5) * 190,
+          total: 280 + (ramBefore + 5) * 190,
           paymentMethod: 'debito',
         },
       });

@@ -9,6 +9,7 @@ interface WorkOrdersHeaderProps {
   totalWorkOrders: number;
   todayCount: number;
   onOpenCreateModal: () => void;
+  canViewReports?: boolean;
   hideRevenue?: boolean;
   onToggleHideRevenue?: () => void;
 }
@@ -19,6 +20,7 @@ export const WorkOrdersHeader: React.FC<WorkOrdersHeaderProps> = ({
   totalWorkOrders,
   todayCount,
   onOpenCreateModal,
+  canViewReports = true,
   hideRevenue = false,
   onToggleHideRevenue
 }) => {
@@ -57,7 +59,7 @@ export const WorkOrdersHeader: React.FC<WorkOrdersHeaderProps> = ({
             </button>
           )}
 
-          {activeMainTab === 'relatorio' && (
+          {canViewReports && activeMainTab === 'relatorio' && (
             <button
               type="button"
               onClick={() => window.print()}
@@ -162,30 +164,32 @@ export const WorkOrdersHeader: React.FC<WorkOrdersHeaderProps> = ({
           </span>
         </button>
 
-        <button
-          type="button"
-          onClick={() => onSelectTab('relatorio')}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-t-lg font-bold border-b-2 transition-all shrink-0 ${
-            activeMainTab === 'relatorio'
-              ? 'border-blue-500 shadow-sm'
-              : 'border-transparent text-slate-400 hover:text-white hover:bg-slate-500/10'
-          }`}
-          style={{
-            fontSize: 'var(--app-tab-font-size, 12px)',
-            backgroundColor:
-              activeMainTab === 'relatorio' ? 'var(--app-tab-active-color, #2563eb)' : undefined,
-            color:
-              activeMainTab === 'relatorio' ? 'var(--app-tab-active-text, #ffffff)' : undefined
-          }}
-        >
-          <BarChart3
+        {canViewReports && (
+          <button
+            type="button"
+            onClick={() => onSelectTab('relatorio')}
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-t-lg font-bold border-b-2 transition-all shrink-0 ${
+              activeMainTab === 'relatorio'
+                ? 'border-blue-500 shadow-sm'
+                : 'border-transparent text-slate-400 hover:text-white hover:bg-slate-500/10'
+            }`}
             style={{
-              width: 'var(--app-icon-size, 16px)',
-              height: 'var(--app-icon-size, 16px)'
+              fontSize: 'var(--app-tab-font-size, 12px)',
+              backgroundColor:
+                activeMainTab === 'relatorio' ? 'var(--app-tab-active-color, #2563eb)' : undefined,
+              color:
+                activeMainTab === 'relatorio' ? 'var(--app-tab-active-text, #ffffff)' : undefined
             }}
-          />
-          <span>Relatório Faturamento</span>
-        </button>
+          >
+            <BarChart3
+              style={{
+                width: 'var(--app-icon-size, 16px)',
+                height: 'var(--app-icon-size, 16px)'
+              }}
+            />
+            <span>Relatório Faturamento</span>
+          </button>
+        )}
       </div>
     </div>
   );

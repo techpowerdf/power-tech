@@ -58,6 +58,7 @@ import {
   UNASSIGNED_SELLER_KEY,
   getLocalDateStr,
   getLocalMonthStr,
+  resolveReportDateIso,
   isDateInPeriod,
   matchesSellerFilter,
   resolveRecordSeller,
@@ -65,6 +66,8 @@ import {
   calculateSaleGross,
   calculateSaleCost
 } from '../utils/reportHelpers';
+import { PRODUCT_CATEGORIES } from '../utils/productFormHelpers';
+import { toCents, fromCents } from '../utils/receivableHelpers';
 import { WarrantySelect } from '../components/WarrantySelect';
 import {
   computeAggregateWarrantyDays,
@@ -90,6 +93,7 @@ interface PosViewProps {
   onSaveService?: (service: Partial<ServiceItem>) => Promise<ServiceItem | void>;
   onRefreshData?: () => Promise<void>;
   canManageInventory?: boolean;
+  canViewReports?: boolean;
   initialCustomer?: Customer | null;
   onClearInitialCustomer?: () => void;
   onOpenGeneralReport?: () => void;
@@ -115,6 +119,7 @@ export const PosView: React.FC<PosViewProps> = ({
   onSaveService,
   onRefreshData,
   canManageInventory = true,
+  canViewReports = true,
   initialCustomer = null,
   onClearInitialCustomer,
   onOpenGeneralReport,
@@ -123,6 +128,11 @@ export const PosView: React.FC<PosViewProps> = ({
 }) => {
   // Aba ativa: 'pdv' (frente de caixa), 'historico' (vendas do dia), 'relatorio' (faturamento)
   const [activeTab, setActiveTab] = useState<'pdv' | 'historico' | 'relatorio'>('pdv');
+  useEffect(() => {
+    if (!canViewReports && activeTab === 'relatorio') {
+      setActiveTab('pdv');
+    }
+  }, [canViewReports, activeTab]);
   // Visualização mobile do PDV: 'catalogo' (produtos) ou 'carrinho' (resumo e pagamento)
   const [mobilePdvView, setMobilePdvView] = useState<'catalogo' | 'carrinho'>('catalogo');
 
@@ -372,7 +382,7 @@ export const PosView: React.FC<PosViewProps> = ({
   }, [isCheckoutOpen, isCustomItemModalOpen, isCustomerModalOpen, whatsAppModalData, reviewModalData]);
 
   // Estados do Histórico Diário
-  const todayStr = useMemo(() => new Date().toISOString().split('T')[0], []);
+  const todayStr = useMemo(() => getLocalDateStr(new Date()), []);
   const [historyDate, setHistoryDate] = useState<string>(todayStr);
   const [historySearch, setHistorySearch] = useState<string>('');
   const [historyPaymentFilter, setHistoryPaymentFilter] = useState<string>('todos');
@@ -385,15 +395,17 @@ export const PosView: React.FC<PosViewProps> = ({
   const [selectedYear, setSelectedYear] = useState<string>(String(new Date().getFullYear()));
   const [reportSellerFilter, setReportSellerFilter] = useState<string>('todos');
 
-  // Categorias de Produtos
-  const CATEGORIES = [
-    { id: 'todas', label: 'Todos os Produtos' },
-    { id: 'pecas', label: 'Peças & Hardware' },
-    { id: 'suprimentos', label: 'Tintas & Toners' },
-    { id: 'monitor', label: 'Monitores' },
-    { id: 'perifericos', label: 'Periféricos' },
-    { id: 'cabos', label: 'Cabos & Adaptadores' }
-  ];
+  // Categorias de Produtos (fonte única compartilhada com o Estoque, sem Mao de Obra no catálogo físico)
+  const CATEGORIES = useMemo(
+    () => [
+      { id: 'todas', label: 'Todos os Produtos' },
+      ...PRODUCT_CATEGORIES.filter((cat) => cat.id !== 'mao_de_obra').map((cat) => ({
+        id: cat.id,
+        label: cat.label
+      }))
+    ],
+    []
+  );
 
   // Adicionar produto ao carrinho
   const addToCart = (product: Product) => {
@@ -419,12 +431,13 @@ export const PosView: React.FC<PosViewProps> = ({
         return;
       }
       updated[existingIndex].quantity = newQty;
-      updated[existingIndex].total = newQty * updated[existingIndex].unitPrice;
+      updated[existingIndex].total = fromCents(Math.round(newQty * toCents(updated[existingIndex].unitPrice)));
       if (!updated[existingIndex].imageUrl && product.imageUrl) {
         updated[existingIndex].imageUrl = product.imageUrl;
       }
       setCartItems(updated);
     } else {
+      const safeSellingPrice = fromCents(Math.max(0, toCents(product.sellingPrice)));
       setCartItems([
         ...cartItems,
         {
@@ -433,10 +446,12 @@ export const PosView: React.FC<PosViewProps> = ({
           productName: product.name,
           code: product.code,
           quantity: 1,
-          unitPrice: product.sellingPrice,
-          costPrice: Number(product.costPrice || 0),
+          unitPrice: safeSellingPrice,
+          ...(canViewReports && !hideRevenue && product.costPrice !== undefined
+            ? { costPrice: Number(product.costPrice || 0) }
+            : {}),
           warrantyDays: product.warrantyDays !== undefined ? Number(product.warrantyDays) : 90,
-          total: product.sellingPrice,
+          total: safeSellingPrice,
           imageUrl: product.imageUrl
         }
       ]);
@@ -457,7 +472,7 @@ export const PosView: React.FC<PosViewProps> = ({
       return;
     } else {
       item.quantity = newQty;
-      item.total = newQty * item.unitPrice;
+      item.total = fromCents(Math.round(newQty * toCents(item.unitPrice)));
     }
     setCartItems(updated);
   };
@@ -470,9 +485,9 @@ export const PosView: React.FC<PosViewProps> = ({
   const updateItemPrice = (index: number, newPrice: number) => {
     const updated = [...cartItems];
     const item = updated[index];
-    const safePrice = Math.max(0, newPrice);
+    const safePrice = fromCents(Math.max(0, toCents(newPrice)));
     item.unitPrice = safePrice;
-    item.total = item.quantity * safePrice;
+    item.total = fromCents(Math.round(item.quantity * toCents(safePrice)));
     setCartItems(updated);
   };
 
@@ -640,13 +655,21 @@ export const PosView: React.FC<PosViewProps> = ({
       return;
     }
 
-    const unitPrice = parseFloat(String(customItemPrice).replace(',', '.')) || 0;
+    const parsedUnitPrice = parseFloat(String(customItemPrice).replace(',', '.'));
+    const unitPrice = Number.isFinite(parsedUnitPrice) ? fromCents(toCents(parsedUnitPrice)) : 0;
     if (unitPrice <= 0) {
       alert('Por favor, informe um valor unitário de venda válido (maior que zero). Exemplo: 10, 50, 100 ou 25.50');
       return;
     }
 
-    const costPrice = hideRevenue ? 0 : parseFloat(String(customItemCostPrice).replace(',', '.')) || 0;
+    const parsedCostPrice = parseFloat(String(customItemCostPrice).replace(',', '.'));
+    const canSpecifyCustomCost = !hideRevenue && canViewReports;
+    const hasCustomCostInput = canSpecifyCustomCost && String(customItemCostPrice).trim() !== '';
+    const customCostValue =
+      hasCustomCostInput && Number.isFinite(parsedCostPrice) && parsedCostPrice >= 0
+        ? fromCents(toCents(parsedCostPrice))
+        : undefined;
+    const persistedCatalogCost = customCostValue ?? 0;
     const shouldRegisterPermanently = Boolean(saveToInventory && canManageInventory);
 
     if (isSavingCustomItemRef.current) return;
@@ -654,7 +677,7 @@ export const PosView: React.FC<PosViewProps> = ({
     setIsSavingCustomItem(true);
     try {
       const qty = Math.max(1, parseInt(String(customItemQuantity)) || 1);
-      const itemTotal = qty * unitPrice;
+      const itemTotal = fromCents(Math.round(qty * toCents(unitPrice)));
       const itemId = `avulso-${Date.now()}`;
       const itemCode = (customItemCode.trim() || `AVULSO-${Date.now().toString().slice(-4)}`).toUpperCase();
 
@@ -667,7 +690,7 @@ export const PosView: React.FC<PosViewProps> = ({
             code: itemCode,
             name: customItemName.trim().toUpperCase(),
             category: 'outro',
-            costPrice: costPrice,
+            costPrice: persistedCatalogCost,
             price: unitPrice,
             estimatedHours: 1,
             defaultWarrantyDays: Number(customItemWarrantyDays),
@@ -687,7 +710,7 @@ export const PosView: React.FC<PosViewProps> = ({
             name: customItemName.trim().toUpperCase(),
             category: customItemCategory as any,
             brand: (customItemBrand.trim() || 'GENÉRICO').toUpperCase(),
-            costPrice: costPrice,
+            costPrice: persistedCatalogCost,
             sellingPrice: unitPrice,
             stock: initialStock,
             minStock: customItemMinStock || 2,
@@ -721,7 +744,7 @@ export const PosView: React.FC<PosViewProps> = ({
         code: itemCode,
         quantity: qty,
         unitPrice,
-        costPrice,
+        ...(customCostValue !== undefined ? { costPrice: customCostValue } : {}),
         warrantyDays: Number(customItemWarrantyDays),
         total: itemTotal,
         imageUrl: customItemImageUrl.trim() || undefined
@@ -765,7 +788,7 @@ export const PosView: React.FC<PosViewProps> = ({
           code,
           name: cleanName,
           category: 'outro',
-          costPrice: item.costPrice || 0,
+          costPrice: !canViewReports || hideRevenue ? 0 : (item.costPrice || 0),
           price: item.unitPrice || 0,
           estimatedHours: 1,
           defaultWarrantyDays: item.warrantyDays !== undefined ? item.warrantyDays : 90,
@@ -791,7 +814,7 @@ export const PosView: React.FC<PosViewProps> = ({
           name: cleanName,
           category: 'pecas',
           brand: 'GENÉRICO',
-          costPrice: item.costPrice || 0,
+          costPrice: !canViewReports || hideRevenue ? 0 : (item.costPrice || 0),
           sellingPrice: item.unitPrice || 0,
           stock: Math.max(1, Number(item.quantity || 1)),
           minStock: 1,
@@ -832,10 +855,26 @@ export const PosView: React.FC<PosViewProps> = ({
     }
   };
 
-  // Cálculos do Carrinho
-  const subtotal = cartItems.reduce((acc, it) => acc + (it.total || 0), 0);
-  const total = Math.max(0, subtotal - discount);
-  const changeAmount = paymentMethod === 'dinheiro' ? Math.max(0, receivedAmount - total) : 0;
+  // Cálculos do Carrinho em centavos inteiros
+  const subtotalCents = cartItems.reduce((acc, it) => acc + toCents(it.total || 0), 0);
+  const subtotal = fromCents(subtotalCents);
+  const rawDiscountCents = Math.max(0, toCents(discount));
+  const effectiveDiscountCents = Math.min(rawDiscountCents, subtotalCents);
+  const effectiveDiscount = fromCents(effectiveDiscountCents);
+  const totalCents = Math.max(0, subtotalCents - effectiveDiscountCents);
+  const total = fromCents(totalCents);
+  const receivedAmountCents = Math.max(0, toCents(receivedAmount));
+  const changeAmount =
+    paymentMethod === 'dinheiro'
+      ? fromCents(Math.max(0, receivedAmountCents - totalCents))
+      : 0;
+  const isCashInsufficient = paymentMethod === 'dinheiro' && receivedAmountCents < totalCents;
+
+  useEffect(() => {
+    if (toCents(discount) > subtotalCents) {
+      setDiscount(fromCents(subtotalCents));
+    }
+  }, [subtotalCents, discount]);
 
   // Filtragem de catálogo (exclui produtos inativos e categoria mao_de_obra do estoque físico)
   const filteredProducts = useMemo(() => {
@@ -887,6 +926,43 @@ export const PosView: React.FC<PosViewProps> = ({
 
   const handleCompleteSale = async (action: 'print' | 'whatsapp' = 'print') => {
     if (isSubmittingSaleRef.current) return;
+
+    if (cartItems.length === 0) {
+      const msg = 'Adicione ao menos um item ao carrinho antes de finalizar a venda.';
+      setCheckoutError(msg);
+      alert(msg);
+      return;
+    }
+
+    for (const item of cartItems) {
+      if (!Number.isFinite(Number(item.quantity)) || Number(item.quantity) <= 0) {
+        const msg = `Quantidade inválida para o item "${item.productName}".`;
+        setCheckoutError(msg);
+        alert(msg);
+        return;
+      }
+      if (!Number.isFinite(Number(item.unitPrice)) || Number(item.unitPrice) < 0) {
+        const msg = `Preço unitário inválido para o item "${item.productName}".`;
+        setCheckoutError(msg);
+        alert(msg);
+        return;
+      }
+    }
+
+    if (toCents(discount) > subtotalCents || toCents(discount) < 0) {
+      const msg = 'O desconto não pode ser negativo nem superior ao subtotal da venda.';
+      setCheckoutError(msg);
+      alert(msg);
+      return;
+    }
+
+    if (paymentMethod === 'dinheiro' && (!Number.isFinite(Number(receivedAmount)) || receivedAmountCents < totalCents)) {
+      const msg = `Valor recebido em dinheiro (R$ ${fromCents(receivedAmountCents).toFixed(2)}) não pode ser inferior ao total da venda (R$ ${total.toFixed(2)}).`;
+      setCheckoutError(msg);
+      alert(msg);
+      return;
+    }
+
     isSubmittingSaleRef.current = true;
     setIsProcessing(true);
     setCheckoutError(null);
@@ -907,6 +983,14 @@ export const PosView: React.FC<PosViewProps> = ({
 
       const chosenSeller = sellers.find((s) => s.id === sellerId);
 
+      const saleItemsPayload = cartItems.map((it) => {
+        if (!canViewReports || hideRevenue) {
+          const { costPrice: _omitCost, ...rest } = it;
+          return rest as SaleItem;
+        }
+        return it;
+      });
+
       const basePayload: Partial<Sale> = {
         customerId: customerId || undefined,
         customerName: selectedCustomer ? selectedCustomer.name : 'Consumidor Final',
@@ -916,16 +1000,16 @@ export const PosView: React.FC<PosViewProps> = ({
         sellerId: chosenSeller ? chosenSeller.id : undefined,
         sellerName: chosenSeller ? chosenSeller.name : undefined,
         notes: notes.trim().toUpperCase() || undefined,
-        items: cartItems,
+        items: saleItemsPayload,
         subtotal,
-        discount,
+        discount: effectiveDiscount,
         total,
         warrantyDays: saleWarrantyDays,
         paymentMethod,
         installments: paymentMethod === 'credito' ? installments : 1,
-        receivedAmount: paymentMethod === 'dinheiro' ? receivedAmount : total,
+        receivedAmount: paymentMethod === 'dinheiro' ? fromCents(receivedAmountCents) : total,
         changeAmount,
-        fiscalStatus: shouldEmitNFe ? 'emitida' : 'nao_emitida'
+        fiscalStatus: shouldEmitNFe ? 'solicitada' : 'nao_emitida'
       };
 
       const fingerprint = buildSaleFingerprint(basePayload);
@@ -948,6 +1032,7 @@ export const PosView: React.FC<PosViewProps> = ({
       setDiscount(0);
       setNotes('');
       setSellerId('');
+      setShouldEmitNFe(false);
 
       if (action === 'whatsapp') {
         const autoSend = storeSettings?.posAutoSendPdfWhatsApp ?? storeSettings?.autoSendPdfWhatsApp ?? true;
@@ -1024,16 +1109,29 @@ export const PosView: React.FC<PosViewProps> = ({
   // ----------------------------------------------------
   const dailySales = useMemo(() => {
     return sales.filter((s) => {
-      const saleDate = s.createdAt ? s.createdAt.slice(0, 10) : '';
+      const saleDate = resolveReportDateIso(s.createdAt) || '';
       const matchesDate = saleDate === historyDate;
       const matchesPayment =
         historyPaymentFilter === 'todos' || s.paymentMethod === historyPaymentFilter;
-      const q = historySearch.toLowerCase();
+      const rawQuery = historySearch.trim().toLowerCase();
+      const normalizedNumberQuery = rawQuery.replace(/^#/, '');
+      const saleDoc = (s.customerCpf || (s as any).customerDocument || '').toLowerCase();
       const matchesSearch =
-        !historySearch ||
-        (s.customerName && s.customerName.toLowerCase().includes(q)) ||
-        (s.id && s.id.toLowerCase().includes(q)) ||
-        s.items.some((it) => it.productName.toLowerCase().includes(q));
+        !rawQuery ||
+        (s.number !== undefined &&
+          s.number !== null &&
+          (String(s.number).toLowerCase().includes(rawQuery) ||
+            `#${String(s.number)}`.toLowerCase().includes(rawQuery) ||
+            (normalizedNumberQuery.length > 0 && String(s.number).toLowerCase().includes(normalizedNumberQuery)))) ||
+        (s.customerName && s.customerName.toLowerCase().includes(rawQuery)) ||
+        (saleDoc && saleDoc.includes(rawQuery)) ||
+        (s.sellerName && s.sellerName.toLowerCase().includes(rawQuery)) ||
+        (s.id && s.id.toLowerCase().includes(rawQuery)) ||
+        (s.items || []).some(
+          (it) =>
+            (it.productName && it.productName.toLowerCase().includes(rawQuery)) ||
+            (it.code && it.code.toLowerCase().includes(rawQuery))
+        );
       return matchesDate && matchesPayment && matchesSearch;
     });
   }, [sales, historyDate, historyPaymentFilter, historySearch]);
@@ -1175,24 +1273,26 @@ export const PosView: React.FC<PosViewProps> = ({
             <Calendar className="w-4 h-4" />
             <span>Histórico Diário</span>
             <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-slate-800 text-slate-300">
-              {sales.filter((s) => s.createdAt && s.createdAt.slice(0, 10) === todayStr).length} hoje
+              {sales.filter((s) => (resolveReportDateIso(s.createdAt) || '') === todayStr).length} hoje
             </span>
           </button>
 
-          <button
-            onClick={() => setActiveTab('relatorio')}
-            className={`flex items-center gap-2 px-3 sm:px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition shrink-0 ${
-              activeTab === 'relatorio'
-                ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30'
-                : 'text-slate-400 hover:text-white hover:bg-slate-850'
-            }`}
-          >
-            <BarChart3 className="w-4 h-4" />
-            <span>Relatório Faturamento</span>
-          </button>
+          {canViewReports && (
+            <button
+              onClick={() => setActiveTab('relatorio')}
+              className={`flex items-center gap-2 px-3 sm:px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition shrink-0 ${
+                activeTab === 'relatorio'
+                  ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30'
+                  : 'text-slate-400 hover:text-white hover:bg-slate-850'
+              }`}
+            >
+              <BarChart3 className="w-4 h-4" />
+              <span>Relatório Faturamento</span>
+            </button>
+          )}
         </div>
 
-        {activeTab === 'relatorio' && (
+        {canViewReports && activeTab === 'relatorio' && (
           <button
             onClick={handlePrintReport}
             className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold transition shrink-0 self-end sm:self-auto"
@@ -1685,9 +1785,18 @@ export const PosView: React.FC<PosViewProps> = ({
                   <input
                     type="number"
                     min="0"
+                    max={subtotal}
                     step="0.5"
-                    value={discount}
-                    onChange={(e) => setDiscount(Math.max(0, parseFloat(e.target.value) || 0))}
+                    value={effectiveDiscount}
+                    onChange={(e) => {
+                      const raw = parseFloat(e.target.value);
+                      if (!Number.isFinite(raw) || raw < 0) {
+                        setDiscount(0);
+                        return;
+                      }
+                      const clampedCents = Math.min(toCents(raw), subtotalCents);
+                      setDiscount(fromCents(clampedCents));
+                    }}
                     className="w-20 bg-slate-900 border border-slate-800 rounded px-2 py-0.5 text-right text-xs text-amber-400 font-bold focus:outline-none focus:border-amber-500"
                   />
                 )}
@@ -1772,7 +1881,7 @@ export const PosView: React.FC<PosViewProps> = ({
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
-                placeholder="Buscar por cliente, pedido ou produto..."
+                placeholder="Buscar por pedido (#), cliente, CPF/CNPJ, vendedor, produto ou código..."
                 value={historySearch}
                 onChange={(e) => setHistorySearch(e.target.value)}
                 className="w-full bg-slate-950 border border-slate-800 rounded-lg pl-8 pr-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
@@ -1912,6 +2021,16 @@ export const PosView: React.FC<PosViewProps> = ({
                               {isCancelled && (
                                 <span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold bg-rose-500/20 text-rose-400 border border-rose-500/30 tracking-wider uppercase">
                                   CANCELADA
+                                </span>
+                              )}
+                              {!isCancelled && sale.fiscalStatus === 'emitida' && (
+                                <span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 tracking-wider uppercase">
+                                  NF-e Emitida
+                                </span>
+                              )}
+                              {!isCancelled && sale.fiscalStatus === 'solicitada' && (
+                                <span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold bg-amber-500/15 text-amber-300 border border-amber-500/30 tracking-wider uppercase">
+                                  NF-e Pendente
                                 </span>
                               )}
                             </div>
@@ -2101,7 +2220,7 @@ export const PosView: React.FC<PosViewProps> = ({
       )}
 
       {/* ABA 3: RELATÓRIO DE FATURAMENTO */}
-      {activeTab === 'relatorio' && (
+      {canViewReports && activeTab === 'relatorio' && (
         <div className="space-y-4">
           {/* Seletor de Período */}
           <div className="bg-slate-900 border border-slate-800 p-3 rounded-xl flex flex-col sm:flex-row items-center justify-between gap-3">
@@ -2574,9 +2693,9 @@ export const PosView: React.FC<PosViewProps> = ({
                 </div>
                 <div className="text-right text-xs text-slate-400">
                   <p>{cartItems.length} item(ns)</p>
-                  {discount > 0 && (
+                  {effectiveDiscount > 0 && (
                     <p className="text-amber-400">
-                      Desconto: {hideRevenue ? 'R$ •••••' : `R$ ${discount.toFixed(2)}`}
+                      Desconto: {hideRevenue ? 'R$ •••••' : `R$ ${effectiveDiscount.toFixed(2)}`}
                     </p>
                   )}
                 </div>
@@ -2628,13 +2747,30 @@ export const PosView: React.FC<PosViewProps> = ({
                     ) : (
                       <input
                         type="number"
+                        min="0"
                         step="0.5"
                         value={receivedAmount}
-                        onChange={(e) => setReceivedAmount(parseFloat(e.target.value) || 0)}
-                        className="w-28 bg-slate-900 border border-slate-800 rounded px-2.5 py-1 text-right text-xs text-white font-bold focus:outline-none focus:border-blue-500"
+                        onChange={(e) => {
+                          const parsed = parseFloat(e.target.value);
+                          setReceivedAmount(
+                            Number.isFinite(parsed) && parsed >= 0 ? fromCents(toCents(parsed)) : 0
+                          );
+                        }}
+                        className={`w-28 bg-slate-900 border rounded px-2.5 py-1 text-right text-xs text-white font-bold focus:outline-none ${
+                          isCashInsufficient
+                            ? 'border-rose-500 focus:border-rose-400'
+                            : 'border-slate-800 focus:border-blue-500'
+                        }`}
                       />
                     )}
                   </div>
+                  {isCashInsufficient && (
+                    <p className="text-[11px] text-rose-400 font-semibold">
+                      {hideRevenue
+                        ? 'Valor recebido em dinheiro não pode ser inferior ao total da venda.'
+                        : `Faltam R$ ${fromCents(totalCents - receivedAmountCents).toFixed(2)} para completar o valor da venda.`}
+                    </p>
+                  )}
                   <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-850">
                     <span className="text-slate-400">Troco a Devolver:</span>
                     <span className="text-sm font-extrabold text-amber-400">
@@ -2720,7 +2856,7 @@ export const PosView: React.FC<PosViewProps> = ({
                   className="rounded border-slate-700 text-blue-600 focus:ring-0"
                 />
                 <label htmlFor="emitir-nfe" className="text-xs text-slate-300 cursor-pointer">
-                  Transmitir Nota Fiscal Eletrônica (NF-e) para esta venda
+                  Marcar venda como pendente de emissão de NF-e
                 </label>
               </div>
 
@@ -3364,14 +3500,11 @@ export const PosView: React.FC<PosViewProps> = ({
                     onChange={(e) => handleCustomCategoryChange(e.target.value)}
                     className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500 font-semibold"
                   >
-                    <option value="pecas">Peças & Hardware</option>
-                    <option value="mao_de_obra">Mão de Obra</option>
-                    <option value="cabos">Cabos & Adaptadores</option>
-                    <option value="perifericos">Periféricos & Acessórios</option>
-                    <option value="suprimentos">Tintas & Toners</option>
-                    <option value="monitor">Monitores</option>
-                    <option value="notebook">Notebooks & Peças</option>
-                    <option value="computador">Computadores Desktop</option>
+                    {PRODUCT_CATEGORIES.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.label}
+                      </option>
+                    ))}
                   </select>
                 </div>
 
@@ -3443,20 +3576,22 @@ export const PosView: React.FC<PosViewProps> = ({
                 </div>
 
                 {!hideRevenue && (
-                  <div>
-                    <label className="text-xs text-slate-400 font-semibold block mb-1">
-                      Preço Custo (R$)
-                    </label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="any"
-                      placeholder="Ex: 30 ou 30.00"
-                      value={customItemCostPrice}
-                      onChange={(e) => setCustomItemCostPrice(e.target.value)}
-                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-300 font-bold text-right focus:outline-none focus:border-indigo-500"
-                    />
-                  </div>
+                  canViewReports ? (
+                    <div>
+                      <label className="text-xs text-slate-400 font-semibold block mb-1">
+                        Preço Custo (R$)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="any"
+                        placeholder="Ex: 30 ou 30.00"
+                        value={customItemCostPrice}
+                        onChange={(e) => setCustomItemCostPrice(e.target.value)}
+                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-300 font-bold text-right focus:outline-none focus:border-indigo-500"
+                      />
+                    </div>
+                  ) : null
                 )}
 
                 <div className="col-span-2 sm:col-span-4 pt-1 border-t border-slate-800/80">

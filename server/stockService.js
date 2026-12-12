@@ -3381,13 +3381,435 @@ function resolveSaleTarget(db, rawParam) {
   return { targetParam, targetLower, sale, index };
 }
 
+const ALLOWED_SALE_PAYMENT_METHODS = Object.freeze([
+  'dinheiro',
+  'pix',
+  'debito',
+  'credito',
+  'faturado',
+]);
+const SALE_PAYMENT_METHOD_SET = new Set(ALLOWED_SALE_PAYMENT_METHODS);
+
+function toSaleCents(value) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return 0;
+  return Math.round(Number(parsed.toFixed(6)) * 100);
+}
+
+function fromSaleCents(cents) {
+  const n = Number(cents || 0);
+  if (!Number.isFinite(n)) return 0;
+  return Math.round(n) / 100;
+}
+
+function parseSaleMoneyToCents(value, fieldLabel, errorCode, options = {}) {
+  const { optional = false, defaultCents = 0 } = options;
+  const isMissing =
+    value === undefined ||
+    value === null ||
+    (typeof value === 'string' && value.trim() === '');
+
+  if (isMissing) {
+    if (optional) {
+      return { provided: false, cents: defaultCents };
+    }
+    throw new StockServiceError(
+      `O campo ${fieldLabel} é obrigatório e deve ser um valor numérico válido não negativo.`,
+      errorCode,
+      400,
+      { fieldLabel, received: value }
+    );
+  }
+
+  if (typeof value === 'boolean' || typeof value === 'object') {
+    throw new StockServiceError(`Valor inválido para ${fieldLabel}.`, errorCode, 400, {
+      fieldLabel,
+      received: value,
+    });
+  }
+
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    throw new StockServiceError(
+      `O campo ${fieldLabel} deve ser um número válido maior ou igual a zero.`,
+      errorCode,
+      400,
+      { fieldLabel, received: value }
+    );
+  }
+
+  return { provided: true, cents: toSaleCents(parsed) };
+}
+
+function validateAndComputeSaleFinancials(body = {}) {
+  if (body && body.items !== undefined && !Array.isArray(body.items)) {
+    throw new StockServiceError('Lista de itens da venda inválida.', 'INVALID_SALE_ITEMS', 400);
+  }
+
+  const rawItems = Array.isArray(body?.items) ? body.items : [];
+  if (rawItems.length === 0) {
+    throw new StockServiceError(
+      'O carrinho da venda está vazio. Adicione ao menos um item antes de finalizar.',
+      'EMPTY_SALE_CART',
+      400
+    );
+  }
+
+  const normalizedItems = [];
+  let computedSubtotalCents = 0;
+
+  for (let i = 0; i < rawItems.length; i += 1) {
+    const item = rawItems[i];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new StockServiceError('Item de venda inválido.', 'INVALID_SALE_ITEM', 400, { index: i });
+    }
+
+    const qty = validatePositiveQuantity(item.quantity, 'quantidade do item');
+    const unitPriceRes = parseSaleMoneyToCents(
+      item.unitPrice,
+      'preço unitário do item',
+      'INVALID_ITEM_PRICE',
+      { optional: false }
+    );
+
+    const expectedItemTotalCents = Math.round(Number((qty * unitPriceRes.cents).toFixed(6)));
+    const itemTotalRes = parseSaleMoneyToCents(
+      item.total,
+      'total do item',
+      'INVALID_ITEM_TOTAL',
+      { optional: true, defaultCents: expectedItemTotalCents }
+    );
+
+    if (itemTotalRes.provided && Math.abs(itemTotalRes.cents - expectedItemTotalCents) > 1) {
+      throw new StockServiceError(
+        `O total do item "${item.productName || item.code || `#${i + 1}`}" (R$ ${fromSaleCents(itemTotalRes.cents).toFixed(2)}) diverge do cálculo quantidade × preço unitário (R$ ${fromSaleCents(expectedItemTotalCents).toFixed(2)}).`,
+        'INVALID_ITEM_TOTAL',
+        400,
+        {
+          index: i,
+          productName: item.productName || null,
+          quantity: qty,
+          unitPrice: fromSaleCents(unitPriceRes.cents),
+          receivedItemTotal: fromSaleCents(itemTotalRes.cents),
+          expectedItemTotal: fromSaleCents(expectedItemTotalCents),
+        }
+      );
+    }
+
+    computedSubtotalCents += expectedItemTotalCents;
+    normalizedItems.push({
+      ...item,
+      quantity: qty,
+      unitPrice: fromSaleCents(unitPriceRes.cents),
+      total: fromSaleCents(expectedItemTotalCents),
+    });
+  }
+
+  const clientSubtotalRes = parseSaleMoneyToCents(
+    body?.subtotal,
+    'subtotal da venda',
+    'SALE_SUBTOTAL_MISMATCH',
+    { optional: true, defaultCents: computedSubtotalCents }
+  );
+
+  if (clientSubtotalRes.provided && Math.abs(clientSubtotalRes.cents - computedSubtotalCents) > 1) {
+    throw new StockServiceError(
+      `O subtotal informado (R$ ${fromSaleCents(clientSubtotalRes.cents).toFixed(2)}) diverge da soma dos itens (R$ ${fromSaleCents(computedSubtotalCents).toFixed(2)}).`,
+      'SALE_SUBTOTAL_MISMATCH',
+      400,
+      {
+        receivedSubtotal: fromSaleCents(clientSubtotalRes.cents),
+        expectedSubtotal: fromSaleCents(computedSubtotalCents),
+      }
+    );
+  }
+
+  const discountRes = parseSaleMoneyToCents(
+    body?.discount,
+    'desconto da venda',
+    'INVALID_DISCOUNT',
+    { optional: true, defaultCents: 0 }
+  );
+  const discountCents = discountRes.cents;
+
+  if (discountCents > computedSubtotalCents) {
+    throw new StockServiceError(
+      `O desconto informado (R$ ${fromSaleCents(discountCents).toFixed(2)}) não pode ser superior ao subtotal da venda (R$ ${fromSaleCents(computedSubtotalCents).toFixed(2)}).`,
+      'DISCOUNT_EXCEEDS_SUBTOTAL',
+      400,
+      {
+        discount: fromSaleCents(discountCents),
+        subtotal: fromSaleCents(computedSubtotalCents),
+      }
+    );
+  }
+
+  const computedTotalCents = computedSubtotalCents - discountCents;
+  const clientTotalRes = parseSaleMoneyToCents(
+    body?.total,
+    'total da venda',
+    'SALE_TOTAL_MISMATCH',
+    { optional: true, defaultCents: computedTotalCents }
+  );
+
+  if (clientTotalRes.provided) {
+    if (Math.abs(clientTotalRes.cents - computedTotalCents) > 1) {
+      throw new StockServiceError(
+        `O total da venda informado (R$ ${fromSaleCents(clientTotalRes.cents).toFixed(2)}) diverge do valor calculado pelo servidor (R$ ${fromSaleCents(computedTotalCents).toFixed(2)}).`,
+        'SALE_TOTAL_MISMATCH',
+        400,
+        {
+          receivedTotal: fromSaleCents(clientTotalRes.cents),
+          expectedTotal: fromSaleCents(computedTotalCents),
+          subtotal: fromSaleCents(computedSubtotalCents),
+          discount: fromSaleCents(discountCents),
+        }
+      );
+    }
+
+    if (
+      clientSubtotalRes.provided &&
+      Math.abs(clientSubtotalRes.cents - discountCents - clientTotalRes.cents) > 1
+    ) {
+      throw new StockServiceError(
+        'Os valores de subtotal, desconto e total da venda são inconsistentes.',
+        'SALE_TOTAL_MISMATCH',
+        400,
+        {
+          receivedSubtotal: fromSaleCents(clientSubtotalRes.cents),
+          discount: fromSaleCents(discountCents),
+          receivedTotal: fromSaleCents(clientTotalRes.cents),
+        }
+      );
+    }
+  }
+
+  const rawMethod = body?.paymentMethod;
+  let paymentMethod = 'dinheiro';
+  if (
+    rawMethod !== undefined &&
+    rawMethod !== null &&
+    !(typeof rawMethod === 'string' && rawMethod.trim() === '')
+  ) {
+    if (typeof rawMethod === 'boolean' || typeof rawMethod === 'object') {
+      throw new StockServiceError('Forma de pagamento inválida.', 'INVALID_PAYMENT_METHOD', 400, {
+        received: rawMethod,
+      });
+    }
+    paymentMethod = String(rawMethod).trim().toLowerCase();
+  }
+  if (!SALE_PAYMENT_METHOD_SET.has(paymentMethod)) {
+    throw new StockServiceError(
+      `Forma de pagamento inválida: "${String(rawMethod)}".`,
+      'INVALID_PAYMENT_METHOD',
+      400,
+      { received: rawMethod, allowedMethods: ALLOWED_SALE_PAYMENT_METHODS }
+    );
+  }
+
+  const rawInstallments = body?.installments;
+  const hasInstallments =
+    rawInstallments !== undefined &&
+    rawInstallments !== null &&
+    !(typeof rawInstallments === 'string' && rawInstallments.trim() === '');
+
+  let installments = 1;
+  if (hasInstallments) {
+    if (typeof rawInstallments === 'boolean' || typeof rawInstallments === 'object') {
+      throw new StockServiceError('Número de parcelas inválido.', 'INVALID_INSTALLMENTS', 400, {
+        received: rawInstallments,
+      });
+    }
+    const parsedInst = Number(rawInstallments);
+    if (!Number.isFinite(parsedInst) || !Number.isInteger(parsedInst) || parsedInst < 1) {
+      throw new StockServiceError(
+        'O número de parcelas deve ser um inteiro maior ou igual a 1.',
+        'INVALID_INSTALLMENTS',
+        400,
+        { received: rawInstallments }
+      );
+    }
+    if (paymentMethod === 'credito') {
+      if (parsedInst > 12) {
+        throw new StockServiceError(
+          'O parcelamento no cartão de crédito aceita no máximo 12 parcelas.',
+          'INVALID_INSTALLMENTS',
+          400,
+          { received: rawInstallments, maxInstallments: 12 }
+        );
+      }
+      installments = parsedInst;
+    } else {
+      installments = 1;
+    }
+  }
+
+  const receivedRes = parseSaleMoneyToCents(
+    body?.receivedAmount,
+    'valor recebido',
+    'INVALID_RECEIVED_AMOUNT',
+    { optional: true, defaultCents: computedTotalCents }
+  );
+  const changeRes = parseSaleMoneyToCents(
+    body?.changeAmount,
+    'troco',
+    'INVALID_CHANGE_AMOUNT',
+    { optional: true, defaultCents: 0 }
+  );
+
+  let receivedCents = computedTotalCents;
+  let changeCents = 0;
+
+  if (!receivedRes.provided) {
+    if (changeRes.provided && changeRes.cents > 0) {
+      throw new StockServiceError(
+        'Não é possível informar troco sem o valor recebido correspondente.',
+        'INVALID_CHANGE_AMOUNT',
+        400,
+        { changeAmount: fromSaleCents(changeRes.cents) }
+      );
+    }
+  } else {
+    receivedCents = receivedRes.cents;
+    if (paymentMethod === 'dinheiro') {
+      if (receivedCents < computedTotalCents) {
+        throw new StockServiceError(
+          `O valor recebido em dinheiro (R$ ${fromSaleCents(receivedCents).toFixed(2)}) é inferior ao total da venda (R$ ${fromSaleCents(computedTotalCents).toFixed(2)}).`,
+          'INSUFFICIENT_RECEIVED_AMOUNT',
+          400,
+          {
+            receivedAmount: fromSaleCents(receivedCents),
+            total: fromSaleCents(computedTotalCents),
+          }
+        );
+      }
+      const expectedChangeCents = receivedCents - computedTotalCents;
+      if (changeRes.provided && Math.abs(changeRes.cents - expectedChangeCents) > 1) {
+        throw new StockServiceError(
+          `O troco informado (R$ ${fromSaleCents(changeRes.cents).toFixed(2)}) não corresponde ao cálculo esperado (R$ ${fromSaleCents(expectedChangeCents).toFixed(2)}).`,
+          'INVALID_CHANGE_AMOUNT',
+          400,
+          {
+            receivedAmount: fromSaleCents(receivedCents),
+            total: fromSaleCents(computedTotalCents),
+            receivedChangeAmount: fromSaleCents(changeRes.cents),
+            expectedChangeAmount: fromSaleCents(expectedChangeCents),
+          }
+        );
+      }
+      changeCents = expectedChangeCents;
+    } else {
+      if (changeRes.provided && changeRes.cents > 0) {
+        throw new StockServiceError(
+          `Pagamentos via "${paymentMethod}" não permitem troco.`,
+          'INVALID_CHANGE_AMOUNT',
+          400,
+          { paymentMethod, receivedChangeAmount: fromSaleCents(changeRes.cents) }
+        );
+      }
+      changeCents = 0;
+    }
+  }
+
+  const ALLOWED_INITIAL_FISCAL_STATUSES = ['nao_emitida', 'solicitada'];
+  const rawFiscalStatus = body?.fiscalStatus;
+  let fiscalStatus = 'nao_emitida';
+  if (
+    rawFiscalStatus !== undefined &&
+    rawFiscalStatus !== null &&
+    !(typeof rawFiscalStatus === 'string' && rawFiscalStatus.trim() === '')
+  ) {
+    if (typeof rawFiscalStatus === 'boolean' || typeof rawFiscalStatus === 'object') {
+      throw new StockServiceError('Status fiscal inválido para criação da venda.', 'INVALID_FISCAL_STATUS', 400, {
+        received: rawFiscalStatus,
+      });
+    }
+    const normalizedFiscal = String(rawFiscalStatus).trim().toLowerCase();
+    if (!ALLOWED_INITIAL_FISCAL_STATUSES.includes(normalizedFiscal)) {
+      throw new StockServiceError(
+        'Status fiscal inválido na criação da venda. Apenas "nao_emitida" ou "solicitada" são aceitos; "emitida" é exclusivo da emissão fiscal.',
+        'INVALID_FISCAL_STATUS',
+        400,
+        { received: rawFiscalStatus, allowed: ALLOWED_INITIAL_FISCAL_STATUSES }
+      );
+    }
+    fiscalStatus = normalizedFiscal;
+  }
+
+  return {
+    items: normalizedItems,
+    subtotal: fromSaleCents(computedSubtotalCents),
+    discount: fromSaleCents(discountCents),
+    total: fromSaleCents(computedTotalCents),
+    paymentMethod,
+    installments,
+    receivedAmount: fromSaleCents(receivedCents),
+    changeAmount: fromSaleCents(changeCents),
+    fiscalStatus,
+  };
+}
+
+function resolveSaleItemHistoricalCost(db, item, fallbackResolveItemCost, user = null) {
+  if (!item || typeof item !== 'object') return 0;
+
+  const isCustom = item.isCustom === true;
+  const rawProductId =
+    item.productId !== undefined && item.productId !== null ? String(item.productId).trim() : '';
+  const rawServiceId =
+    item.serviceId !== undefined && item.serviceId !== null ? String(item.serviceId).trim() : '';
+
+  if (!isCustom && rawProductId) {
+    const prod = (Array.isArray(db?.products) ? db.products : []).find(
+      (p) => p && p.id === rawProductId
+    );
+    if (prod) {
+      const catalogCost = Number(prod.costPrice);
+      return Number.isFinite(catalogCost) && catalogCost >= 0 ? catalogCost : 0;
+    }
+
+    const srvByProdId = (Array.isArray(db?.services) ? db.services : []).find(
+      (s) => s && s.id === rawProductId
+    );
+    if (srvByProdId) {
+      const serviceCost = Number(srvByProdId.costPrice);
+      return Number.isFinite(serviceCost) && serviceCost >= 0 ? serviceCost : 0;
+    }
+  }
+
+  if (!isCustom && rawServiceId) {
+    const srv = (Array.isArray(db?.services) ? db.services : []).find(
+      (s) => s && s.id === rawServiceId
+    );
+    if (srv) {
+      const serviceCost = Number(srv.costPrice);
+      return Number.isFinite(serviceCost) && serviceCost >= 0 ? serviceCost : 0;
+    }
+  }
+
+  const canSupplyCustomCost =
+    !user || user.role === 'admin' || !user.permissions || user.permissions.reports !== false;
+  const effectiveItem = canSupplyCustomCost
+    ? item
+    : (() => {
+        const { costPrice: _ignoredClientCost, ...rest } = item;
+        return rest;
+      })();
+
+  if (typeof fallbackResolveItemCost === 'function') {
+    const resolved = Number(fallbackResolveItemCost(db, effectiveItem));
+    return Number.isFinite(resolved) && resolved >= 0 ? resolved : 0;
+  }
+
+  const rawCost = Number(effectiveItem.costPrice);
+  return Number.isFinite(rawCost) && rawCost >= 0 ? rawCost : 0;
+}
+
 function createSaleTransactional(db, body = {}, helpers = {}) {
   if (!db || typeof db !== 'object') {
     throw new StockServiceError('Estrutura de banco de dados inválida.', 'INVALID_DATABASE', 500);
   }
-  if (body && body.items !== undefined && !Array.isArray(body.items)) {
-    throw new StockServiceError('Lista de itens da venda inválida.', 'INVALID_SALE_ITEMS', 400);
-  }
+
+  const financials = validateAndComputeSaleFinancials(body);
 
   const {
     findOrCreateCustomer,
@@ -3406,7 +3828,7 @@ function createSaleTransactional(db, body = {}, helpers = {}) {
   const operationNowMs = Number.isFinite(parsedCreatedMs) ? parsedCreatedMs : Date.now();
 
   const effectiveRequestId = clientRequestId ?? body?.clientRequestId;
-  const rawItems = Array.isArray(body?.items) ? body.items : [];
+  const rawItems = financials.items;
   const idempotencyPayload = {
     customerId: body?.customerId || null,
     customerName: normalizeUpper(body?.customerName, 'CLIENTE BALCÃO'),
@@ -3417,13 +3839,14 @@ function createSaleTransactional(db, body = {}, helpers = {}) {
     sellerName: body?.sellerName ? normalizeUpper(body.sellerName) : '',
     notes: normalizeUpper(body?.notes),
     items: canonicalizeSaleItems(rawItems),
-    subtotal: Number(body?.subtotal || 0),
-    discount: Number(body?.discount || 0),
-    total: Number(body?.total || 0),
-    paymentMethod: body?.paymentMethod || 'dinheiro',
-    installments: Number(body?.installments || 1),
-    receivedAmount: Number(body?.receivedAmount || body?.total || 0),
-    changeAmount: Number(body?.changeAmount || 0),
+    subtotal: financials.subtotal,
+    discount: financials.discount,
+    total: financials.total,
+    paymentMethod: financials.paymentMethod,
+    installments: financials.installments,
+    receivedAmount: financials.receivedAmount,
+    changeAmount: financials.changeAmount,
+    fiscalStatus: financials.fiscalStatus,
   };
 
   const idempotency = checkIdempotencyRecord(db, {
@@ -3465,7 +3888,7 @@ function createSaleTransactional(db, body = {}, helpers = {}) {
   const newSaleId = generateUniqueId('sale', workingDb.sales);
   const formattedItems = rawItems.map((it) => ({
     ...it,
-    costPrice: typeof resolveItemCost === 'function' ? resolveItemCost(workingDb, it) : Number(it?.costPrice || 0),
+    costPrice: resolveSaleItemHistoricalCost(workingDb, it, resolveItemCost, user),
     warrantyDays: typeof resolveItemWarranty === 'function' ? resolveItemWarranty(workingDb, it) : Number(it?.warrantyDays ?? 90),
   }));
 
@@ -3559,22 +3982,22 @@ function createSaleTransactional(db, body = {}, helpers = {}) {
     ...sellerInfo,
     notes: normalizeUpper(body?.notes),
     items: formattedItems,
-    subtotal: Number(body?.subtotal || 0),
-    discount: Number(body?.discount || 0),
-    total: Number(body?.total || 0),
+    subtotal: financials.subtotal,
+    discount: financials.discount,
+    total: financials.total,
     warrantyDays:
       body?.warrantyDays !== undefined && body?.warrantyDays !== null
         ? Math.max(0, Number(body.warrantyDays))
         : typeof computeWarrantyFromItems === 'function'
         ? computeWarrantyFromItems(workingDb, formattedItems, 90)
         : 90,
-    paymentMethod: body?.paymentMethod || 'dinheiro',
-    installments: Number(body?.installments || 1),
-    receivedAmount: Number(body?.receivedAmount || body?.total || 0),
-    changeAmount: Number(body?.changeAmount || 0),
+    paymentMethod: financials.paymentMethod,
+    installments: financials.installments,
+    receivedAmount: financials.receivedAmount,
+    changeAmount: financials.changeAmount,
     createdAt,
     status: 'concluida',
-    fiscalStatus: body?.fiscalStatus || 'nao_emitida',
+    fiscalStatus: financials.fiscalStatus,
     stockTrackingVersion: 1,
     ...(idempotency.validKey
       ? {
@@ -4181,6 +4604,8 @@ module.exports = {
   deleteWorkOrderTransactional,
   convertQuoteToWorkOrderTransactional,
   getSaleProvenNetQuantities,
+  validateAndComputeSaleFinancials,
+  resolveSaleItemHistoricalCost,
   createSaleTransactional,
   updateSaleSellerTransactional,
   cancelSaleTransactional,

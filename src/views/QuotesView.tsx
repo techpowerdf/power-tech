@@ -26,6 +26,7 @@ interface QuotesViewProps {
   services: ServiceItem[];
   storeSettings?: StoreSettings;
   hideRevenue?: boolean;
+  canViewReports?: boolean;
   canConvertToOS?: boolean;
   onCreateQuote: (quote: Partial<Quote>) => Promise<void>;
   onUpdateQuote: (id: string, quote: Partial<Quote>) => Promise<void>;
@@ -40,6 +41,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
   services,
   storeSettings,
   hideRevenue = false,
+  canViewReports = true,
   canConvertToOS = true,
   onCreateQuote,
   onUpdateQuote,
@@ -168,7 +170,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
             description: (s.name || '').toUpperCase(),
             quantity: qty,
             unitPrice: unitPrice,
-            costPrice: Number(s.costPrice || 0),
+            ...(canViewReports && !hideRevenue && s.costPrice !== undefined ? { costPrice: Number(s.costPrice || 0) } : {}),
             warrantyDays: s.defaultWarrantyDays !== undefined ? Number(s.defaultWarrantyDays) : 90,
             total: total,
             serviceId: s.id
@@ -195,7 +197,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
             description: (p.name || '').toUpperCase(),
             quantity: qty,
             unitPrice: unitPrice,
-            costPrice: Number(p.costPrice || 0),
+            ...(canViewReports && !hideRevenue && p.costPrice !== undefined ? { costPrice: Number(p.costPrice || 0) } : {}),
             warrantyDays: p.warrantyDays !== undefined ? Number(p.warrantyDays) : 90,
             total: total,
             productId: p.id
@@ -216,7 +218,9 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
         alert('Por favor, informe um valor válido para o item avulso.');
         return;
       }
-      const costPrice = Math.max(0, parseFloat(String(customItemCostPrice).replace(',', '.')) || 0);
+      const canSetCustomCost = canViewReports && !hideRevenue && String(customItemCostPrice).trim() !== '';
+      const parsedCost = parseFloat(String(customItemCostPrice).replace(',', '.'));
+      const costPrice = canSetCustomCost && Number.isFinite(parsedCost) && parsedCost >= 0 ? parsedCost : undefined;
       const qty = Math.max(1, parseInt(String(itemQty)) || 1);
       setItems([
         ...items,
@@ -226,7 +230,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
           description: `${desc.toUpperCase()} (AVULSO)`,
           quantity: qty,
           unitPrice: price,
-          costPrice: costPrice,
+          ...(costPrice !== undefined ? { costPrice } : {}),
           warrantyDays: Number(customItemWarrantyDays),
           total: qty * price,
           isCustom: true
@@ -813,7 +817,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                         </div>
                       </div>
 
-                      {itemType === 'avulso' && !hideRevenue && (
+                      {itemType === 'avulso' && !hideRevenue && canViewReports && (
                         <>
                           <div>
                             <label className="text-[10px] text-amber-300 font-bold uppercase block mb-1">
@@ -845,7 +849,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                           </div>
                         </>
                       )}
-                      {itemType === 'avulso' && hideRevenue && (
+                      {itemType === 'avulso' && (hideRevenue || !canViewReports) && (
                         <div className="min-w-[170px]">
                           <label className="text-[10px] text-slate-400 font-bold uppercase block mb-1">
                             Garantia Item Avulso:

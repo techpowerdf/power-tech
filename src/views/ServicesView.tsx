@@ -7,12 +7,16 @@ import { AdminPasswordModal, useAdminPasswordModal } from '../components/AdminPa
 
 interface ServicesViewProps {
   services: ServiceItem[];
+  canViewReports?: boolean;
+  hideRevenue?: boolean;
   onSaveService: (service: Partial<ServiceItem>) => Promise<void>;
   onDeleteService: (id: string, adminPassword?: string) => Promise<void>;
 }
 
 export const ServicesView: React.FC<ServicesViewProps> = ({
   services,
+  canViewReports = true,
+  hideRevenue = false,
   onSaveService,
   onDeleteService
 }) => {
@@ -73,12 +77,14 @@ export const ServicesView: React.FC<ServicesViewProps> = ({
       return;
     }
 
+    const canManageCost = canViewReports && !hideRevenue;
+
     await onSaveService({
       ...(editingService ? { id: editingService.id } : {}),
       code,
       name,
       category,
-      costPrice: Number(costPrice || 0),
+      ...(canManageCost ? { costPrice: Number(costPrice || 0) } : {}),
       price: Number(price),
       estimatedHours: Number(estimatedHours),
       defaultWarrantyDays: Number(defaultWarrantyDays)
@@ -128,7 +134,7 @@ export const ServicesView: React.FC<ServicesViewProps> = ({
                 <th className="py-3 px-4">Descrição do Serviço / Mão de Obra</th>
                 <th className="py-3 px-4">Tempo Estimado</th>
                 <th className="py-3 px-4">Garantia Padrão</th>
-                <th className="py-3 px-4 text-right">Preço de Custo</th>
+                {canViewReports && <th className="py-3 px-4 text-right">Preço de Custo</th>}
                 <th className="py-3 px-4 text-right">Preço de Tabela</th>
                 <th className="py-3 px-4 text-center">Ações</th>
               </tr>
@@ -144,11 +150,13 @@ export const ServicesView: React.FC<ServicesViewProps> = ({
                       {formatWarrantyLabel(s.defaultWarrantyDays)}
                     </span>
                   </td>
-                  <td className="py-3 px-4 text-right font-semibold text-amber-400">
-                    R$ {Number(s.costPrice || 0).toFixed(2)}
-                  </td>
+                  {canViewReports && (
+                    <td className="py-3 px-4 text-right font-semibold text-amber-400">
+                      {hideRevenue ? 'R$ •••••' : `R$ ${Number(s.costPrice || 0).toFixed(2)}`}
+                    </td>
+                  )}
                   <td className="py-3 px-4 text-right font-bold text-emerald-400">
-                    R$ {Number(s.price).toFixed(2)}
+                    {hideRevenue ? 'R$ •••••' : `R$ ${Number(s.price).toFixed(2)}`}
                   </td>
                   <td className="py-3 px-4 text-center">
                     <div className="flex items-center justify-center gap-1.5">
@@ -248,18 +256,20 @@ export const ServicesView: React.FC<ServicesViewProps> = ({
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div>
-                  <label className="text-[11px] text-slate-400 block mb-1">Preço de Custo (R$)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={costPrice}
-                    onChange={(e) => setCostPrice(Number(e.target.value))}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-xs text-amber-400 font-bold"
-                    placeholder="0.00"
-                  />
-                </div>
+                {canViewReports && !hideRevenue && (
+                  <div>
+                    <label className="text-[11px] text-slate-400 block mb-1">Preço de Custo (R$)</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={costPrice}
+                      onChange={(e) => setCostPrice(Number(e.target.value))}
+                      className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-xs text-amber-400 font-bold"
+                      placeholder="0.00"
+                    />
+                  </div>
+                )}
                 <div>
                   <label className="text-[11px] text-slate-400 block mb-1">Preço Sugerido (R$) *</label>
                   <input

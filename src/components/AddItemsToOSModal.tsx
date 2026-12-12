@@ -23,6 +23,7 @@ interface AddItemsToOSModalProps {
   services: ServiceItem[];
   isOpen: boolean;
   canManageInventory?: boolean;
+  canViewReports?: boolean;
   hideRevenue?: boolean;
   onClose: () => void;
   onSaveSuccess: () => Promise<void>;
@@ -50,6 +51,7 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
   services,
   isOpen,
   canManageInventory = true,
+  canViewReports = true,
   hideRevenue = false,
   onClose,
   onSaveSuccess
@@ -187,7 +189,7 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
       description: serv.name.toUpperCase(),
       quantity: qty,
       unitPrice,
-      costPrice: Number(serv.costPrice || 0),
+      ...(canViewReports && !hideRevenue && serv.costPrice !== undefined ? { costPrice: Number(serv.costPrice || 0) } : {}),
       warrantyDays: serv.defaultWarrantyDays !== undefined ? Number(serv.defaultWarrantyDays) : 90,
       total: qty * unitPrice,
       serviceId: serv.id,
@@ -212,9 +214,12 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
     const rawPrice = String(customServicePrice).trim();
     const parsedPrice = rawPrice ? parseFloat(rawPrice.replace(',', '.')) : 0;
     const unitPrice = isNaN(parsedPrice) || parsedPrice < 0 ? 0 : parsedPrice;
+    const canSpecifyCost = canViewReports && !hideRevenue && String(customServiceCostPrice).trim() !== '';
     const rawCost = String(customServiceCostPrice).trim();
     const parsedCost = rawCost ? parseFloat(rawCost.replace(',', '.')) : 0;
-    const costPrice = isNaN(parsedCost) || parsedCost < 0 ? 0 : parsedCost;
+    const customCostValue =
+      canSpecifyCost && !isNaN(parsedCost) && parsedCost >= 0 ? parsedCost : undefined;
+    const costPrice = customCostValue ?? 0;
 
     let linkedServiceId: string | undefined;
     if (saveCustomServiceToSystem) {
@@ -252,7 +257,7 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
       description: customServiceDesc.trim().toUpperCase(),
       quantity: qty,
       unitPrice,
-      costPrice,
+      ...(customCostValue !== undefined ? { costPrice: customCostValue } : {}),
       warrantyDays: Number(customServiceWarrantyDays),
       total: qty * unitPrice,
       ...(linkedServiceId ? { serviceId: linkedServiceId, isCustom: false } : { isCustom: true })
@@ -306,7 +311,7 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
       description: prod.name.toUpperCase(),
       quantity: qty,
       unitPrice,
-      costPrice: Number(prod.costPrice || 0),
+      ...(canViewReports && !hideRevenue && prod.costPrice !== undefined ? { costPrice: Number(prod.costPrice || 0) } : {}),
       warrantyDays: prod.warrantyDays !== undefined ? Number(prod.warrantyDays) : 90,
       total: qty * unitPrice,
       productId: prod.id,
@@ -331,9 +336,12 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
     const rawPrice = String(customProductPrice).trim();
     const parsedPrice = rawPrice ? parseFloat(rawPrice.replace(',', '.')) : 0;
     const unitPrice = isNaN(parsedPrice) || parsedPrice < 0 ? 0 : parsedPrice;
+    const canSpecifyCost = canViewReports && !hideRevenue && String(customProductCostPrice).trim() !== '';
     const rawCost = String(customProductCostPrice).trim();
     const parsedCost = rawCost ? parseFloat(rawCost.replace(',', '.')) : 0;
-    const costPrice = isNaN(parsedCost) || parsedCost < 0 ? 0 : parsedCost;
+    const customCostValue =
+      canSpecifyCost && !isNaN(parsedCost) && parsedCost >= 0 ? parsedCost : undefined;
+    const costPrice = customCostValue ?? 0;
 
     let linkedProductId: string | undefined;
     if (saveCustomProductToSystem && canManageInventory) {
@@ -382,7 +390,7 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
       description: customProductDesc.trim().toUpperCase(),
       quantity: qty,
       unitPrice,
-      costPrice,
+      ...(customCostValue !== undefined ? { costPrice: customCostValue } : {}),
       warrantyDays: Number(customProductWarrantyDays),
       total: qty * unitPrice,
       ...(linkedProductId ? { productId: linkedProductId, isCustom: false } : { isCustom: true })
@@ -700,7 +708,7 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
                     />
                   )}
                 </div>
-                {!hideRevenue && (
+                {!hideRevenue && canViewReports && (
                   <div>
                     <label className="text-[11px] text-amber-300 font-semibold block mb-1">Preço Custo (R$):</label>
                     <input
@@ -869,7 +877,7 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
                     />
                   )}
                 </div>
-                {!hideRevenue && (
+                {!hideRevenue && canViewReports && (
                   <div>
                     <label className="text-[11px] text-amber-300 font-semibold block mb-1">Preço Custo (R$):</label>
                     <input
@@ -1001,20 +1009,22 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
 
                       {!hideRevenue && (
                         <>
-                          <div className="flex items-center gap-1" title="Preço de custo unitário (para cálculo nos relatórios)">
-                            <span className="text-[10px] text-amber-300">Custo:</span>
-                            <div className="relative flex items-center">
-                              <span className="absolute left-1.5 text-[9px] text-slate-500 font-bold">R$</span>
-                              <input
-                                type="number"
-                                step="any"
-                                min="0"
-                                value={item.costPrice ?? 0}
-                                onChange={(e) => handleUpdatePendingItem(item.id, 'costPrice', parseFloat(e.target.value) || 0)}
-                                className="w-20 bg-slate-950 border border-amber-500/30 focus:border-amber-400 rounded pl-5 pr-1.5 py-1 text-xs text-amber-300 font-bold text-right font-mono"
-                              />
+                          {canViewReports && (
+                            <div className="flex items-center gap-1" title="Preço de custo unitário (para cálculo nos relatórios)">
+                              <span className="text-[10px] text-amber-300">Custo:</span>
+                              <div className="relative flex items-center">
+                                <span className="absolute left-1.5 text-[9px] text-slate-500 font-bold">R$</span>
+                                <input
+                                  type="number"
+                                  step="any"
+                                  min="0"
+                                  value={item.costPrice ?? 0}
+                                  onChange={(e) => handleUpdatePendingItem(item.id, 'costPrice', parseFloat(e.target.value) || 0)}
+                                  className="w-20 bg-slate-950 border border-amber-500/30 focus:border-amber-400 rounded pl-5 pr-1.5 py-1 text-xs text-amber-300 font-bold text-right font-mono"
+                                />
+                              </div>
                             </div>
-                          </div>
+                          )}
 
                           <div className="flex items-center gap-1" title="Alterar valor unitário deste item">
                             <span className="text-[10px] text-slate-400">Unit:</span>

@@ -158,6 +158,14 @@ async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
     if (errorCode) err.code = errorCode;
     if (errorDependencies) err.dependencies = errorDependencies;
     if ((res as any).__parsedDetails) err.details = (res as any).__parsedDetails;
+    if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+      console.warn('[InfoTech API Error]', {
+        url,
+        status: res.status,
+        code: errorCode || 'UNKNOWN_ERROR',
+        message: errorMsg,
+      });
+    }
     throw err;
   }
 
@@ -221,6 +229,27 @@ export function formatStockApiError(err: any, fallbackMessage = 'Não foi possí
       return rawMessage || 'Produto não encontrado no estoque. Atualize a tela e tente novamente.';
     case 'SALE_ALREADY_CANCELED':
       return rawMessage || 'Esta venda já foi cancelada anteriormente.';
+    case 'EMPTY_SALE_CART':
+    case 'INVALID_SALE_ITEMS':
+    case 'INVALID_SALE_ITEM':
+      return rawMessage || 'Adicione ao menos um item válido ao carrinho antes de finalizar a venda.';
+    case 'INVALID_ITEM_PRICE':
+    case 'INVALID_ITEM_TOTAL':
+      return rawMessage || 'Preço unitário ou total de item inválido. Revise os valores no carrinho.';
+    case 'SALE_SUBTOTAL_MISMATCH':
+    case 'SALE_TOTAL_MISMATCH':
+      return rawMessage || 'Os valores de subtotal, desconto e total da venda não conferem. Revise o carrinho.';
+    case 'INVALID_DISCOUNT':
+    case 'DISCOUNT_EXCEEDS_SUBTOTAL':
+      return rawMessage || 'Desconto inválido: o desconto deve ser maior ou igual a zero e não pode ultrapassar o subtotal.';
+    case 'INVALID_PAYMENT_METHOD':
+      return rawMessage || 'Forma de pagamento inválida.';
+    case 'INVALID_INSTALLMENTS':
+      return rawMessage || 'Número de parcelas inválido para a forma de pagamento selecionada (1x a 12x no crédito).';
+    case 'INVALID_RECEIVED_AMOUNT':
+    case 'INSUFFICIENT_RECEIVED_AMOUNT':
+    case 'INVALID_CHANGE_AMOUNT':
+      return rawMessage || 'Valor recebido ou troco inválido para pagamento em dinheiro.';
     case 'STOCK_DIRECT_EDIT_FORBIDDEN':
       return (
         rawMessage ||
@@ -245,6 +274,18 @@ export function formatStockApiError(err: any, fallbackMessage = 'Não foi possí
       return (
         rawMessage ||
         'Você não possui permissão de Serviços para realizar esta ação.'
+      );
+    case 'FORBIDDEN_SALES_PERMISSION':
+      return rawMessage || 'Você não possui permissão para consultar vendas.';
+    case 'FORBIDDEN_FISCAL_PERMISSION':
+      return (
+        rawMessage ||
+        'Você não possui permissão para emitir notas fiscais ou alterar configurações fiscais.'
+      );
+    case 'INVALID_FISCAL_STATUS':
+      return (
+        rawMessage ||
+        'Status fiscal inválido na criação da venda. Utilize apenas "nao_emitida" ou "solicitada".'
       );
     default:
       return rawMessage || fallbackMessage;

@@ -434,7 +434,7 @@ export interface Sale {
   status?: 'concluida' | 'cancelada';
   cancelledAt?: string;
   cancelledBy?: string;
-  fiscalStatus?: 'nao_emitida' | 'emitida' | 'cancelada';
+  fiscalStatus?: 'nao_emitida' | 'solicitada' | 'emitida' | 'cancelada';
   fiscalInvoiceId?: string;
   stockTrackingVersion?: number;
   createdClientRequestId?: string;
@@ -479,7 +479,9 @@ export interface FiscalConfig {
   cscId?: string;
   cscToken?: string;
   apiProvider: 'nuvem_fiscal' | 'focus_nfe' | 'simulador';
-  apiToken: string;
+  apiToken?: string;
+  hasApiToken?: boolean;
+  hasCscToken?: boolean;
   environment: 'homologacao' | 'producao';
   defaultNfeCfop: string;
   defaultNfseCnae: string;
@@ -1297,8 +1299,8 @@ export interface DashboardContractsAccess {
 
 export interface DashboardMetrics {
   todaySalesCount: number;
-  todaySalesTotal: number;
-  monthRevenueTotal: number;
+  todaySalesTotal?: number | null;
+  monthRevenueTotal?: number | null;
   openOSCount: number;
   readyOSCount: number;
   deliveredMonthOSCount: number;

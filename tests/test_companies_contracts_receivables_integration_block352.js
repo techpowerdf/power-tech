@@ -602,7 +602,7 @@ async function runStage1(tempDir) {
       200
     );
 
-    // restricted (reports=false, expenses=false): DRE -> 403; Dashboard preserva legado e zera/oculta contratuais
+    // restricted (reports=false, expenses=false): DRE -> 403; Dashboard protege indicadores financeiros e zera/oculta contratuais
     const dreRestricted = await httpRequest(
       baseUrl,
       'GET',
@@ -621,7 +621,9 @@ async function runStage1(tempDir) {
       restrictedHeaders
     );
     assert.strictEqual(dashRestricted.status, 200);
-    assert.strictEqual(dashRestricted.body.metrics.monthRevenueTotal, 400);
+    assert.strictEqual(dashRestricted.body.metrics.todaySalesTotal, null);
+    assert.strictEqual(dashRestricted.body.metrics.monthRevenueTotal, null);
+    assert.strictEqual(dashRestricted.body.metrics.todaySalesCount, 1);
     assert.deepStrictEqual(dashRestricted.body.metrics.contractsAccess, {
       canViewRealized: false,
       canViewReceivablesStatus: false

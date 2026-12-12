@@ -1220,11 +1220,163 @@ app.get('/api/public/sales/receipt/:token/pdf', async (req, res) => {
   }
 });
 
+function resolveEffectiveUser(req) {
+  const currentDb = getDatabase();
+  const users = Array.isArray(currentDb?.users) ? currentDb.users : [];
+  const freshUser = req?.user?.id ? users.find((u) => u && u.id === req.user.id) : null;
+  return freshUser || req?.user || null;
+}
+
+function canReadSalesForUser(user) {
+  if (!user) return false;
+  if (user.role === 'admin' || !user.permissions) return true;
+  return (
+    user.permissions.pos !== false ||
+    user.permissions.reports !== false ||
+    user.permissions.workOrders !== false ||
+    user.permissions.customers !== false
+  );
+}
+
+function canViewFinancialCostsForUser(user) {
+  if (!user) return false;
+  if (user.role === 'admin' || !user.permissions) return true;
+  return user.permissions.reports !== false;
+}
+
+const FINANCIAL_ITEM_PROTECTED_FIELDS = ['costPrice', 'totalCost', 'profit', 'margin'];
+const FINANCIAL_RECORD_PROTECTED_FIELDS = [
+  'costPrice',
+  'totalCost',
+  'partsCost',
+  'servicesCost',
+  'profit',
+  'margin',
+];
+const STOCK_MOVEMENT_PROTECTED_FIELDS = ['unitCost', 'costPrice', 'totalCost'];
+const SELLER_PROTECTED_FIELDS = ['commissionRate'];
+
+function omitFields(record, fieldNames) {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) return record;
+  let hasProtectedField = false;
+  for (const field of fieldNames) {
+    if (Object.prototype.hasOwnProperty.call(record, field)) {
+      hasProtectedField = true;
+      break;
+    }
+  }
+  if (!hasProtectedField) return record;
+  const sanitized = { ...record };
+  for (const field of fieldNames) {
+    delete sanitized[field];
+  }
+  return sanitized;
+}
+
+function omitCostPriceField(record) {
+  return omitFields(record, FINANCIAL_ITEM_PROTECTED_FIELDS);
+}
+
+function sanitizeProductFinancialForUser(product, user) {
+  if (!product || typeof product !== 'object') return product;
+  if (canViewFinancialCostsForUser(user)) return product;
+  return omitFields(product, FINANCIAL_ITEM_PROTECTED_FIELDS);
+}
+
+function sanitizeServiceFinancialForUser(service, user) {
+  if (!service || typeof service !== 'object') return service;
+  if (canViewFinancialCostsForUser(user)) return service;
+  return omitFields(service, FINANCIAL_ITEM_PROTECTED_FIELDS);
+}
+
+function sanitizeSaleFinancialForUser(sale, user) {
+  if (!sale || typeof sale !== 'object') return sale;
+  if (canViewFinancialCostsForUser(user)) return sale;
+  const base = omitFields(sale, FINANCIAL_RECORD_PROTECTED_FIELDS);
+  if (!Array.isArray(sale.items)) return base;
+  return {
+    ...base,
+    items: sale.items.map((item) => omitFields(item, FINANCIAL_ITEM_PROTECTED_FIELDS)),
+  };
+}
+
+function sanitizeWorkOrderFinancialForUser(workOrder, user) {
+  if (!workOrder || typeof workOrder !== 'object') return workOrder;
+  if (canViewFinancialCostsForUser(user)) return workOrder;
+  const base = omitFields(workOrder, FINANCIAL_RECORD_PROTECTED_FIELDS);
+  if (!Array.isArray(workOrder.items)) return base;
+  return {
+    ...base,
+    items: workOrder.items.map((item) => omitFields(item, FINANCIAL_ITEM_PROTECTED_FIELDS)),
+  };
+}
+
+function sanitizeQuoteFinancialForUser(quote, user) {
+  if (!quote || typeof quote !== 'object') return quote;
+  if (canViewFinancialCostsForUser(user)) return quote;
+  const base = omitFields(quote, FINANCIAL_RECORD_PROTECTED_FIELDS);
+  if (!Array.isArray(quote.items)) return base;
+  return {
+    ...base,
+    items: quote.items.map((item) => omitFields(item, FINANCIAL_ITEM_PROTECTED_FIELDS)),
+  };
+}
+
+function sanitizeStockMovementFinancialForUser(movement, user) {
+  if (!movement || typeof movement !== 'object') return movement;
+  if (canViewFinancialCostsForUser(user)) return movement;
+  return omitFields(movement, STOCK_MOVEMENT_PROTECTED_FIELDS);
+}
+
+function sanitizeSellerFinancialForUser(seller, user) {
+  if (!seller || typeof seller !== 'object') return seller;
+  if (canViewFinancialCostsForUser(user)) return seller;
+  return omitFields(seller, SELLER_PROTECTED_FIELDS);
+}
+
+function createScopedItemCostResolver(user, existingItems = []) {
+  if (canViewFinancialCostsForUser(user)) {
+    return resolveItemCost;
+  }
+  const existingById = new Map(
+    (Array.isArray(existingItems) ? existingItems : [])
+      .filter((it) => it && it.id)
+      .map((it) => [it.id, it])
+  );
+  return (db, item) => {
+    if (!item || typeof item !== 'object') return 0;
+    const prev = item.id ? existingById.get(item.id) : null;
+    if (
+      prev &&
+      prev.costPrice !== undefined &&
+      prev.costPrice !== null &&
+      (prev.productId || '') === (item.productId || '') &&
+      (prev.serviceId || '') === (item.serviceId || '') &&
+      Boolean(prev.isCustom) === Boolean(item.isCustom)
+    ) {
+      return Number(prev.costPrice) || 0;
+    }
+    return resolveItemCost(db, omitFields(item, FINANCIAL_ITEM_PROTECTED_FIELDS));
+  };
+}
+
+function requireSalesReadPermission(req, res, next) {
+  const effectiveUser = resolveEffectiveUser(req);
+  if (!canReadSalesForUser(effectiveUser)) {
+    return res.status(403).json({
+      error: 'Você não possui permissão para consultar vendas.',
+      code: 'FORBIDDEN_SALES_PERMISSION'
+    });
+  }
+  next();
+}
+
 // ==========================================
 // DASHBOARD (ADMINISTRATIVO)
 // ==========================================
 app.get('/api/dashboard', requireAuth, (req, res) => {
   const db = getDatabase();
+  const effectiveUser = resolveEffectiveUser(req);
   const todayStr = normalizeIsoDateOnly(req.query.asOfDate) || getBrasiliaIsoDate();
   const currentMonthStr = todayStr.substring(0, 7);
 
@@ -1278,13 +1430,14 @@ app.get('/api/dashboard', requireAuth, (req, res) => {
   // Indicadores aditivos de Contratos & Contas a Receber (separados do faturamento legado Vendas + OS)
   const localTodayIso = todayStr;
   const contractsSnapshot = computeDashboardContractsSnapshot(db.receivables || [], localTodayIso);
-  const contractsAccess = resolveDashboardContractAccess(req.user);
+  const contractsAccess = resolveDashboardContractAccess(effectiveUser);
+  const canViewRevenueIndicators = canViewFinancialCostsForUser(effectiveUser);
 
   res.json({
     metrics: {
       todaySalesCount: todaySales.length,
-      todaySalesTotal,
-      monthRevenueTotal: monthSalesTotal + monthOSTotal,
+      todaySalesTotal: canViewRevenueIndicators ? todaySalesTotal : null,
+      monthRevenueTotal: canViewRevenueIndicators ? monthSalesTotal + monthOSTotal : null,
       openOSCount: openOS.length,
       readyOSCount: readyOS.length,
       deliveredMonthOSCount: deliveredMonthOS.length,
@@ -1321,9 +1474,15 @@ app.get('/api/dashboard', requireAuth, (req, res) => {
         : null,
       contractsAccess
     },
-    recentWorkOrders: sortedWorkOrders.slice(0, 5),
-    recentSales: (db.sales || []).slice(0, 5),
-    lowStockProducts: lowStockProducts.slice(0, 6),
+    recentWorkOrders: sortedWorkOrders
+      .slice(0, 5)
+      .map((wo) => sanitizeWorkOrderFinancialForUser(wo, effectiveUser)),
+    recentSales: canReadSalesForUser(effectiveUser)
+      ? (db.sales || []).slice(0, 5).map((s) => sanitizeSaleFinancialForUser(s, effectiveUser))
+      : [],
+    lowStockProducts: lowStockProducts
+      .slice(0, 6)
+      .map((p) => sanitizeProductFinancialForUser(p, effectiveUser)),
     backupStatus: db.backupSettings
   });
 });
@@ -1363,7 +1522,8 @@ app.get('/api/work-orders', requireAuth, (req, res) => {
     return (Number(b.number) || 0) - (Number(a.number) || 0);
   });
 
-  res.json(sortedList);
+  const effectiveUser = resolveEffectiveUser(req);
+  res.json(sortedList.map((wo) => sanitizeWorkOrderFinancialForUser(wo, effectiveUser)));
 });
 
 function requireWorkOrdersPermission(req, res, next) {
@@ -1412,13 +1572,14 @@ app.post('/api/work-orders', requireAuth, requireWorkOrdersPermission, async (re
     const db = txGetDb();
     const expectedVersion = txGetVersion();
     const clientRequestId = extractClientRequestId(req);
+    const effectiveUser = resolveEffectiveUser(req);
 
     let result;
     try {
       result = createWorkOrderTransactional(db, req.body || {}, {
         findOrCreateCustomer,
         generateSecureToken,
-        resolveItemCost,
+        resolveItemCost: createScopedItemCostResolver(effectiveUser),
         resolveItemWarranty,
         computeWarrantyFromItems,
         resolveSellerInfo,
@@ -1443,7 +1604,9 @@ app.post('/api/work-orders', requireAuth, requireWorkOrdersPermission, async (re
       if (!committed) return;
     }
 
-    res.status(result.idempotentReplay ? 200 : 201).json(result.workOrder);
+    res.status(result.idempotentReplay ? 200 : 201).json(
+      sanitizeWorkOrderFinancialForUser(result.workOrder, effectiveUser)
+    );
   });
 });
 
@@ -1452,12 +1615,16 @@ app.put('/api/work-orders/:id', requireAuth, requireWorkOrdersPermission, async 
     const db = txGetDb();
     const expectedVersion = txGetVersion();
     const clientRequestId = extractClientRequestId(req);
+    const effectiveUser = resolveEffectiveUser(req);
+    const existingOs = (Array.isArray(db?.workOrders) ? db.workOrders : []).find(
+      (o) => o && o.id === req.params.id
+    );
 
     let result;
     try {
       result = updateWorkOrderTransactional(db, req.params.id, req.body || {}, {
         findOrCreateCustomer,
-        resolveItemCost,
+        resolveItemCost: createScopedItemCostResolver(effectiveUser, existingOs?.items || []),
         resolveItemWarranty,
         resolveSellerInfo,
         clientRequestId,
@@ -1481,19 +1648,20 @@ app.put('/api/work-orders/:id', requireAuth, requireWorkOrdersPermission, async 
       if (!committed) return;
     }
 
-    res.json(result.workOrder);
+    res.json(sanitizeWorkOrderFinancialForUser(result.workOrder, effectiveUser));
   });
 });
 
 // Busca uma única OS por ID ou número (administrativo)
 app.get('/api/work-orders/:id', requireAuth, (req, res) => {
   const db = getDatabase();
+  const effectiveUser = resolveEffectiveUser(req);
   const idOrNum = String(req.params.id).trim().toLowerCase();
   const os = (db.workOrders || []).find(o => 
     String(o.id).toLowerCase() === idOrNum || String(o.number) === idOrNum
   );
   if (!os) return res.status(404).json({ error: 'Ordem de Serviço não encontrada' });
-  res.json(os);
+  res.json(sanitizeWorkOrderFinancialForUser(os, effectiveUser));
 });
 
 // Acompanhamento público seguro de Ordem de Serviço pelo cliente
@@ -1566,11 +1734,15 @@ app.post('/api/work-orders/:id/items', requireAuth, requireWorkOrdersPermission,
     const db = txGetDb();
     const expectedVersion = txGetVersion();
     const clientRequestId = extractClientRequestId(req);
+    const effectiveUser = resolveEffectiveUser(req);
+    const existingOs = (Array.isArray(db?.workOrders) ? db.workOrders : []).find(
+      (o) => o && o.id === req.params.id
+    );
 
     let result;
     try {
       result = addWorkOrderItemsTransactional(db, req.params.id, req.body || {}, {
-        resolveItemCost,
+        resolveItemCost: createScopedItemCostResolver(effectiveUser, existingOs?.items || []),
         resolveItemWarranty,
         computeWarrantyFromItems,
         clientRequestId,
@@ -1594,7 +1766,7 @@ app.post('/api/work-orders/:id/items', requireAuth, requireWorkOrdersPermission,
       if (!committed) return;
     }
 
-    res.json(result.workOrder);
+    res.json(sanitizeWorkOrderFinancialForUser(result.workOrder, effectiveUser));
   });
 });
 
@@ -1698,7 +1870,7 @@ app.delete('/api/work-orders/:id', requireAuth, requireAdminPassword, async (req
     res.json({
       success: true,
       message: 'Ordem de Serviço removida com sucesso.',
-      deletedWorkOrder: result.deletedWorkOrder,
+      deletedWorkOrder: sanitizeWorkOrderFinancialForUser(result.deletedWorkOrder, resolveEffectiveUser(req)),
       stockAudit: result.stockAudit,
       ...(result.idempotentReplay ? { idempotentReplay: true } : {})
     });
@@ -2198,9 +2370,10 @@ app.get('/api/work-orders/:id/photos/:photoId/file', (req, res) => {
 // ==========================================
 // VENDAS (PDV)
 // ==========================================
-app.get('/api/sales', requireAuth, (req, res) => {
+app.get('/api/sales', requireAuth, requireSalesReadPermission, (req, res) => {
   const db = getDatabase();
-  res.json(db.sales || []);
+  const effectiveUser = resolveEffectiveUser(req);
+  res.json((db.sales || []).map((s) => sanitizeSaleFinancialForUser(s, effectiveUser)));
 });
 
 function requirePosPermission(req, res, next) {
@@ -2258,7 +2431,9 @@ app.post('/api/sales', requireAuth, requirePosPermission, async (req, res) => {
       if (!committed) return;
     }
 
-    res.status(result.idempotentReplay ? 200 : 201).json(result.sale);
+    res.status(result.idempotentReplay ? 200 : 201).json(
+      sanitizeSaleFinancialForUser(result.sale, resolveEffectiveUser(req))
+    );
   });
 });
 
@@ -2294,7 +2469,7 @@ app.put('/api/sales/:id/seller', requireAuth, requirePosPermission, async (req, 
       if (!committed) return;
     }
 
-    res.json(result.sale);
+    res.json(sanitizeSaleFinancialForUser(result.sale, resolveEffectiveUser(req)));
   });
 });
 
@@ -2332,7 +2507,7 @@ app.post('/api/sales/:id/cancel', requireAuth, requirePosPermission, requireAdmi
     res.json({
       success: true,
       message: 'Venda cancelada e estoque estornado com sucesso',
-      sale: result.sale,
+      sale: sanitizeSaleFinancialForUser(result.sale, resolveEffectiveUser(req)),
       movements: result.movements,
       stockAudit: result.stockAudit,
       ...(result.idempotentReplay ? { idempotentReplay: true } : {}),
@@ -2374,7 +2549,7 @@ app.delete('/api/sales/:id', requireAuth, requirePosPermission, requireAdminPass
     res.json({
       success: true,
       message: 'Venda removida com sucesso',
-      deletedSale: result.deletedSale,
+      deletedSale: sanitizeSaleFinancialForUser(result.deletedSale, resolveEffectiveUser(req)),
       movements: result.movements,
       stockAudit: result.stockAudit,
       ...(result.idempotentReplay ? { idempotentReplay: true } : {}),
@@ -2387,13 +2562,16 @@ app.delete('/api/sales/:id', requireAuth, requirePosPermission, requireAdminPass
 // ==========================================
 app.get('/api/quotes', requireAuth, (req, res) => {
   const db = getDatabase();
-  res.json(db.quotes || []);
+  const effectiveUser = resolveEffectiveUser(req);
+  res.json((db.quotes || []).map((q) => sanitizeQuoteFinancialForUser(q, effectiveUser)));
 });
 
 app.post('/api/quotes', requireAuth, async (req, res) => {
   return runDatabaseTransaction(async ({ getDatabase: txGetDb, getCurrentDbVersion: txGetVersion, saveDatabase: txSaveDb }) => {
     const db = txGetDb();
     const expectedVersion = txGetVersion();
+    const effectiveUser = resolveEffectiveUser(req);
+    const scopedResolveCost = createScopedItemCostResolver(effectiveUser);
     const existingQuotes = Array.isArray(db.quotes) ? [...db.quotes] : [];
     const nextNumber = (existingQuotes.reduce((max, q) => Math.max(max, q.number || 500), 500)) + 1;
     const validDays = Number(req.body.validDays || 10);
@@ -2410,7 +2588,7 @@ app.post('/api/quotes', requireAuth, async (req, res) => {
       items: (req.body.items || []).map((it) => ({
         ...it,
         description: toUpper(it.description),
-        costPrice: resolveItemCost(db, it),
+        costPrice: scopedResolveCost(db, it),
         warrantyDays: resolveItemWarranty(db, it)
       })),
       subtotal: Number(req.body.subtotal || 0),
@@ -2437,7 +2615,7 @@ app.post('/api/quotes', requireAuth, async (req, res) => {
     );
     if (!committed) return;
 
-    res.status(201).json(newQuote);
+    res.status(201).json(sanitizeQuoteFinancialForUser(newQuote, effectiveUser));
   });
 });
 
@@ -2445,6 +2623,7 @@ app.put('/api/quotes/:id', requireAuth, async (req, res) => {
   return runDatabaseTransaction(async ({ getDatabase: txGetDb, getCurrentDbVersion: txGetVersion, saveDatabase: txSaveDb }) => {
     const db = txGetDb();
     const expectedVersion = txGetVersion();
+    const effectiveUser = resolveEffectiveUser(req);
     const existingQuotes = Array.isArray(db.quotes) ? [...db.quotes] : [];
     const index = existingQuotes.findIndex((q) => q.id === req.params.id);
     if (index === -1) {
@@ -2453,9 +2632,17 @@ app.put('/api/quotes/:id', requireAuth, async (req, res) => {
 
     const body = req.body || {};
     const existing = existingQuotes[index];
+    const scopedResolveCost = createScopedItemCostResolver(effectiveUser, existing.items || []);
+    const nextItems = Array.isArray(body.items)
+      ? body.items.map((it) => ({
+          ...it,
+          costPrice: scopedResolveCost(db, it),
+        }))
+      : existing.items;
     const updated = {
       ...existing,
       ...body,
+      ...(nextItems !== undefined ? { items: nextItems } : {}),
       customerName: body.customerName !== undefined ? toUpper(body.customerName) : existing.customerName,
       equipmentDesc: body.equipmentDesc !== undefined ? toUpper(body.equipmentDesc) : existing.equipmentDesc,
       reportedIssue: body.reportedIssue !== undefined ? toUpper(body.reportedIssue) : existing.reportedIssue,
@@ -2473,7 +2660,7 @@ app.put('/api/quotes/:id', requireAuth, async (req, res) => {
     );
     if (!committed) return;
 
-    res.json(updated);
+    res.json(sanitizeQuoteFinancialForUser(updated, effectiveUser));
   });
 });
 
@@ -2534,10 +2721,11 @@ app.post('/api/quotes/:id/convert-to-os', requireAuth, requireQuoteConvertPermis
       if (!committed) return;
     }
 
+    const effectiveUser = resolveEffectiveUser(req);
     res.status(result.idempotentReplay ? 200 : 201).json({
       message: 'Orçamento convertido em OS com sucesso!',
-      workOrder: result.workOrder,
-      quote: result.quote,
+      workOrder: sanitizeWorkOrderFinancialForUser(result.workOrder, effectiveUser),
+      quote: sanitizeQuoteFinancialForUser(result.quote, effectiveUser),
       ...(result.idempotentReplay ? { idempotentReplay: true } : {})
     });
   });
@@ -2588,7 +2776,8 @@ function extractClientRequestId(req) {
 
 app.get('/api/products', requireAuth, (req, res) => {
   const db = getDatabase();
-  res.json(db.products || []);
+  const effectiveUser = resolveEffectiveUser(req);
+  res.json((db.products || []).map((p) => sanitizeProductFinancialForUser(p, effectiveUser)));
 });
 
 app.post('/api/products', requireAuth, requireInventoryPermission, async (req, res) => {
@@ -2596,10 +2785,14 @@ app.post('/api/products', requireAuth, requireInventoryPermission, async (req, r
     const db = txGetDb();
     const expectedVersion = txGetVersion();
     const clientRequestId = extractClientRequestId(req);
+    const effectiveUser = resolveEffectiveUser(req);
+    const safeBody = canViewFinancialCostsForUser(effectiveUser)
+      ? (req.body || {})
+      : omitFields(req.body || {}, FINANCIAL_ITEM_PROTECTED_FIELDS);
 
     let result;
     try {
-      result = createProductTransactional(db, req.body || {}, {
+      result = createProductTransactional(db, safeBody, {
         clientRequestId,
         user: req.user
       });
@@ -2621,7 +2814,9 @@ app.post('/api/products', requireAuth, requireInventoryPermission, async (req, r
       if (!committed) return;
     }
 
-    res.status(result.idempotentReplay ? 200 : 201).json(result.product);
+    res.status(result.idempotentReplay ? 200 : 201).json(
+      sanitizeProductFinancialForUser(result.product, effectiveUser)
+    );
   });
 });
 
@@ -2630,10 +2825,14 @@ app.put('/api/products/:id', requireAuth, requireInventoryPermission, async (req
     const db = txGetDb();
     const expectedVersion = txGetVersion();
     const clientRequestId = extractClientRequestId(req);
+    const effectiveUser = resolveEffectiveUser(req);
+    const safeBody = canViewFinancialCostsForUser(effectiveUser)
+      ? (req.body || {})
+      : omitFields(req.body || {}, FINANCIAL_ITEM_PROTECTED_FIELDS);
 
     let result;
     try {
-      result = updateProductTransactional(db, req.params.id, req.body || {}, {
+      result = updateProductTransactional(db, req.params.id, safeBody, {
         clientRequestId,
         user: req.user
       });
@@ -2655,7 +2854,7 @@ app.put('/api/products/:id', requireAuth, requireInventoryPermission, async (req
       if (!committed) return;
     }
 
-    res.json(result.product);
+    res.json(sanitizeProductFinancialForUser(result.product, effectiveUser));
   });
 });
 
@@ -2664,6 +2863,7 @@ app.post('/api/products/:id/inactivate', requireAuth, requireInventoryPermission
     const db = txGetDb();
     const expectedVersion = txGetVersion();
     const clientRequestId = extractClientRequestId(req);
+    const effectiveUser = resolveEffectiveUser(req);
 
     let result;
     try {
@@ -2691,7 +2891,7 @@ app.post('/api/products/:id/inactivate', requireAuth, requireInventoryPermission
 
     res.json({
       success: true,
-      product: result.product,
+      product: sanitizeProductFinancialForUser(result.product, effectiveUser),
       idempotentReplay: result.idempotentReplay
     });
   });
@@ -2757,7 +2957,8 @@ app.get('/api/stock-movements', requireAuth, requireInventoryPermission, (req, r
     list = list.slice(0, Math.min(limitParam, 1000));
   }
 
-  res.json(list);
+  const effectiveUser = resolveEffectiveUser(req);
+  res.json(list.map((m) => sanitizeStockMovementFinancialForUser(m, effectiveUser)));
 });
 
 app.post('/api/stock-movements', requireAuth, requireInventoryPermission, async (req, res) => {
@@ -2766,6 +2967,7 @@ app.post('/api/stock-movements', requireAuth, requireInventoryPermission, async 
     const expectedVersion = txGetVersion();
     const body = req.body || {};
     const clientRequestId = extractClientRequestId(req);
+    const effectiveUser = resolveEffectiveUser(req);
 
     let result;
     try {
@@ -2774,7 +2976,7 @@ app.post('/api/stock-movements', requireAuth, requireInventoryPermission, async 
         type: body.type,
         quantity: body.quantity,
         reason: body.reason,
-        unitCost: body.unitCost,
+        unitCost: canViewFinancialCostsForUser(effectiveUser) ? body.unitCost : undefined,
         clientRequestId,
         user: req.user
       });
@@ -2798,8 +3000,8 @@ app.post('/api/stock-movements', requireAuth, requireInventoryPermission, async 
 
     res.status(result.idempotentReplay ? 200 : 201).json({
       success: true,
-      movement: result.movement,
-      product: result.product,
+      movement: sanitizeStockMovementFinancialForUser(result.movement, effectiveUser),
+      product: sanitizeProductFinancialForUser(result.product, effectiveUser),
       idempotentReplay: result.idempotentReplay
     });
   });
@@ -2836,17 +3038,20 @@ function requireServicesPermission(req, res, next) {
 
 app.get('/api/services', requireAuth, (req, res) => {
   const db = getDatabase();
-  res.json(db.services || []);
+  const effectiveUser = resolveEffectiveUser(req);
+  res.json((db.services || []).map((s) => sanitizeServiceFinancialForUser(s, effectiveUser)));
 });
 
 app.post('/api/services', requireAuth, requireServicesPermission, async (req, res) => {
   const db = getDatabase();
+  const effectiveUser = resolveEffectiveUser(req);
+  const canViewCost = canViewFinancialCostsForUser(effectiveUser);
   const newService = {
     id: `serv-${Date.now()}`,
     code: toUpper(req.body.code, `SRV${Date.now().toString().slice(-4)}`),
     name: toUpper(req.body.name),
     category: req.body.category || 'outro',
-    costPrice: Number(req.body.costPrice || 0),
+    costPrice: canViewCost ? Number(req.body.costPrice || 0) : 0,
     price: Number(req.body.price || 0),
     estimatedHours: Number(req.body.estimatedHours || 1),
     defaultWarrantyDays: req.body.defaultWarrantyDays !== undefined && req.body.defaultWarrantyDays !== '' ? Math.max(0, Number(req.body.defaultWarrantyDays)) : 90,
@@ -2862,27 +3067,34 @@ app.post('/api/services', requireAuth, requireServicesPermission, async (req, re
   db.services.push(newService);
   await saveDatabase(db);
 
-  res.status(201).json(newService);
+  res.status(201).json(sanitizeServiceFinancialForUser(newService, effectiveUser));
 });
 
 app.put('/api/services/:id', requireAuth, requireServicesPermission, async (req, res) => {
   const db = getDatabase();
+  const effectiveUser = resolveEffectiveUser(req);
   const index = (db.services || []).findIndex(s => s.id === req.params.id);
   if (index === -1) {
     return res.status(404).json({ error: 'Serviço não encontrado' });
   }
 
-  const body = req.body;
+  const body = req.body || {};
+  const canUpdateCost = canViewFinancialCostsForUser(effectiveUser) && !body.hideRevenue;
+  const { hideRevenue: _ignoredHideRev, ...cleanBody } = body;
   const updated = {
     ...db.services[index],
-    ...body,
+    ...cleanBody,
     code: body.code !== undefined ? toUpper(body.code) : db.services[index].code,
     name: body.name !== undefined ? toUpper(body.name) : db.services[index].name,
     description: body.description !== undefined ? toUpper(body.description) : db.services[index].description,
     serviceCode: body.serviceCode !== undefined ? toUpper(body.serviceCode) : db.services[index].serviceCode,
     cnae: body.cnae !== undefined ? toUpper(body.cnae) : db.services[index].cnae,
     municipalTaxCode: body.municipalTaxCode !== undefined ? toUpper(body.municipalTaxCode) : db.services[index].municipalTaxCode,
-    costPrice: Number(body.costPrice !== undefined ? body.costPrice : (db.services[index].costPrice || 0)),
+    costPrice: Number(
+      canUpdateCost && body.costPrice !== undefined
+        ? body.costPrice
+        : (db.services[index].costPrice || 0)
+    ),
     price: Number(body.price !== undefined ? body.price : db.services[index].price),
     defaultWarrantyDays: body.defaultWarrantyDays !== undefined && body.defaultWarrantyDays !== ''
       ? Math.max(0, Number(body.defaultWarrantyDays))
@@ -2891,7 +3103,7 @@ app.put('/api/services/:id', requireAuth, requireServicesPermission, async (req,
 
   db.services[index] = updated;
   await saveDatabase(db);
-  res.json(updated);
+  res.json(sanitizeServiceFinancialForUser(updated, effectiveUser));
 });
 
 app.delete('/api/services/:id', requireAuth, requireServicesPermission, requireAdminPassword, async (req, res) => {
@@ -3137,11 +3349,26 @@ app.delete('/api/customers/:id', requireAuth, requireAdminPassword, async (req, 
 // Histórico consolidado do cliente (Ordens de Serviço e Vendas)
 app.get('/api/customers/:id/history', requireAuth, (req, res) => {
   const db = getDatabase();
+  const effectiveUser = resolveEffectiveUser(req);
   const history = getCustomerHistory(db, req.params.id);
   if (!history) {
     return res.status(404).json({ error: 'Cliente não encontrado' });
   }
-  res.json(history);
+  const safeWorkOrders = (history.workOrders || []).map((wo) =>
+    sanitizeWorkOrderFinancialForUser(wo, effectiveUser)
+  );
+  const safeSales = canReadSalesForUser(effectiveUser)
+    ? (history.sales || []).map((s) => sanitizeSaleFinancialForUser(s, effectiveUser))
+    : [];
+  const safeQuotes = (history.quotes || []).map((q) =>
+    sanitizeQuoteFinancialForUser(q, effectiveUser)
+  );
+  res.json({
+    ...history,
+    workOrders: safeWorkOrders,
+    sales: safeSales,
+    quotes: safeQuotes,
+  });
 });
 
 // ==========================================
@@ -3541,12 +3768,171 @@ app.get('/api/cnpj/:cnpj', requireAuth, async (req, res) => {
 // ==========================================
 // MÓDULO FISCAL (NF-e & NFS-e)
 // ==========================================
-app.get('/api/fiscal/invoices', requireAuth, (req, res) => {
+const FISCAL_CONFIG_PUBLIC_FIELDS = [
+  'companyName',
+  'tradeName',
+  'cnpj',
+  'stateRegistration',
+  'municipalRegistration',
+  'taxRegime',
+  'cscId',
+  'apiProvider',
+  'environment',
+  'defaultNfeCfop',
+  'defaultNfseCnae',
+  'defaultNfseServiceCode',
+  'issRate',
+];
+const FISCAL_CONFIG_SECRET_FIELDS = ['apiToken', 'cscToken'];
+const ALLOWED_FISCAL_TAX_REGIMES = new Set(['simples_nacional', 'mei', 'lucro_presumido']);
+const ALLOWED_FISCAL_PROVIDERS = new Set(['nuvem_fiscal', 'focus_nfe', 'simulador']);
+const ALLOWED_FISCAL_ENVIRONMENTS = new Set(['homologacao', 'producao']);
+
+function sanitizeFiscalConfigForResponse(config) {
+  const source = config && typeof config === 'object' && !Array.isArray(config) ? config : {};
+  const sanitized = {};
+  for (const key of FISCAL_CONFIG_PUBLIC_FIELDS) {
+    if (Object.prototype.hasOwnProperty.call(source, key) && source[key] !== undefined) {
+      sanitized[key] = source[key];
+    }
+  }
+  sanitized.hasApiToken = Boolean(typeof source.apiToken === 'string' && source.apiToken.trim().length > 0);
+  sanitized.hasCscToken = Boolean(typeof source.cscToken === 'string' && source.cscToken.trim().length > 0);
+  return sanitized;
+}
+
+function buildUpdatedFiscalConfig(existingConfig, body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return {
+      ok: false,
+      statusCode: 400,
+      code: 'INVALID_FISCAL_CONFIG_PAYLOAD',
+      error: 'Payload de configuração fiscal inválido.',
+    };
+  }
+  const current =
+    existingConfig && typeof existingConfig === 'object' && !Array.isArray(existingConfig)
+      ? existingConfig
+      : {};
+  const nextConfig = {};
+
+  for (const key of FISCAL_CONFIG_PUBLIC_FIELDS) {
+    if (Object.prototype.hasOwnProperty.call(current, key) && current[key] !== undefined) {
+      nextConfig[key] = current[key];
+    }
+  }
+  for (const secretKey of FISCAL_CONFIG_SECRET_FIELDS) {
+    if (typeof current[secretKey] === 'string' && current[secretKey].length > 0) {
+      nextConfig[secretKey] = current[secretKey];
+    }
+  }
+
+  for (const key of FISCAL_CONFIG_PUBLIC_FIELDS) {
+    if (!Object.prototype.hasOwnProperty.call(body, key)) continue;
+    const rawVal = body[key];
+    if (rawVal === undefined) continue;
+
+    if (key === 'issRate') {
+      const numericRate = Number(rawVal);
+      if (
+        rawVal === '' ||
+        rawVal === null ||
+        typeof rawVal === 'boolean' ||
+        !Number.isFinite(numericRate) ||
+        numericRate < 0
+      ) {
+        return {
+          ok: false,
+          statusCode: 400,
+          code: 'INVALID_FISCAL_CONFIG_FIELD',
+          error: 'Alíquota ISS inválida.',
+        };
+      }
+      nextConfig.issRate = numericRate;
+      continue;
+    }
+
+    if (typeof rawVal !== 'string') {
+      return {
+        ok: false,
+        statusCode: 400,
+        code: 'INVALID_FISCAL_CONFIG_FIELD',
+        error: `Campo fiscal inválido: ${key}.`,
+      };
+    }
+
+    const trimmedVal = rawVal.trim();
+    if (key === 'taxRegime' && trimmedVal && !ALLOWED_FISCAL_TAX_REGIMES.has(trimmedVal)) {
+      return {
+        ok: false,
+        statusCode: 400,
+        code: 'INVALID_FISCAL_CONFIG_FIELD',
+        error: 'Regime tributário inválido.',
+      };
+    }
+    if (key === 'apiProvider' && trimmedVal && !ALLOWED_FISCAL_PROVIDERS.has(trimmedVal)) {
+      return {
+        ok: false,
+        statusCode: 400,
+        code: 'INVALID_FISCAL_CONFIG_FIELD',
+        error: 'Provedor fiscal inválido.',
+      };
+    }
+    if (key === 'environment' && trimmedVal && !ALLOWED_FISCAL_ENVIRONMENTS.has(trimmedVal)) {
+      return {
+        ok: false,
+        statusCode: 400,
+        code: 'INVALID_FISCAL_CONFIG_FIELD',
+        error: 'Ambiente fiscal inválido.',
+      };
+    }
+
+    nextConfig[key] = trimmedVal;
+  }
+
+  for (const secretKey of FISCAL_CONFIG_SECRET_FIELDS) {
+    if (!Object.prototype.hasOwnProperty.call(body, secretKey)) continue;
+    const rawSecret = body[secretKey];
+    if (rawSecret === undefined || rawSecret === null) continue;
+    if (typeof rawSecret !== 'string') {
+      return {
+        ok: false,
+        statusCode: 400,
+        code: 'INVALID_FISCAL_SECRET_VALUE',
+        error: `Valor inválido para credencial fiscal (${secretKey}).`,
+      };
+    }
+    const trimmedSecret = rawSecret.trim();
+    if (trimmedSecret.length > 0) {
+      nextConfig[secretKey] = trimmedSecret;
+    }
+  }
+
+  return { ok: true, nextConfig };
+}
+
+function requireFiscalPermission(req, res, next) {
+  const effectiveUser = resolveEffectiveUser(req);
+  if (
+    effectiveUser &&
+    effectiveUser.role !== 'admin' &&
+    effectiveUser.permissions &&
+    effectiveUser.permissions.fiscal === false
+  ) {
+    return res.status(403).json({
+      error: 'Você não possui permissão para emitir notas fiscais ou alterar configurações fiscais.',
+      code: 'FORBIDDEN_FISCAL_PERMISSION'
+    });
+  }
+  next();
+}
+
+app.get('/api/fiscal/invoices', requireAuth, requireFiscalPermission, (req, res) => {
   const db = getDatabase();
   res.json(db.fiscalInvoices || []);
 });
 
-app.post('/api/fiscal/emit', requireAuth, async (req, res) => {
+app.post('/api/fiscal/emit', requireAuth, requireFiscalPermission, async (req, res) => {
   const { type, referenceType, referenceId, recipient, items, total } = req.body;
   const result = await emitInvoice({ type, referenceType, referenceId, recipient, items, total });
   if (result.success) {
@@ -3556,19 +3942,23 @@ app.post('/api/fiscal/emit', requireAuth, async (req, res) => {
   }
 });
 
-app.get('/api/fiscal/config', requireAuth, (req, res) => {
+app.get('/api/fiscal/config', requireAuth, requireFiscalPermission, (req, res) => {
   const db = getDatabase();
-  res.json(db.fiscalConfig || {});
+  res.json(sanitizeFiscalConfigForResponse(db.fiscalConfig));
 });
 
-app.put('/api/fiscal/config', requireAuth, async (req, res) => {
+app.put('/api/fiscal/config', requireAuth, requireFiscalPermission, async (req, res) => {
   return runDatabaseTransaction(async ({ getDatabase: txGetDb, getCurrentDbVersion: txGetVersion, saveDatabase: txSaveDb }) => {
     const db = txGetDb();
     const expectedVersion = txGetVersion();
-    const nextConfig = {
-      ...db.fiscalConfig,
-      ...(req.body || {})
-    };
+    const validation = buildUpdatedFiscalConfig(db.fiscalConfig, req.body);
+    if (!validation.ok) {
+      return res.status(validation.statusCode).json({
+        error: validation.error,
+        code: validation.code
+      });
+    }
+    const nextConfig = validation.nextConfig;
     const nextDb = {
       ...db,
       fiscalConfig: nextConfig
@@ -3583,7 +3973,7 @@ app.put('/api/fiscal/config', requireAuth, async (req, res) => {
     );
     if (!committed) return;
 
-    res.json(nextConfig);
+    res.json(sanitizeFiscalConfigForResponse(nextConfig));
   });
 });
 
@@ -3678,11 +4068,14 @@ app.post('/api/backup/restore', requireAuth, requireBackupPermission, async (req
 // ==========================================
 app.get('/api/sellers', requireAuth, (req, res) => {
   const db = getDatabase();
-  res.json(db.sellers || []);
+  const effectiveUser = resolveEffectiveUser(req);
+  res.json((db.sellers || []).map((s) => sanitizeSellerFinancialForUser(s, effectiveUser)));
 });
 
 app.post('/api/sellers', requireAuth, async (req, res) => {
   const db = getDatabase();
+  const effectiveUser = resolveEffectiveUser(req);
+  const canViewCommission = canViewFinancialCostsForUser(effectiveUser);
   const { name, nickname, document, phone, email, commissionRate, active, notes } = req.body || {};
   const cleanName = toUpper(name);
   if (!cleanName) {
@@ -3702,7 +4095,10 @@ app.post('/api/sellers', requireAuth, async (req, res) => {
     document: document ? String(document).trim() : '',
     phone: phone ? String(phone).trim() : '',
     email: email ? String(email).trim().toLowerCase() : '',
-    commissionRate: commissionRate !== undefined && commissionRate !== '' ? Number(commissionRate) : 0,
+    commissionRate:
+      canViewCommission && commissionRate !== undefined && commissionRate !== ''
+        ? Number(commissionRate)
+        : 0,
     active: active !== false,
     notes: toUpper(notes),
     createdAt: new Date().toISOString()
@@ -3710,11 +4106,13 @@ app.post('/api/sellers', requireAuth, async (req, res) => {
 
   db.sellers.push(newSeller);
   await saveDatabase(db);
-  res.status(201).json(newSeller);
+  res.status(201).json(sanitizeSellerFinancialForUser(newSeller, effectiveUser));
 });
 
 app.put('/api/sellers/:id', requireAuth, async (req, res) => {
   const db = getDatabase();
+  const effectiveUser = resolveEffectiveUser(req);
+  const canViewCommission = canViewFinancialCostsForUser(effectiveUser);
   if (!db.sellers) db.sellers = [];
   const index = db.sellers.findIndex(s => s.id === req.params.id);
   if (index === -1) {
@@ -3739,7 +4137,10 @@ app.put('/api/sellers/:id', requireAuth, async (req, res) => {
     document: req.body.document !== undefined ? String(req.body.document).trim() : (existing.document || ''),
     phone: req.body.phone !== undefined ? String(req.body.phone).trim() : (existing.phone || ''),
     email: req.body.email !== undefined ? String(req.body.email).trim().toLowerCase() : (existing.email || ''),
-    commissionRate: req.body.commissionRate !== undefined ? Number(req.body.commissionRate) : (existing.commissionRate || 0),
+    commissionRate:
+      canViewCommission && req.body.commissionRate !== undefined
+        ? Number(req.body.commissionRate)
+        : (existing.commissionRate || 0),
     active: req.body.active !== undefined ? Boolean(req.body.active) : (existing.active !== false),
     notes: req.body.notes !== undefined ? toUpper(req.body.notes) : (existing.notes || ''),
     updatedAt: new Date().toISOString()
@@ -3762,7 +4163,7 @@ app.put('/api/sellers/:id', requireAuth, async (req, res) => {
   }
 
   await saveDatabase(db);
-  res.json(updated);
+  res.json(sanitizeSellerFinancialForUser(updated, effectiveUser));
 });
 
 app.delete('/api/sellers/:id', requireAuth, requireAdminPassword, async (req, res) => {

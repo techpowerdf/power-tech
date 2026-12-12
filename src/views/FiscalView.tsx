@@ -49,11 +49,23 @@ export const FiscalView: React.FC<FiscalViewProps> = ({
   const [itemPrice, setItemPrice] = useState<number>(100);
   const [itemQty, setItemQty] = useState<number>(1);
 
-  // Config State
-  const [formConfig, setFormConfig] = useState<FiscalConfig>(config);
+  // Config State (nunca manter segredos armazenados no formulário)
+  const [formConfig, setFormConfig] = useState<FiscalConfig>(() => ({
+    ...config,
+    apiToken: '',
+    cscToken: ''
+  }));
   const [saveSuccess, setSaveSuccess] = useState<boolean>(false);
   const [isSearchingCnpj, setIsSearchingCnpj] = useState<boolean>(false);
   const [cnpjFeedback, setCnpjFeedback] = useState<{ type: 'success' | 'error' | 'info'; message: string } | null>(null);
+
+  useEffect(() => {
+    setFormConfig({
+      ...config,
+      apiToken: '',
+      cscToken: ''
+    });
+  }, [config]);
 
   const performCnpjLookup = async (cnpjVal: string) => {
     const clean = cleanDigits(cnpjVal);
@@ -160,17 +172,35 @@ export const FiscalView: React.FC<FiscalViewProps> = ({
 
   const handleSaveConfig = async (e: React.FormEvent) => {
     e.preventDefault();
-    const formatted = {
-      ...formConfig,
+    const payload: Partial<FiscalConfig> = {
       companyName: (formConfig.companyName || '').trim().toUpperCase(),
       tradeName: (formConfig.tradeName || '').trim().toUpperCase(),
+      cnpj: (formConfig.cnpj || '').trim(),
       stateRegistration: (formConfig.stateRegistration || '').trim().toUpperCase(),
       municipalRegistration: (formConfig.municipalRegistration || '').trim().toUpperCase(),
+      taxRegime: formConfig.taxRegime,
+      cscId: (formConfig.cscId || '').trim(),
+      apiProvider: formConfig.apiProvider,
+      environment: formConfig.environment,
       defaultNfeCfop: (formConfig.defaultNfeCfop || '').trim().toUpperCase(),
       defaultNfseCnae: (formConfig.defaultNfseCnae || '').trim().toUpperCase(),
-      defaultNfseServiceCode: (formConfig.defaultNfseServiceCode || '').trim().toUpperCase()
+      defaultNfseServiceCode: (formConfig.defaultNfseServiceCode || '').trim().toUpperCase(),
+      issRate: Number(formConfig.issRate || 0)
     };
-    await onUpdateConfig(formatted);
+    const trimmedApiToken = (formConfig.apiToken || '').trim();
+    if (trimmedApiToken) {
+      payload.apiToken = trimmedApiToken;
+    }
+    const trimmedCscToken = (formConfig.cscToken || '').trim();
+    if (trimmedCscToken) {
+      payload.cscToken = trimmedCscToken;
+    }
+    await onUpdateConfig(payload);
+    setFormConfig((prev) => ({
+      ...prev,
+      apiToken: '',
+      cscToken: ''
+    }));
     setSaveSuccess(true);
     setTimeout(() => setSaveSuccess(false), 3000);
   };
@@ -477,13 +507,28 @@ export const FiscalView: React.FC<FiscalViewProps> = ({
               </div>
 
               <div>
-                <label className="text-[11px] text-slate-400 block mb-1">Token de Acesso da API</label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-[11px] text-slate-400">Token de Acesso da API</label>
+                  <span
+                    className={`text-[10px] font-semibold px-1.5 py-0.5 rounded ${
+                      config.hasApiToken
+                        ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                        : 'bg-slate-800 text-slate-400 border border-slate-700'
+                    }`}
+                  >
+                    {config.hasApiToken ? 'Configurado' : 'Não configurado'}
+                  </span>
+                </div>
                 <input
                   type="password"
-                  value={formConfig.apiToken}
+                  value={formConfig.apiToken || ''}
                   onChange={(e) => setFormConfig({ ...formConfig, apiToken: e.target.value })}
                   className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-white font-mono"
-                  placeholder="Insira o Token fornecido pelo provedor..."
+                  placeholder={
+                    config.hasApiToken
+                      ? 'Token já salvo (digite apenas para substituir)'
+                      : 'Insira o Token fornecido pelo provedor...'
+                  }
                 />
               </div>
             </div>

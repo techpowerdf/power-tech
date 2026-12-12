@@ -42,6 +42,7 @@ import { ExpensesView } from './views/ExpensesView';
 import { RevenueReportView } from './views/RevenueReportView';
 import { LoginView } from './views/LoginView';
 import { applyVisualCustomizations } from './utils/themeCustomizer';
+import { loadFiscalStartupData } from './utils/fiscalHelpers';
 
 export const App: React.FC = () => {
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
@@ -163,6 +164,17 @@ export const App: React.FC = () => {
     return user.permissions.reports !== false || user.permissions.expenses !== false;
   };
 
+  const canLoadSalesForUser = (user?: AuthUser | null): boolean => {
+    if (!user) return false;
+    if (user.role === 'admin' || !user.permissions) return true;
+    return (
+      user.permissions.pos !== false ||
+      user.permissions.reports !== false ||
+      user.permissions.workOrders !== false ||
+      user.permissions.customers !== false
+    );
+  };
+
   const loadAllData = async (userOverride?: AuthUser | null) => {
     try {
       setLoading(true);
@@ -177,8 +189,7 @@ export const App: React.FC = () => {
         custRes,
         salesRes,
         quotesRes,
-        fiscInvRes,
-        fiscConfRes,
+        fiscalStartupRes,
         bkpRes,
         settingsRes,
         sellersRes,
@@ -190,10 +201,16 @@ export const App: React.FC = () => {
         api.getProducts(),
         api.getServices(),
         api.getCustomers(),
-        api.getSales(),
+        canLoadSalesForUser(effectiveUser)
+          ? api.getSales().catch((salesErr: any) => {
+              if (salesErr?.status === 403 || salesErr?.code === 'FORBIDDEN_SALES_PERMISSION') {
+                return [];
+              }
+              throw salesErr;
+            })
+          : Promise.resolve([]),
         api.getQuotes(),
-        api.getFiscalInvoices(),
-        api.getFiscalConfig(),
+        loadFiscalStartupData(effectiveUser, api),
         api.getBackupInfo(),
         api.getSettings(),
         api.getSellers().catch(() => []),
@@ -204,6 +221,9 @@ export const App: React.FC = () => {
           ? api.getReportContractReceivables().then((res) => res.events || []).catch(() => [])
           : Promise.resolve([])
       ]);
+
+      const fiscInvRes = fiscalStartupRes.invoices;
+      const fiscConfRes = fiscalStartupRes.config;
 
       setDashboardData(dashRes);
       setWorkOrders(osRes);
@@ -276,6 +296,8 @@ export const App: React.FC = () => {
     setSellers([]);
     setExpenses([]);
     setContractReceivableEvents([]);
+    setFiscalInvoices([]);
+    setFiscalConfig(null);
   };
 
   // Atualiza indicadores ao retornar ao Painel Geral ou à DRE após baixas/estornos em Contas a Receber
@@ -825,6 +847,7 @@ export const App: React.FC = () => {
               storeSettings={storeSettings || undefined}
               canDelete={currentUser?.role === 'admin' || currentUser?.permissions?.workOrdersDelete !== false}
               canManageInventory={!currentUser || currentUser.role === 'admin' || !currentUser.permissions || currentUser.permissions.inventory !== false}
+              canViewReports={canAccessReportsForUser(currentUser)}
               onSaveWorkOrder={handleSaveWorkOrder}
               onDeleteWorkOrder={handleDeleteWorkOrder}
               onRefreshData={loadAllData}
@@ -835,7 +858,7 @@ export const App: React.FC = () => {
               initialCustomer={preselectedCustomerForOS}
               onClearInitialCustomer={() => setPreselectedCustomerForOS(null)}
               resetToOverviewTrigger={resetToOverviewTrigger}
-              onOpenGeneralReport={() => setCurrentTab('relatorios')}
+              onOpenGeneralReport={canAccessReportsForUser(currentUser) ? () => setCurrentTab('relatorios') : undefined}
               hideRevenue={hideRevenue}
               onToggleHideRevenue={toggleHideRevenue}
             />
@@ -860,9 +883,10 @@ export const App: React.FC = () => {
               onSaveService={handleSaveService}
               onRefreshData={loadAllData}
               canManageInventory={!currentUser || currentUser.role === 'admin' || !currentUser.permissions || currentUser.permissions.inventory !== false}
+              canViewReports={canAccessReportsForUser(currentUser)}
               initialCustomer={preselectedCustomerForSale}
               onClearInitialCustomer={() => setPreselectedCustomerForSale(null)}
-              onOpenGeneralReport={() => setCurrentTab('relatorios')}
+              onOpenGeneralReport={canAccessReportsForUser(currentUser) ? () => setCurrentTab('relatorios') : undefined}
               hideRevenue={hideRevenue}
               onToggleHideRevenue={toggleHideRevenue}
             />
@@ -876,6 +900,7 @@ export const App: React.FC = () => {
               services={services}
               storeSettings={storeSettings || undefined}
               hideRevenue={hideRevenue}
+              canViewReports={canAccessReportsForUser(currentUser)}
               canConvertToOS={!currentUser || currentUser.role === 'admin' || !currentUser.permissions || (currentUser.permissions.quotes !== false && currentUser.permissions.workOrders !== false)}
               onCreateQuote={handleCreateQuote}
               onUpdateQuote={handleUpdateQuote}
@@ -906,6 +931,8 @@ export const App: React.FC = () => {
           {currentTab === 'servicos' && (
             <ServicesView
               services={services}
+              canViewReports={canAccessReportsForUser(currentUser)}
+              hideRevenue={hideRevenue}
               onSaveService={async (s) => { await handleSaveService(s); }}
               onDeleteService={handleDeleteService}
             />
