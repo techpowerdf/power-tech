@@ -204,6 +204,10 @@ interface ExpensesViewProps {
   onOpenGeneralReport?: () => void;
   openCreateTrigger?: number;
   onResetCreateTrigger?: () => void;
+  dashboardNavigationTarget?: {
+    token: number;
+    tab?: FinancialTab;
+  } | null;
 }
 
 export const ExpensesView: React.FC<ExpensesViewProps> = ({
@@ -219,7 +223,8 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   onToggleHideRevenue,
   onOpenGeneralReport,
   openCreateTrigger,
-  onResetCreateTrigger
+  onResetCreateTrigger,
+  dashboardNavigationTarget = null
 }) => {
   const now = useMemo(() => new Date(), []);
   const todayStr = useMemo(() => getLocalDateStr(now), [now]);
@@ -251,6 +256,13 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
       if (onResetCreateTrigger) onResetCreateTrigger();
     }
   }, [openCreateTrigger, onResetCreateTrigger]);
+
+  useEffect(() => {
+    if (!dashboardNavigationTarget || !dashboardNavigationTarget.token) return;
+    if (dashboardNavigationTarget.tab) {
+      setCurrentTab(dashboardNavigationTarget.tab);
+    }
+  }, [dashboardNavigationTarget]);
 
   // Contagem de contas vencidas para alerta no header
   const overdueCount = useMemo(() => {

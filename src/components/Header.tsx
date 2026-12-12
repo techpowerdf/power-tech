@@ -96,8 +96,8 @@ export const Header: React.FC<HeaderProps> = ({
   }).format(new Date());
 
   return (
-    <header className="bg-slate-900 border-b border-slate-800/80 px-3 sm:px-6 py-2.5 sm:py-3.5 flex items-center justify-between no-print shrink-0 gap-2">
-      <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+    <header className="bg-slate-900 border-b border-slate-800/80 px-3 sm:px-6 py-2.5 sm:py-3.5 flex items-center justify-between no-print shrink-0 gap-2 sm:gap-3">
+      <div className="flex items-start sm:items-center gap-2 sm:gap-3 min-w-0 flex-1">
         {/* Botão Hamburger para Mobile */}
         {onToggleMobileMenu && (
           <button
@@ -111,11 +111,11 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
         )}
 
-        <div className="min-w-0">
-          <h2 className="text-sm sm:text-lg md:text-xl font-bold text-white tracking-tight truncate">
+        <div className="min-w-0 flex-1">
+          <h2 className="text-sm sm:text-lg md:text-xl font-bold text-white tracking-tight leading-snug break-words">
             {currentInfo.title}
           </h2>
-          <p className="text-[10px] sm:text-xs text-slate-400 mt-0.5 truncate hidden xs:block sm:block">
+          <p className="text-[10px] sm:text-xs text-slate-400 mt-0.5 leading-snug break-words">
             {currentInfo.subtitle}
           </p>
         </div>
@@ -152,8 +152,8 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
         )}
 
-        {/* Date Display (Oculto em telas pequenas para evitar overflow) */}
-        <div className="hidden xl:flex items-center gap-2 text-xs text-slate-400 bg-slate-800/50 px-3 py-1.5 rounded-lg border border-slate-700/50">
+        {/* Date Display (Oculto abaixo de 2xl para não comprimir título e subtítulo) */}
+        <div className="hidden 2xl:flex items-center gap-2 text-xs text-slate-400 bg-slate-800/50 px-3 py-1.5 rounded-lg border border-slate-700/50">
           <Clock className="w-3.5 h-3.5 text-blue-400" />
           <span className="capitalize">{todayFormatted}</span>
         </div>

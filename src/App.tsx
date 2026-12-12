@@ -18,6 +18,7 @@ import {
   FontSizeHeading,
   FontSizeFooter,
   AuthUser,
+  UserPermissions,
   Seller,
   Expense,
   DreContractFinancialEvent,
@@ -27,7 +28,7 @@ import { Sidebar, NavTab } from './components/Sidebar';
 import { Header } from './components/Header';
 import { PrintModal } from './components/PrintModal';
 
-import { DashboardView } from './views/DashboardView';
+import { DashboardView, DashboardNavigateOptions } from './views/DashboardView';
 import { WorkOrdersView } from './views/WorkOrdersView';
 import { PosView } from './views/PosView';
 import { QuotesView } from './views/QuotesView';
@@ -81,6 +82,24 @@ export const App: React.FC = () => {
   const [resetToOverviewTrigger, setResetToOverviewTrigger] = useState<number>(0);
   const [openCreateOSTrigger, setOpenCreateOSTrigger] = useState<number>(0);
   const [openCreateExpenseTrigger, setOpenCreateExpenseTrigger] = useState<number>(0);
+  const [workOrdersNavTarget, setWorkOrdersNavTarget] = useState<{
+    token: number;
+    statusFilter?: string;
+    workOrderId?: string;
+  } | null>(null);
+  const [posNavTarget, setPosNavTarget] = useState<{
+    token: number;
+    tab?: 'pdv' | 'historico';
+  } | null>(null);
+  const [inventoryNavTarget, setInventoryNavTarget] = useState<{
+    token: number;
+    statusFilter?: 'todos' | 'ativos' | 'inativos';
+    sortBy?: 'padrao' | 'criticos_primeiro';
+  } | null>(null);
+  const [financialNavTarget, setFinancialNavTarget] = useState<{
+    token: number;
+    tab?: 'visao_geral' | 'contas_receber';
+  } | null>(null);
   const [preselectedCustomerForOS, setPreselectedCustomerForOS] = useState<Customer | null>(null);
   const [preselectedCustomerForSale, setPreselectedCustomerForSale] = useState<Customer | null>(null);
 
@@ -146,17 +165,41 @@ export const App: React.FC = () => {
   };
 
   // Load all initial data
-  const canAccessExpensesForUser = (user?: AuthUser | null): boolean => {
+  const hasModulePermission = (
+    user: AuthUser | null | undefined,
+    permissionKey: keyof UserPermissions
+  ): boolean => {
     if (!user) return false;
     if (user.role === 'admin' || !user.permissions) return true;
-    return user.permissions.expenses !== false;
+    return user.permissions[permissionKey] !== false;
   };
 
-  const canAccessReportsForUser = (user?: AuthUser | null): boolean => {
+  const canAccessTabForUser = (user: AuthUser | null | undefined, tab: NavTab): boolean => {
     if (!user) return false;
     if (user.role === 'admin' || !user.permissions) return true;
-    return user.permissions.reports !== false;
+    switch (tab) {
+      case 'dashboard': return hasModulePermission(user, 'dashboard');
+      case 'os': return hasModulePermission(user, 'workOrders');
+      case 'pdv': return hasModulePermission(user, 'pos');
+      case 'orcamentos': return hasModulePermission(user, 'quotes');
+      case 'produtos': return hasModulePermission(user, 'inventory');
+      case 'servicos': return hasModulePermission(user, 'services');
+      case 'clientes': return hasModulePermission(user, 'customers');
+      case 'empresas': return hasModulePermission(user, 'companies');
+      case 'despesas': return hasModulePermission(user, 'expenses');
+      case 'relatorios': return hasModulePermission(user, 'reports');
+      case 'fiscal': return hasModulePermission(user, 'fiscal');
+      case 'backup': return hasModulePermission(user, 'backup');
+      case 'configuracoes': return hasModulePermission(user, 'settings');
+      default: return true;
+    }
   };
+
+  const canAccessExpensesForUser = (user?: AuthUser | null): boolean =>
+    hasModulePermission(user, 'expenses');
+
+  const canAccessReportsForUser = (user?: AuthUser | null): boolean =>
+    hasModulePermission(user, 'reports');
 
   const canReadDreContractsForUser = (user?: AuthUser | null): boolean => {
     if (!user) return false;
@@ -684,8 +727,19 @@ export const App: React.FC = () => {
   };
 
   const handleQuickNewOS = () => {
+    if (!hasModulePermission(currentUser, 'workOrders')) return;
     setCurrentTab('os');
     setOpenCreateOSTrigger((prev) => prev + 1);
+  };
+
+  const handleQuickNewSale = () => {
+    if (!hasModulePermission(currentUser, 'pos')) return;
+    setCurrentTab('pdv');
+  };
+
+  const handleQuickNewQuote = () => {
+    if (!hasModulePermission(currentUser, 'quotes')) return;
+    setCurrentTab('orcamentos');
   };
 
   const handleQuickNewExpense = () => {
@@ -810,20 +864,60 @@ export const App: React.FC = () => {
           {currentTab === 'dashboard' && dashboardData && (
             <DashboardView
               metrics={dashboardData.metrics}
-              recentWorkOrders={dashboardData.recentWorkOrders}
-              recentSales={dashboardData.recentSales}
-              lowStockProducts={dashboardData.lowStockProducts}
+              workOrders={hasModulePermission(currentUser, 'workOrders') ? workOrders : []}
+              recentWorkOrders={hasModulePermission(currentUser, 'workOrders') ? dashboardData.recentWorkOrders : []}
+              sales={
+                canLoadSalesForUser(currentUser) &&
+                (hasModulePermission(currentUser, 'pos') || canAccessReportsForUser(currentUser))
+                  ? sales
+                  : []
+              }
+              recentSales={
+                canLoadSalesForUser(currentUser) &&
+                (hasModulePermission(currentUser, 'pos') || canAccessReportsForUser(currentUser))
+                  ? dashboardData.recentSales
+                  : []
+              }
+              products={hasModulePermission(currentUser, 'inventory') ? products : []}
+              lowStockProducts={hasModulePermission(currentUser, 'inventory') ? dashboardData.lowStockProducts : []}
+              contractEvents={canReadDreContractsForUser(currentUser) ? contractReceivableEvents : []}
+              onFetchReceivables={canAccessExpensesForUser(currentUser) ? () => api.getReceivables() : undefined}
               backupSettings={backupSettings || undefined}
-              onNavigate={(tab) => {
+              onNavigate={(tab, options?: DashboardNavigateOptions) => {
+                if (!canAccessTabForUser(currentUser, tab)) return;
                 setCurrentTab(tab);
+                const navToken = Date.now() + Math.random();
                 if (tab === 'os') {
-                  setResetToOverviewTrigger((prev) => prev + 1);
+                  if (options?.workOrderId || options?.workOrderStatusFilter) {
+                    setWorkOrdersNavTarget({
+                      token: navToken,
+                      statusFilter: options.workOrderStatusFilter,
+                      workOrderId: options.workOrderId
+                    });
+                  } else {
+                    setResetToOverviewTrigger((prev) => prev + 1);
+                  }
+                } else if (tab === 'pdv' && options?.pdvTab) {
+                  setPosNavTarget({ token: navToken, tab: options.pdvTab });
+                } else if (tab === 'produtos' && (options?.inventorySort || options?.inventoryStatus)) {
+                  setInventoryNavTarget({
+                    token: navToken,
+                    statusFilter: options.inventoryStatus,
+                    sortBy: options.inventorySort
+                  });
+                } else if (tab === 'despesas' && options?.financialTab) {
+                  setFinancialNavTarget({ token: navToken, tab: options.financialTab });
                 }
               }}
-              onNewOS={handleQuickNewOS}
-              onNewSale={() => setCurrentTab('pdv')}
-              onNewQuote={() => setCurrentTab('orcamentos')}
+              onNewOS={hasModulePermission(currentUser, 'workOrders') ? handleQuickNewOS : undefined}
+              onNewSale={hasModulePermission(currentUser, 'pos') ? handleQuickNewSale : undefined}
+              onNewQuote={hasModulePermission(currentUser, 'quotes') ? handleQuickNewQuote : undefined}
               onNewExpense={canAccessExpensesForUser(currentUser) ? handleQuickNewExpense : undefined}
+              canViewWorkOrders={hasModulePermission(currentUser, 'workOrders')}
+              canViewPos={hasModulePermission(currentUser, 'pos')}
+              canViewQuotes={hasModulePermission(currentUser, 'quotes')}
+              canViewInventory={hasModulePermission(currentUser, 'inventory')}
+              canViewBackup={hasModulePermission(currentUser, 'backup')}
               canViewExpenses={canAccessExpensesForUser(currentUser)}
               canViewReports={canAccessReportsForUser(currentUser)}
               onQuickBackup={handleQuickBackup}
@@ -858,6 +952,7 @@ export const App: React.FC = () => {
               initialCustomer={preselectedCustomerForOS}
               onClearInitialCustomer={() => setPreselectedCustomerForOS(null)}
               resetToOverviewTrigger={resetToOverviewTrigger}
+              dashboardNavigationTarget={workOrdersNavTarget}
               onOpenGeneralReport={canAccessReportsForUser(currentUser) ? () => setCurrentTab('relatorios') : undefined}
               hideRevenue={hideRevenue}
               onToggleHideRevenue={toggleHideRevenue}
@@ -886,6 +981,7 @@ export const App: React.FC = () => {
               canViewReports={canAccessReportsForUser(currentUser)}
               initialCustomer={preselectedCustomerForSale}
               onClearInitialCustomer={() => setPreselectedCustomerForSale(null)}
+              dashboardNavigationTarget={posNavTarget}
               onOpenGeneralReport={canAccessReportsForUser(currentUser) ? () => setCurrentTab('relatorios') : undefined}
               hideRevenue={hideRevenue}
               onToggleHideRevenue={toggleHideRevenue}
@@ -925,6 +1021,7 @@ export const App: React.FC = () => {
               onDeleteProduct={handleDeleteProduct}
               onSaveService={handleSaveService}
               onDeleteService={handleDeleteService}
+              dashboardNavigationTarget={inventoryNavTarget}
             />
           )}
 
@@ -989,6 +1086,7 @@ export const App: React.FC = () => {
               onOpenGeneralReport={() => setCurrentTab('relatorios')}
               openCreateTrigger={openCreateExpenseTrigger}
               onResetCreateTrigger={() => setOpenCreateExpenseTrigger(0)}
+              dashboardNavigationTarget={financialNavTarget}
             />
           )}
 

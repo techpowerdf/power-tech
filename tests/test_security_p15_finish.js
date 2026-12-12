@@ -423,8 +423,9 @@ async function main() {
         hideRevenue: false,
       })
     );
-    assert.ok(dashHtmlAdmin.includes('R$ 220.00'), 'Dashboard admin exibe R$ 220.00');
-    assert.ok(dashHtmlAdmin.includes('Relatório Geral'), 'Dashboard admin exibe botão Relatório Geral');
+    const dashHtmlAdminNorm = dashHtmlAdmin.replace(/&#xA0;|&nbsp;|\u00A0/g, ' ');
+    assert.ok(dashHtmlAdminNorm.includes('R$ 220,00'), 'Dashboard admin exibe R$ 220,00 no padrão brasileiro');
+    assert.ok(dashHtmlAdminNorm.includes('Relatório Geral'), 'Dashboard admin exibe botão Relatório Geral');
 
     const dashHtmlRestricted = ReactDOMServer.renderToStaticMarkup(
       React.createElement(dashMod.DashboardView, {
@@ -443,10 +444,11 @@ async function main() {
         hideRevenue: false,
       })
     );
-    assert.ok(!dashHtmlRestricted.includes('>R$ 220.00</h3>'), 'Dashboard !reports não exibe R$ 220.00 nos cards financeiros KPI');
-    assert.ok(!dashHtmlRestricted.includes('Relatório Geral'), 'Dashboard !reports oculta Relatório Geral');
-    assert.ok(dashHtmlRestricted.includes('Restrito'), 'Dashboard !reports exibe marcador Restrito');
-    assert.ok(dashHtmlRestricted.includes('1 venda realizada'), 'Dashboard !reports preserva indicador operacional');
+    const dashHtmlRestrictedNorm = dashHtmlRestricted.replace(/&#xA0;|&nbsp;|\u00A0/g, ' ');
+    assert.ok(!dashHtmlRestrictedNorm.includes('>R$ 220,00</h3>'), 'Dashboard !reports não exibe R$ 220,00 nos cards financeiros KPI');
+    assert.ok(!dashHtmlRestrictedNorm.includes('Relatório Geral'), 'Dashboard !reports oculta Relatório Geral');
+    assert.ok(dashHtmlRestrictedNorm.includes('Restrito'), 'Dashboard !reports exibe marcador Restrito');
+    assert.ok(dashHtmlRestrictedNorm.includes('1 venda realizada'), 'Dashboard !reports preserva indicador operacional');
 
     const dashHtmlMissing = ReactDOMServer.renderToStaticMarkup(
       React.createElement(dashMod.DashboardView, {

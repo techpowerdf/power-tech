@@ -96,6 +96,10 @@ interface PosViewProps {
   canViewReports?: boolean;
   initialCustomer?: Customer | null;
   onClearInitialCustomer?: () => void;
+  dashboardNavigationTarget?: {
+    token: number;
+    tab?: 'pdv' | 'historico';
+  } | null;
   onOpenGeneralReport?: () => void;
   hideRevenue?: boolean;
   onToggleHideRevenue?: () => void;
@@ -122,6 +126,7 @@ export const PosView: React.FC<PosViewProps> = ({
   canViewReports = true,
   initialCustomer = null,
   onClearInitialCustomer,
+  dashboardNavigationTarget = null,
   onOpenGeneralReport,
   hideRevenue = false,
   onToggleHideRevenue
@@ -151,6 +156,13 @@ export const PosView: React.FC<PosViewProps> = ({
       onClearInitialCustomer?.();
     }
   }, [initialCustomer]);
+
+  useEffect(() => {
+    if (!dashboardNavigationTarget || !dashboardNavigationTarget.token) return;
+    if (dashboardNavigationTarget.tab) {
+      setActiveTab(dashboardNavigationTarget.tab);
+    }
+  }, [dashboardNavigationTarget]);
   const [discount, setDiscount] = useState<number>(0);
   const [notes, setNotes] = useState<string>('');
 

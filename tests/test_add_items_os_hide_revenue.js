@@ -527,9 +527,9 @@ async function main() {
         onPrintSale: () => {},
       })
     );
-    assert.strictEqual(dashHtmlHide.includes('R$ •••••'), true, 'DashboardView continua ocultando valores quando hideRevenue=true');
-    assert.strictEqual(dashHtmlHide.includes('999.90'), false);
-    assert.strictEqual(dashHtmlHide.includes('5555.50'), false);
+    assert.strictEqual(dashHtmlHide.includes('R$ ••••'), true, 'DashboardView continua ocultando valores quando hideRevenue=true');
+    assert.strictEqual(dashHtmlHide.includes('999.90') || dashHtmlHide.includes('999,90'), false);
+    assert.strictEqual(dashHtmlHide.includes('5555.50') || dashHtmlHide.includes('5.555,50'), false);
 
     const { ServicesView } = await bundleComponent('src/views/ServicesView.tsx');
     const servViewHide = ReactDOMServer.renderToStaticMarkup(

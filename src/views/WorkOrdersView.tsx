@@ -99,6 +99,11 @@ interface WorkOrdersViewProps {
   initialCustomer?: Customer | null;
   onClearInitialCustomer?: () => void;
   resetToOverviewTrigger?: number;
+  dashboardNavigationTarget?: {
+    token: number;
+    statusFilter?: string;
+    workOrderId?: string;
+  } | null;
   onOpenGeneralReport?: () => void;
   hideRevenue?: boolean;
   onToggleHideRevenue?: () => void;
@@ -137,6 +142,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
   initialCustomer = null,
   onClearInitialCustomer,
   resetToOverviewTrigger = 0,
+  dashboardNavigationTarget = null,
   onOpenGeneralReport,
   hideRevenue = false,
   onToggleHideRevenue
@@ -518,6 +524,22 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
       setActiveMainTab('ordens');
     }
   }, [resetToOverviewTrigger]);
+
+  useEffect(() => {
+    if (!dashboardNavigationTarget || !dashboardNavigationTarget.token) return;
+    setIsModalOpen(false);
+    setEditingOS(null);
+    setActiveMainTab('ordens');
+    if (dashboardNavigationTarget.statusFilter) {
+      setSelectedStatus(dashboardNavigationTarget.statusFilter);
+    }
+    if (dashboardNavigationTarget.workOrderId) {
+      const target = workOrders.find((o) => o.id === dashboardNavigationTarget.workOrderId) || null;
+      setViewingOS(target);
+    } else {
+      setViewingOS(null);
+    }
+  }, [dashboardNavigationTarget]);
 
   // Fechar modal ao pressionar tecla ESC (com confirmação se houver dados preenchidos)
   useEffect(() => {

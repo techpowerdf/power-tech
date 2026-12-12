@@ -1,609 +1,530 @@
-import React, { useMemo } from 'react';
+import React, { useState } from 'react';
 import {
   DollarSign,
   Wrench,
-  CheckCircle,
+  CheckCircle2,
   AlertTriangle,
   PlusCircle,
   ShoppingCart,
   FileSpreadsheet,
-  DatabaseBackup,
-  Printer,
   ChevronRight,
-  Monitor,
-  Laptop,
-  Printer as PrinterIcon,
-  HardDrive,
-  Eye,
-  EyeOff,
   BarChart3,
   TrendingDown,
   FileCheck2,
-  Clock
+  DatabaseBackup,
+  Package
 } from 'lucide-react';
 import {
   WorkOrder,
   Sale,
   Product,
+  Receivable,
+  DreContractFinancialEvent,
   BackupSettings,
   StoreSettings,
   DashboardMetrics
 } from '../types';
 import { NavTab } from '../components/Sidebar';
-import { getStatusBadgeStyle, STATUS_LABELS } from '../utils/themeCustomizer';
-import { formatCurrencyBrl, formatIsoDateBr } from '../utils/receivableHelpers';
+import { formatCurrencyBrl } from '../utils/receivableHelpers';
+import {
+  DashboardDetailDrawer,
+  DashboardDrawerState,
+  DashboardNavigateOptions
+} from '../components/dashboard/DashboardDetailDrawer';
+
+export type { DashboardNavigateOptions };
 
 interface DashboardViewProps {
   metrics: DashboardMetrics;
-  recentWorkOrders: WorkOrder[];
-  recentSales: Sale[];
+  workOrders?: WorkOrder[];
+  recentWorkOrders?: WorkOrder[];
+  sales?: Sale[];
+  recentSales?: Sale[];
+  products?: Product[];
   lowStockProducts: Product[];
+  contractEvents?: DreContractFinancialEvent[];
+  onFetchReceivables?: () => Promise<Receivable[]>;
   backupSettings?: BackupSettings;
-  onNavigate: (tab: NavTab) => void;
-  onNewOS: () => void;
-  onNewSale: () => void;
-  onNewQuote: () => void;
+  onNavigate: (tab: NavTab, options?: DashboardNavigateOptions) => void;
+  onNewOS?: () => void;
+  onNewSale?: () => void;
+  onNewQuote?: () => void;
   onNewExpense?: () => void;
+  canViewWorkOrders?: boolean;
+  canViewPos?: boolean;
+  canViewQuotes?: boolean;
+  canViewInventory?: boolean;
+  canViewBackup?: boolean;
   canViewExpenses?: boolean;
   canViewReports?: boolean;
-  onQuickBackup: () => void;
-  onPrintOS: (os: WorkOrder) => void;
-  onPrintSale: (sale: Sale) => void;
+  onQuickBackup?: () => void;
+  onPrintOS?: (os: WorkOrder) => void;
+  onPrintSale?: (sale: Sale) => void;
   hideRevenue?: boolean;
   onToggleHideRevenue?: () => void;
   storeName?: string;
   storeSettings?: StoreSettings;
 }
 
+interface QuickActionItem {
+  id: string;
+  label: string;
+  onClick: () => void;
+  icon: React.ReactNode;
+  accentClass: string;
+}
+
+interface IndicatorCardItem {
+  id: string;
+  title: string;
+  value: string;
+  valueClassName: string;
+  subtitle: string;
+  icon: React.ReactNode;
+  iconContainerClass: string;
+  onClick?: () => void;
+}
+
+interface PendingAlertItem {
+  id: string;
+  message: string;
+  detail?: string;
+  actionLabel: string;
+  icon: React.ReactNode;
+  iconClassName: string;
+  onClick: () => void;
+}
+
 export const DashboardView: React.FC<DashboardViewProps> = ({
   metrics,
-  recentWorkOrders,
-  recentSales,
-  lowStockProducts,
+  workOrders = [],
+  recentWorkOrders = [],
+  sales = [],
+  recentSales = [],
+  products = [],
+  lowStockProducts = [],
+  contractEvents = [],
+  onFetchReceivables,
   backupSettings,
   onNavigate,
   onNewOS,
   onNewSale,
   onNewQuote,
   onNewExpense,
+  canViewWorkOrders = true,
+  canViewPos = true,
+  canViewQuotes = true,
+  canViewInventory = true,
+  canViewBackup = true,
   canViewExpenses = true,
   canViewReports = true,
-  onQuickBackup,
   onPrintOS,
   onPrintSale,
   hideRevenue = false,
-  onToggleHideRevenue,
-  storeName,
   storeSettings
 }) => {
-  const getEquipmentIcon = (type: string, className = 'w-5 h-5') => {
-    switch (type) {
-      case 'notebook':
-        return <Laptop className={`${className} text-blue-400 shrink-0`} />;
-      case 'computador':
-        return <HardDrive className={`${className} text-indigo-400 shrink-0`} />;
-      case 'monitor':
-        return <Monitor className={`${className} text-sky-400 shrink-0`} />;
-      case 'impressora':
-        return <PrinterIcon className={`${className} text-amber-400 shrink-0`} />;
-      default:
-        return <Wrench className={`${className} text-slate-400 shrink-0`} />;
+  const [activeDrawer, setActiveDrawer] = useState<DashboardDrawerState | null>(null);
+
+  const openOSCount = Number(metrics?.openOSCount ?? 0);
+  const readyOSCount = Number(metrics?.readyOSCount ?? 0);
+  const todaySalesCount = Number(metrics?.todaySalesCount ?? 0);
+  const lowStockCount = Number(metrics?.lowStockCount ?? lowStockProducts.length ?? 0);
+
+  const canViewContractsRealized = Boolean(metrics?.contractsAccess?.canViewRealized);
+  const canViewReceivablesStatus = Boolean(metrics?.contractsAccess?.canViewReceivablesStatus);
+  const hasContractsAccess = canViewContractsRealized || canViewReceivablesStatus;
+
+  // A. Ações Rápidas (exibir somente quando o usuário possuir permissão e ação)
+  const quickActions: QuickActionItem[] = [
+    ...(canViewWorkOrders && onNewOS
+      ? [
+          {
+            id: 'nova-os',
+            label: 'Nova OS',
+            onClick: onNewOS,
+            icon: <PlusCircle className="w-4 h-4" />,
+            accentClass: 'bg-blue-600/15 text-blue-400 border-blue-500/25'
+          }
+        ]
+      : []),
+    ...(canViewPos && onNewSale
+      ? [
+          {
+            id: 'venda-balcao',
+            label: 'Venda Balcão',
+            onClick: onNewSale,
+            icon: <ShoppingCart className="w-4 h-4" />,
+            accentClass: 'bg-emerald-600/15 text-emerald-400 border-emerald-500/25'
+          }
+        ]
+      : []),
+    ...(canViewQuotes && onNewQuote
+      ? [
+          {
+            id: 'novo-orcamento',
+            label: 'Novo Orçamento',
+            onClick: onNewQuote,
+            icon: <FileSpreadsheet className="w-4 h-4" />,
+            accentClass: 'bg-purple-600/15 text-purple-400 border-purple-500/25'
+          }
+        ]
+      : []),
+    ...(canViewExpenses && onNewExpense
+      ? [
+          {
+            id: 'inserir-gasto',
+            label: 'Inserir Gasto',
+            onClick: onNewExpense,
+            icon: <TrendingDown className="w-4 h-4" />,
+            accentClass: 'bg-rose-600/15 text-rose-400 border-rose-500/25'
+          }
+        ]
+      : [])
+  ];
+
+  // B. Indicadores Principais (máximo 4 cartões compactos; cliques abrem Drawers detalhados)
+  const hasTodaySalesTotal = canViewReports && typeof metrics?.todaySalesTotal === 'number';
+  const hasMonthRevenueTotal = canViewReports && typeof metrics?.monthRevenueTotal === 'number';
+
+  const getContractsCardConfig = (): IndicatorCardItem | null => {
+    if (!hasContractsAccess) return null;
+
+    let value = 'Restrito';
+    let valueClassName = 'text-sm font-bold text-slate-500 uppercase tracking-wider mt-1.5';
+    let subtitle = 'Indicador contratual protegido';
+
+    if (canViewContractsRealized && typeof metrics?.contractsRealizedMonthTotal === 'number') {
+      const monthTotal = metrics.contractsRealizedMonthTotal;
+      value = formatCurrencyBrl(monthTotal, hideRevenue);
+      valueClassName = `text-xl sm:text-2xl font-black tracking-tight mt-1 ${
+        monthTotal < 0 && !hideRevenue ? 'text-rose-400' : 'text-white'
+      }`;
+      if (canViewReceivablesStatus) {
+        const overdueCount = Number(metrics?.contractsOverdueCount ?? 0);
+        const openTotal = metrics?.contractsOpenTotal;
+        subtitle =
+          overdueCount > 0
+            ? `${overdueCount} ${overdueCount === 1 ? 'cobrança vencida' : 'cobranças vencidas'}`
+            : `Em aberto: ${
+                typeof openTotal === 'number' ? formatCurrencyBrl(openTotal, hideRevenue) : '—'
+              }`;
+      } else {
+        const todayTotal = typeof metrics?.contractsRealizedTodayTotal === 'number' ? metrics.contractsRealizedTodayTotal : 0;
+        subtitle = `Hoje: ${formatCurrencyBrl(todayTotal, hideRevenue)}`;
+      }
+    } else if (canViewReceivablesStatus && typeof metrics?.contractsOpenTotal === 'number') {
+      const overdueCount = Number(metrics?.contractsOverdueCount ?? 0);
+      const openCount = Number(metrics?.contractsOpenCount ?? 0);
+      value = formatCurrencyBrl(metrics.contractsOpenTotal, hideRevenue);
+      valueClassName = 'text-xl sm:text-2xl font-black tracking-tight text-white mt-1';
+      subtitle =
+        overdueCount > 0
+          ? `${overdueCount} vencida(s) · ${openCount} em aberto`
+          : `${openCount} cobrança(s) em aberto`;
     }
+
+    return {
+      id: 'contratos-recebiveis',
+      title: 'Contratos e Recebíveis',
+      value,
+      valueClassName,
+      subtitle,
+      icon: <FileCheck2 className="w-4 h-4" />,
+      iconContainerClass: 'bg-cyan-500/10 text-cyan-400 border-cyan-500/20',
+      onClick: () =>
+        setActiveDrawer({
+          kind: 'contracts_receivables',
+          contractsFilter: 'pendentes'
+        })
+    };
   };
 
-  const getStatusBadge = (status: string) => {
-    const style = getStatusBadgeStyle(
-      status,
-      storeSettings?.statusColors,
-      storeSettings?.badgeFontSize,
-      storeSettings?.badgePadding
-    );
-    const label = STATUS_LABELS[status] || status;
-    return (
-      <span style={style} className="app-status-badge">
-        {label}
-      </span>
-    );
-  };
+  const indicatorCards: IndicatorCardItem[] = [];
 
-  const sortedRecentWorkOrders = useMemo(() => {
-    const INACTIVE_STATUSES = new Set(['entregue', 'sem_reparo', 'cancelada', 'descarte']);
-    return [...(recentWorkOrders || [])].sort((a, b) => {
-      const aInactive = INACTIVE_STATUSES.has(a.status);
-      const bInactive = INACTIVE_STATUSES.has(b.status);
-      if (!aInactive && bInactive) return -1;
-      if (aInactive && !bInactive) return 1;
-      const dateA = new Date(a.entryDate || (a as any).createdAt || 0).getTime();
-      const dateB = new Date(b.entryDate || (b as any).createdAt || 0).getTime();
-      if (dateB !== dateA) return dateB - dateA;
-      return (Number(b.number) || 0) - (Number(a.number) || 0);
+  if (canViewWorkOrders) {
+    indicatorCards.push({
+      id: 'operacao-os',
+      title: 'Operação OS',
+      value: String(openOSCount),
+      valueClassName: 'text-xl sm:text-2xl font-black tracking-tight text-white mt-1',
+      subtitle:
+        readyOSCount > 0
+          ? `${readyOSCount} ${readyOSCount === 1 ? 'pronta para retirada' : 'prontas para retirada'}`
+          : 'Ordens em andamento',
+      icon: <Wrench className="w-4 h-4" />,
+      iconContainerClass: 'bg-amber-500/10 text-amber-400 border-amber-500/20',
+      onClick: () =>
+        setActiveDrawer({
+          kind: 'work_orders',
+          workOrderFilter: 'ativas'
+        })
     });
-  }, [recentWorkOrders]);
+  }
+
+  if (canViewPos || canViewReports) {
+    indicatorCards.push({
+      id: 'vendas-hoje',
+      title: 'Vendas Hoje',
+      value: hasTodaySalesTotal
+        ? formatCurrencyBrl(metrics.todaySalesTotal, hideRevenue)
+        : 'Restrito',
+      valueClassName: hasTodaySalesTotal
+        ? 'text-xl sm:text-2xl font-black tracking-tight text-white mt-1'
+        : 'text-sm font-bold text-slate-500 uppercase tracking-wider mt-1.5',
+      subtitle: `${todaySalesCount} ${todaySalesCount === 1 ? 'venda realizada' : 'vendas realizadas'}`,
+      icon: <ShoppingCart className="w-4 h-4" />,
+      iconContainerClass: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20',
+      onClick: () => setActiveDrawer({ kind: 'today_sales' })
+    });
+  }
+
+  indicatorCards.push({
+    id: 'faturamento-mensal',
+    title: 'Faturamento Mensal',
+    value: hasMonthRevenueTotal
+      ? formatCurrencyBrl(metrics.monthRevenueTotal, hideRevenue)
+      : 'Restrito',
+    valueClassName: hasMonthRevenueTotal
+      ? 'text-xl sm:text-2xl font-black tracking-tight text-white mt-1'
+      : 'text-sm font-bold text-slate-500 uppercase tracking-wider mt-1.5',
+    subtitle: hasMonthRevenueTotal ? 'Vendas + OS entregues' : 'Indicador financeiro protegido',
+    icon: <DollarSign className="w-4 h-4" />,
+    iconContainerClass: 'bg-blue-500/10 text-blue-400 border-blue-500/20',
+    onClick: canViewReports ? () => setActiveDrawer({ kind: 'monthly_revenue' }) : undefined
+  });
+
+  const contractsCard = getContractsCardConfig();
+  if (contractsCard && indicatorCards.length < 4) {
+    indicatorCards.push(contractsCard);
+  }
+
+  const gridColsClass =
+    indicatorCards.length >= 4
+      ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
+      : indicatorCards.length === 3
+        ? 'grid-cols-1 sm:grid-cols-3'
+        : indicatorCards.length === 2
+          ? 'grid-cols-1 sm:grid-cols-2'
+          : 'grid-cols-1 sm:max-w-sm';
+
+  // C. Pendências e Atenção (abrem o Drawer correspondente ou módulo autorizado)
+  const pendingAlerts: PendingAlertItem[] = [];
+
+  if (canViewWorkOrders && readyOSCount > 0) {
+    pendingAlerts.push({
+      id: 'os-prontas',
+      message: `${readyOSCount} ${readyOSCount === 1 ? 'OS pronta para retirada' : 'OS prontas para retirada'}`,
+      detail: 'Equipamentos concluídos aguardando entrega',
+      actionLabel: 'Listar OS',
+      icon: <CheckCircle2 className="w-4 h-4" />,
+      iconClassName: 'text-emerald-400 bg-emerald-500/10',
+      onClick: () =>
+        setActiveDrawer({
+          kind: 'work_orders',
+          workOrderFilter: 'concluida'
+        })
+    });
+  }
+
+  if (canViewInventory && lowStockCount > 0) {
+    const productPreview = (lowStockProducts || [])
+      .slice(0, 2)
+      .map((p) => p?.name)
+      .filter(Boolean)
+      .join(', ');
+    pendingAlerts.push({
+      id: 'estoque-baixo',
+      message: `${lowStockCount} ${lowStockCount === 1 ? 'produto com estoque baixo' : 'produtos com estoque baixo'}`,
+      detail: productPreview || 'Itens abaixo do estoque mínimo',
+      actionLabel: 'Ver Itens',
+      icon: <Package className="w-4 h-4" />,
+      iconClassName: 'text-rose-400 bg-rose-500/10',
+      onClick: () => setActiveDrawer({ kind: 'low_stock' })
+    });
+  }
+
+  const overdueCount = Number(metrics?.contractsOverdueCount ?? 0);
+  if (canViewExpenses && canViewReceivablesStatus && overdueCount > 0) {
+    const overdueTotalText =
+      typeof metrics?.contractsOverdueTotal === 'number'
+        ? formatCurrencyBrl(metrics.contractsOverdueTotal, hideRevenue)
+        : null;
+    pendingAlerts.push({
+      id: 'cobrancas-vencidas',
+      message: `${overdueCount} ${overdueCount === 1 ? 'cobrança vencida' : 'cobranças vencidas'}${
+        overdueTotalText ? ` · ${overdueTotalText}` : ''
+      }`,
+      detail: 'Contratos aguardando regularização',
+      actionLabel: 'Ver Vencidas',
+      icon: <AlertTriangle className="w-4 h-4" />,
+      iconClassName: 'text-amber-400 bg-amber-500/10',
+      onClick: () =>
+        setActiveDrawer({
+          kind: 'contracts_receivables',
+          contractsFilter: 'vencidas'
+        })
+    });
+  }
+
+  if (canViewBackup && backupSettings && backupSettings.lastBackupStatus !== 'sucesso') {
+    pendingAlerts.push({
+      id: 'backup-pendente',
+      message: 'Backup diário pendente',
+      detail: 'Execute ou verifique a cópia de segurança do sistema',
+      actionLabel: 'Abrir Backup',
+      icon: <DatabaseBackup className="w-4 h-4" />,
+      iconClassName: 'text-rose-400 bg-rose-500/10',
+      onClick: () => onNavigate('backup')
+    });
+  }
 
   return (
-    <div className="space-y-4 sm:space-y-6">
-      {/* Top Action Bar */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 sm:gap-3">
-        <button
-          onClick={onNewOS}
-          className="flex items-center gap-2.5 sm:gap-3 p-2.5 sm:p-3.5 rounded-xl bg-blue-600/15 border border-blue-500/30 hover:bg-blue-600/25 transition text-left group cursor-pointer active:scale-[0.98]"
-        >
-          <div className="p-2 sm:p-2.5 rounded-lg bg-blue-600 text-white shadow-md shadow-blue-600/30 group-hover:scale-105 transition shrink-0">
-            <PlusCircle className="w-4 h-4 sm:w-5 sm:h-5" />
+    <div className="space-y-5 sm:space-y-6 max-w-full min-w-0">
+      {/* A. Barra Compacta de Ações Rápidas */}
+      {quickActions.length > 0 && (
+        <section aria-label="Ações rápidas" className="min-w-0">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2">
+            {quickActions.map((action) => (
+              <button
+                key={action.id}
+                type="button"
+                onClick={action.onClick}
+                className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-slate-900 border border-slate-800 hover:border-slate-700 hover:bg-slate-800/70 transition text-left cursor-pointer active:scale-[0.99] min-w-0"
+              >
+                <span className={`p-1.5 rounded-lg border shrink-0 ${action.accentClass}`}>
+                  {action.icon}
+                </span>
+                <span className="text-xs font-semibold text-white truncate">{action.label}</span>
+              </button>
+            ))}
           </div>
-          <div className="min-w-0">
-            <h4 className="text-xs font-bold text-white truncate">Nova OS</h4>
-            <p className="text-[10px] sm:text-[11px] text-slate-400 truncate">Entrada aparelho</p>
-          </div>
-        </button>
+        </section>
+      )}
 
-        <button
-          onClick={onNewSale}
-          className="flex items-center gap-2.5 sm:gap-3 p-2.5 sm:p-3.5 rounded-xl bg-emerald-600/15 border border-emerald-500/30 hover:bg-emerald-600/25 transition text-left group cursor-pointer active:scale-[0.98]"
-        >
-          <div className="p-2 sm:p-2.5 rounded-lg bg-emerald-600 text-white shadow-md shadow-emerald-600/30 group-hover:scale-105 transition shrink-0">
-            <ShoppingCart className="w-4 h-4 sm:w-5 sm:h-5" />
-          </div>
-          <div className="min-w-0">
-            <h4 className="text-xs font-bold text-white truncate">Venda Balcão</h4>
-            <p className="text-[10px] sm:text-[11px] text-slate-400 truncate">Caixa / PDV</p>
-          </div>
-        </button>
-
-        <button
-          onClick={onNewQuote}
-          className="flex items-center gap-2.5 sm:gap-3 p-2.5 sm:p-3.5 rounded-xl bg-purple-600/15 border border-purple-500/30 hover:bg-purple-600/25 transition text-left group cursor-pointer active:scale-[0.98]"
-        >
-          <div className="p-2 sm:p-2.5 rounded-lg bg-purple-600 text-white shadow-md shadow-purple-600/30 group-hover:scale-105 transition shrink-0">
-            <FileSpreadsheet className="w-4 h-4 sm:w-5 sm:h-5" />
-          </div>
-          <div className="min-w-0">
-            <h4 className="text-xs font-bold text-white truncate">Novo Orçamento</h4>
-            <p className="text-[10px] sm:text-[11px] text-slate-400 truncate">Cotação serviço</p>
-          </div>
-        </button>
-
-        {onNewExpense && canViewExpenses && (
-          <button
-            onClick={onNewExpense}
-            className="flex items-center gap-2.5 sm:gap-3 p-2.5 sm:p-3.5 rounded-xl bg-rose-600/15 border border-rose-500/30 hover:bg-rose-600/25 transition text-left group cursor-pointer active:scale-[0.98]"
-          >
-            <div className="p-2 sm:p-2.5 rounded-lg bg-rose-600 text-white shadow-md shadow-rose-600/30 group-hover:scale-105 transition shrink-0">
-              <TrendingDown className="w-4 h-4 sm:w-5 sm:h-5" />
-            </div>
-            <div className="min-w-0">
-              <h4 className="text-xs font-bold text-white truncate">Inserir Gasto</h4>
-              <p className="text-[10px] sm:text-[11px] text-slate-400 truncate">Saída financeira</p>
-            </div>
-          </button>
-        )}
-
-        <button
-          onClick={onQuickBackup}
-          className="flex items-center gap-2.5 sm:gap-3 p-2.5 sm:p-3.5 rounded-xl bg-slate-800/60 border border-slate-700/60 hover:bg-slate-800 transition text-left group cursor-pointer active:scale-[0.98] col-span-2 sm:col-span-1"
-        >
-          <div className="p-2 sm:p-2.5 rounded-lg bg-emerald-500 text-slate-950 font-bold shadow-md shadow-emerald-500/20 group-hover:scale-105 transition shrink-0">
-            <DatabaseBackup className="w-4 h-4 sm:w-5 sm:h-5" />
-          </div>
-          <div className="min-w-0">
-            <h4 className="text-xs font-bold text-white truncate">Backup Seguro</h4>
-            <p className="text-[10px] sm:text-[11px] text-emerald-400 truncate">Cópia diária</p>
-          </div>
-        </button>
-      </div>
-
-      {/* KPI Cards Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-          Visão Geral & Indicadores
-        </h3>
-        <div className="flex items-center gap-2 flex-wrap">
+      {/* B. Indicadores Principais */}
+      <section aria-label="Indicadores principais" className="space-y-3 min-w-0">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+            Indicadores Principais
+          </h3>
           {canViewReports && (
             <button
               type="button"
               onClick={() => onNavigate('relatorios')}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 transition shrink-0"
-              title="Abrir Relatório de Faturamento Geral (Vendas + Serviços) por vendedor"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-300 hover:text-white bg-slate-900 border border-slate-800 hover:border-slate-700 transition shrink-0 cursor-pointer"
+              title="Abrir Relatório de Faturamento Geral"
             >
-              <BarChart3 className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">Relatório Geral</span>
-            </button>
-          )}
-          {onToggleHideRevenue && (
-            <button
-              type="button"
-              onClick={onToggleHideRevenue}
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition shrink-0 ${
-                hideRevenue
-                  ? 'bg-amber-500/15 text-amber-300 border-amber-500/40 hover:bg-amber-500/25'
-                  : 'bg-slate-800/80 text-slate-400 border-slate-700/80 hover:text-white hover:bg-slate-800'
-              }`}
-              title={hideRevenue ? 'Exibir valores de faturamento' : 'Ocultar valores de faturamento'}
-            >
-              {hideRevenue ? <EyeOff className="w-3.5 h-3.5 text-amber-400 shrink-0" /> : <Eye className="w-3.5 h-3.5 shrink-0" />}
-              <span className="truncate">{hideRevenue ? 'Faturamento Oculto' : 'Ocultar Faturamento'}</span>
+              <BarChart3 className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+              <span>Relatório Geral</span>
             </button>
           )}
         </div>
-      </div>
 
-      {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        {/* Vendas Hoje */}
-        <div className="bg-slate-900 border border-slate-800 p-4 rounded-xl relative overflow-hidden">
-          <div className="flex justify-between items-start">
-            <div>
-              <p className="text-xs text-slate-400 font-medium">Vendas Hoje (Balcão)</p>
-              {canViewReports && typeof metrics.todaySalesTotal === 'number' ? (
-                <h3 className="text-2xl font-black text-white mt-1">
-                  {hideRevenue ? 'R$ •••••' : `R$ ${metrics.todaySalesTotal.toFixed(2)}`}
-                </h3>
-              ) : (
-                <h3 className="text-sm font-bold text-slate-500 mt-1.5 uppercase tracking-wider">
-                  Restrito
-                </h3>
-              )}
-              <p className="text-[11px] text-slate-500 mt-1">
-                {metrics.todaySalesCount} {metrics.todaySalesCount === 1 ? 'venda realizada' : 'vendas realizadas'}
-              </p>
-            </div>
-            <div className="p-2.5 rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-              <DollarSign className="w-5 h-5" />
-            </div>
-          </div>
+        <div className={`grid ${gridColsClass} gap-3`}>
+          {indicatorCards.map((card) => {
+            const inner = (
+              <div className="flex items-start justify-between gap-3 min-w-0">
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-medium text-slate-400 truncate">{card.title}</p>
+                  <h3 className={`${card.valueClassName} truncate`}>{card.value}</h3>
+                  <p className="text-[11px] text-slate-400 mt-1.5 truncate">{card.subtitle}</p>
+                </div>
+                <div className={`p-2 rounded-lg border shrink-0 ${card.iconContainerClass}`}>
+                  {card.icon}
+                </div>
+              </div>
+            );
+
+            if (card.onClick) {
+              return (
+                <button
+                  key={card.id}
+                  type="button"
+                  onClick={card.onClick}
+                  className="w-full text-left bg-slate-900 border border-slate-800 hover:border-slate-700 hover:bg-slate-900/90 p-4 rounded-xl transition cursor-pointer min-w-0"
+                >
+                  {inner}
+                </button>
+              );
+            }
+
+            return (
+              <div
+                key={card.id}
+                className="w-full bg-slate-900 border border-slate-800 p-4 rounded-xl min-w-0"
+              >
+                {inner}
+              </div>
+            );
+          })}
         </div>
+      </section>
 
-        {/* Faturamento do Mês */}
-        <div className="bg-slate-900 border border-slate-800 p-4 rounded-xl relative overflow-hidden">
-          <div className="flex justify-between items-start">
-            <div>
-              <p className="text-xs text-slate-400 font-medium">Faturamento do Mês</p>
-              {canViewReports && typeof metrics.monthRevenueTotal === 'number' ? (
-                <h3 className="text-2xl font-black text-white mt-1">
-                  {hideRevenue ? 'R$ •••••' : `R$ ${metrics.monthRevenueTotal.toFixed(2)}`}
-                </h3>
-              ) : (
-                <h3 className="text-sm font-bold text-slate-500 mt-1.5 uppercase tracking-wider">
-                  Restrito
-                </h3>
-              )}
-              <p className="text-[11px] text-blue-400 mt-1">
-                {canViewReports && typeof metrics.monthRevenueTotal === 'number'
-                  ? 'Vendas + Manutenções entregues'
-                  : 'Indicador financeiro protegido'}
-              </p>
-            </div>
-            <div className="p-2.5 rounded-lg bg-blue-500/10 text-blue-400 border border-blue-500/20">
-              <CheckCircle className="w-5 h-5" />
-            </div>
+      {/* C. Pendências e Atenção */}
+      <section aria-label="Pendências e atenção" className="space-y-3 min-w-0">
+        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+          Pendências e Atenção
+        </h3>
+
+        {pendingAlerts.length === 0 ? (
+          <div className="bg-slate-900 border border-slate-800 rounded-xl px-4 py-3 flex items-center gap-2.5 text-xs text-slate-400">
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>Tudo em dia no momento</span>
           </div>
-        </div>
-
-        {/* OS em Aberto */}
-        <div
-          onClick={() => onNavigate('os')}
-          className="bg-slate-900 border border-slate-800 hover:border-amber-500/40 p-4 rounded-xl relative overflow-hidden cursor-pointer transition"
-        >
-          <div className="flex justify-between items-start">
-            <div>
-              <p className="text-xs text-slate-400 font-medium">Aparelhos na Assistência</p>
-              <h3 className="text-2xl font-black text-amber-400 mt-1">
-                {metrics.openOSCount}
-              </h3>
-              <p className="text-[11px] text-slate-500 mt-1">
-                Em análise, bancada ou peças
-              </p>
-            </div>
-            <div className="p-2.5 rounded-lg bg-amber-500/10 text-amber-400 border border-amber-500/20">
-              <Wrench className="w-5 h-5" />
-            </div>
-          </div>
-        </div>
-
-        {/* Prontas para Retirada */}
-        <div
-          onClick={() => onNavigate('os')}
-          className="bg-slate-900 border border-slate-800 hover:border-emerald-500/40 p-4 rounded-xl relative overflow-hidden cursor-pointer transition"
-        >
-          <div className="flex justify-between items-start">
-            <div>
-              <p className="text-xs text-slate-400 font-medium">Prontos para Retirada</p>
-              <h3 className="text-2xl font-black text-emerald-400 mt-1">
-                {metrics.readyOSCount}
-              </h3>
-              <p className="text-[11px] text-emerald-500/80 mt-1">
-                Aguardando cliente vir buscar
-              </p>
-            </div>
-            <div className="p-2.5 rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-              <CheckCircle className="w-5 h-5" />
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Seção dedicada Contratos & Contas a Receber (separada do faturamento legado Vendas + OS) */}
-      {(metrics.contractsAccess?.canViewRealized || metrics.contractsAccess?.canViewReceivablesStatus) && (
-        <div className="space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-              Contratos & Contas a Receber
-            </h3>
-            {metrics.contractsAccess?.canViewReceivablesStatus && (
+        ) : (
+          <div className="bg-slate-900 border border-slate-800 rounded-xl divide-y divide-slate-800/80 overflow-hidden">
+            {pendingAlerts.map((alert) => (
               <button
+                key={alert.id}
                 type="button"
-                onClick={() => onNavigate('despesas')}
-                className="text-[11px] font-semibold text-cyan-400 hover:text-cyan-300 flex items-center gap-1 transition"
+                onClick={alert.onClick}
+                className="w-full px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-800/50 transition text-left cursor-pointer min-w-0"
               >
-                <span>Gerenciar Contas a Receber</span>
-                <ChevronRight className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
-            {metrics.contractsAccess?.canViewRealized && metrics.contractsRealizedMonthTotal != null && (
-              <div className="bg-slate-900 border border-cyan-500/30 p-4 rounded-xl relative overflow-hidden">
-                <div className="flex justify-between items-start gap-2">
-                  <div className="min-w-0">
-                    <p className="text-xs text-slate-400 font-medium">
-                      Contratos — Recebido no Mês (Realizado)
-                    </p>
-                    <h3
-                      className={`text-2xl font-black mt-1 ${
-                        metrics.contractsRealizedMonthTotal < 0 ? 'text-rose-400' : 'text-cyan-300'
-                      }`}
-                    >
-                      {formatCurrencyBrl(metrics.contractsRealizedMonthTotal, hideRevenue)}
-                    </h3>
-                    <p className="text-[11px] text-slate-400 mt-1">
-                      Hoje:{' '}
-                      <span className="font-semibold text-slate-200">
-                        {formatCurrencyBrl(metrics.contractsRealizedTodayTotal ?? 0, hideRevenue)}
-                      </span>
-                      {(metrics.contractsRealizedMonthReversalsTotal ?? 0) > 0 && !hideRevenue
-                        ? ` • Estornos: - R$ ${(metrics.contractsRealizedMonthReversalsTotal ?? 0).toFixed(2)}`
-                        : ''}
-                    </p>
-                    <p className="text-[10px] text-cyan-400/80 mt-0.5">
-                      Somente pagamentos confirmados (exclui em aberto)
-                    </p>
-                  </div>
-                  <div className="p-2.5 rounded-lg bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 shrink-0">
-                    <FileCheck2 className="w-5 h-5" />
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {metrics.contractsAccess?.canViewReceivablesStatus && metrics.contractsOpenTotal != null && (
-              <div
-                onClick={() => onNavigate('despesas')}
-                className="bg-slate-900 border border-slate-800 hover:border-blue-500/40 p-4 rounded-xl relative overflow-hidden cursor-pointer transition"
-              >
-                <div className="flex justify-between items-start gap-2">
-                  <div className="min-w-0">
-                    <p className="text-xs text-slate-400 font-medium">
-                      Cobranças em Aberto (Contratos)
-                    </p>
-                    <h3 className="text-2xl font-black text-white mt-1">
-                      {formatCurrencyBrl(metrics.contractsOpenTotal, hideRevenue)}
-                    </h3>
-                    <p className="text-[11px] text-slate-400 mt-1">
-                      {metrics.contractsOpenCount ?? 0} cobrança(s) com saldo pendente
-                    </p>
-                  </div>
-                  <div className="p-2.5 rounded-lg bg-blue-500/10 text-blue-400 border border-blue-500/20 shrink-0">
-                    <Clock className="w-5 h-5" />
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {metrics.contractsAccess?.canViewReceivablesStatus && metrics.contractsOverdueTotal != null && (
-              <div
-                onClick={() => onNavigate('despesas')}
-                className={`bg-slate-900 border p-4 rounded-xl relative overflow-hidden cursor-pointer transition ${
-                  (metrics.contractsOverdueCount ?? 0) > 0
-                    ? 'border-rose-500/40 hover:border-rose-500/70'
-                    : 'border-slate-800 hover:border-slate-700'
-                }`}
-              >
-                <div className="flex justify-between items-start gap-2">
-                  <div className="min-w-0">
-                    <p className="text-xs text-slate-400 font-medium">
-                      Cobranças Vencidas (Contratos)
-                    </p>
-                    <h3
-                      className={`text-2xl font-black mt-1 ${
-                        (metrics.contractsOverdueCount ?? 0) > 0 ? 'text-rose-400' : 'text-slate-300'
-                      }`}
-                    >
-                      {formatCurrencyBrl(metrics.contractsOverdueTotal, hideRevenue)}
-                    </h3>
-                    <p className="text-[11px] text-slate-400 mt-1">
-                      {metrics.contractsOverdueCount ?? 0}{' '}
-                      {(metrics.contractsOverdueCount ?? 0) === 1
-                        ? 'cobrança vencida em aberto'
-                        : 'cobranças vencidas em aberto'}
-                    </p>
-                  </div>
-                  <div
-                    className={`p-2.5 rounded-lg border shrink-0 ${
-                      (metrics.contractsOverdueCount ?? 0) > 0
-                        ? 'bg-rose-500/10 text-rose-400 border-rose-500/20'
-                        : 'bg-slate-800 text-slate-400 border-slate-700'
-                    }`}
-                  >
-                    <AlertTriangle className="w-5 h-5" />
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Alerta de Estoque Baixo se houver */}
-      {lowStockProducts.length > 0 && (
-        <div className="bg-rose-950/40 border border-rose-800/60 rounded-xl p-4 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="p-2 bg-rose-600/20 text-rose-400 rounded-lg">
-              <AlertTriangle className="w-5 h-5" />
-            </div>
-            <div>
-              <h4 className="text-xs font-bold text-rose-200">
-                Atenção: {lowStockProducts.length} itens com estoque crítico ou esgotando!
-              </h4>
-              <p className="text-[11px] text-rose-300/80">
-                {lowStockProducts.map(p => `${p.name} (${p.stock} em estoque)`).slice(0, 3).join(', ')}...
-              </p>
-            </div>
-          </div>
-          <button
-            onClick={() => onNavigate('produtos')}
-            className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-medium transition shrink-0"
-          >
-            Ver Estoque
-          </button>
-        </div>
-      )}
-
-      {/* Two columns: Recent OS & Recent Sales */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Recent Work Orders */}
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 flex flex-col">
-          <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center gap-2">
-              <Wrench className="w-4 h-4 text-blue-400" />
-              <h3 className="text-sm font-bold text-white">Ordens de Serviço Recentes</h3>
-            </div>
-            <button
-              onClick={() => onNavigate('os')}
-              className="text-xs text-blue-400 hover:text-blue-300 font-medium flex items-center gap-1"
-            >
-              <span>Ver todas</span>
-              <ChevronRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          <div className="space-y-2 flex-1">
-            {sortedRecentWorkOrders.map((os) => (
-              <div
-                key={os.id}
-                className={`p-2.5 sm:p-3 rounded-lg border flex items-center justify-between gap-2 transition ${
-                  os.status === 'sem_reparo' || os.status === 'descarte' || os.status === 'entregue' || os.status === 'cancelada'
-                    ? 'bg-slate-950/95 border-zinc-800 brightness-[0.55] opacity-75 hover:brightness-75'
-                    : 'bg-slate-950/60 border-slate-800 hover:border-slate-700'
-                }`}
-              >
-                <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
-                  <div className="w-8 h-8 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-center shrink-0">
-                    {getEquipmentIcon(os.equipmentType)}
-                  </div>
+                <div className="flex items-center gap-3 min-w-0 flex-1">
+                  <span className={`p-1.5 rounded-lg shrink-0 ${alert.iconClassName}`}>
+                    {alert.icon}
+                  </span>
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-                      <span
-                        className="font-bold app-os-number shrink-0"
-                        style={{
-                          fontSize: 'var(--app-os-number-size, 14px)',
-                          color: 'var(--app-os-number-color, #38bdf8)'
-                        }}
-                      >
-                        OS #{os.number}
-                      </span>
-                      <span className="text-[10px] sm:text-[11px] text-slate-400 font-medium truncate">
-                        {os.brand} {os.model}
-                      </span>
-                    </div>
-                    <p className="text-[10px] sm:text-[11px] text-slate-400 mt-0.5 truncate">
-                      <span
-                        className="font-semibold app-customer-name"
-                        style={{
-                          fontSize: 'var(--app-customer-name-size, 13px)',
-                          color: 'var(--app-customer-name-color, #e2e8f0)'
-                        }}
-                      >
-                        {os.customerName}
-                      </span>
-                      {' '}&bull; {hideRevenue ? '•••••' : `R$ ${Number(os.total).toFixed(2)}`}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-                  <div className="flex flex-col items-end">
-                    {getStatusBadge(os.status)}
-                    {os.status === 'entregue' && os.deliveredDate && (
-                      <span className="text-[9px] sm:text-[10px] text-emerald-400 font-semibold mt-1 hidden sm:block">
-                        📅 {formatIsoDateBr(os.deliveredDate)}
-                      </span>
+                    <p className="text-xs font-semibold text-white leading-snug break-words">{alert.message}</p>
+                    {alert.detail && (
+                      <p className="text-[11px] text-slate-400 leading-snug break-words mt-0.5">{alert.detail}</p>
                     )}
                   </div>
-                  <button
-                    onClick={() => onPrintOS(os)}
-                    className="p-1.5 sm:p-2 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition cursor-pointer"
-                    title="Imprimir OS"
-                  >
-                    <Printer className="app-action-icon w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                  </button>
                 </div>
-              </div>
+                <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-300 shrink-0">
+                  <span className="hidden xs:inline sm:inline">{alert.actionLabel}</span>
+                  <ChevronRight className="w-4 h-4 text-slate-400" />
+                </span>
+              </button>
             ))}
           </div>
-        </div>
+        )}
+      </section>
 
-        {/* Recent Sales */}
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 flex flex-col">
-          <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center gap-2">
-              <ShoppingCart className="w-4 h-4 text-emerald-400" />
-              <h3 className="text-sm font-bold text-white">Últimas Vendas no Caixa</h3>
-            </div>
-            <button
-              onClick={() => onNavigate('pdv')}
-              className="text-xs text-emerald-400 hover:text-emerald-300 font-medium flex items-center gap-1"
-            >
-              <span>Abrir Caixa</span>
-              <ChevronRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          <div className="space-y-2 flex-1">
-            {recentSales.map((sale) => (
-              <div
-                key={sale.id}
-                className="p-2.5 sm:p-3 rounded-lg bg-slate-950/60 border border-slate-800 hover:border-slate-700 flex items-center justify-between gap-2 transition"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-                    <span className="font-bold text-xs text-white shrink-0">Venda #{sale.number}</span>
-                    <span className="text-[9px] sm:text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 shrink-0">
-                      {sale.paymentMethod}
-                    </span>
-                  </div>
-                  <p className="text-[10px] sm:text-[11px] text-slate-400 mt-0.5 truncate">
-                    {sale.items.length} {sale.items.length === 1 ? 'item' : 'itens'} &bull; {sale.customerName || 'Balcão'}
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-                  <span className="font-bold text-xs text-emerald-400">
-                    {hideRevenue ? '•••••' : `R$ ${Number(sale.total).toFixed(2)}`}
-                  </span>
-                  <button
-                    onClick={() => onPrintSale(sale)}
-                    className="p-1.5 sm:p-2 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition cursor-pointer"
-                    title="Imprimir Cupom"
-                  >
-                    <Printer className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
+      {/* Drawer Lateral de Detalhamento Sob Demanda */}
+      <DashboardDetailDrawer
+        activeDrawer={activeDrawer}
+        onClose={() => setActiveDrawer(null)}
+        metrics={metrics}
+        workOrders={canViewWorkOrders ? workOrders : []}
+        recentWorkOrders={canViewWorkOrders ? recentWorkOrders : []}
+        sales={canViewPos || canViewReports ? sales : []}
+        recentSales={canViewPos || canViewReports ? recentSales : []}
+        products={canViewInventory ? products : []}
+        lowStockProducts={canViewInventory ? lowStockProducts : []}
+        contractEvents={canViewContractsRealized ? contractEvents : []}
+        onFetchReceivables={canViewExpenses && canViewReceivablesStatus ? onFetchReceivables : undefined}
+        onNavigate={onNavigate}
+        onPrintOS={canViewWorkOrders ? onPrintOS : undefined}
+        onPrintSale={canViewPos || canViewReports ? onPrintSale : undefined}
+        canViewWorkOrders={canViewWorkOrders}
+        canViewPos={canViewPos}
+        canViewInventory={canViewInventory}
+        canViewExpenses={canViewExpenses}
+        canViewReports={canViewReports}
+        hideRevenue={hideRevenue}
+        storeSettings={storeSettings}
+      />
     </div>
   );
 };

@@ -59,6 +59,11 @@ interface InventoryViewProps {
   onDeleteProduct: (id: string, adminPassword?: string) => Promise<void>;
   onSaveService: (service: Partial<ServiceItem>) => Promise<ServiceItem | void>;
   onDeleteService: (id: string, adminPassword?: string) => Promise<void>;
+  dashboardNavigationTarget?: {
+    token: number;
+    statusFilter?: ProductStatusFilter;
+    sortBy?: StockSortOption;
+  } | null;
 }
 
 function generateInventoryRequestId(prefix: string): string {
@@ -101,7 +106,8 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   onCreateStockMovement,
   onDeleteProduct,
   onSaveService,
-  onDeleteService
+  onDeleteService,
+  dashboardNavigationTarget = null
 }) => {
   const { requestConfirmation: requestAdminConfirmation, modalProps: adminModalProps } = useAdminPasswordModal();
 
@@ -170,6 +176,18 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   const [servIssRate, setServIssRate] = useState<number>(3.5);
   const [servIssRetention, setServIssRetention] = useState<boolean>(false);
   const [servMunicipalTaxCode, setServMunicipalTaxCode] = useState<string>('');
+
+  useEffect(() => {
+    if (!dashboardNavigationTarget || !dashboardNavigationTarget.token) return;
+    setActiveTab('produtos');
+    setConditionFilter('todos');
+    if (dashboardNavigationTarget.statusFilter) {
+      setStatusFilter(dashboardNavigationTarget.statusFilter);
+    }
+    if (dashboardNavigationTarget.sortBy) {
+      setSortBy(dashboardNavigationTarget.sortBy);
+    }
+  }, [dashboardNavigationTarget]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {

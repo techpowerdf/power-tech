@@ -512,8 +512,8 @@ async function main() {
       onPrintSale: () => {},
     })
   );
-  assert.strictEqual(dashHtmlHide.includes('R$ •••••'), true, 'Dashboard mantém ocultação de faturamento global');
-  assert.strictEqual(dashHtmlHide.includes('980.00'), false);
+  assert.strictEqual(dashHtmlHide.includes('R$ ••••'), true, 'Dashboard mantém ocultação de faturamento global');
+  assert.strictEqual(dashHtmlHide.includes('980.00') || dashHtmlHide.includes('980,00'), false);
 
   // 6, 7 & 8. Backend isolado: edição de OS preserva custo real (nunca vira 0), item avulso no catálogo & PDV/cancelamento/estoque intactos
   const passwordHash = authService.hashPassword('senha1234');
