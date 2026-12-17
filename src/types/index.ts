@@ -21,7 +21,7 @@ export interface WorkOrderItem {
   unitPrice: number;
   costPrice?: number;
   total: number;
-  warrantyDays?: number;
+  warrantyDays?: number | null;
   productId?: string;
   serviceId?: string;
   isCustom?: boolean;
@@ -78,7 +78,7 @@ export interface WorkOrder {
   servicesTotal: number;
   discount: number;
   total: number;
-  warrantyDays: number;
+  warrantyDays?: number | null;
   entryDate: string;
   estimatedDeliveryDate?: string;
   completionDate?: string;
@@ -98,6 +98,7 @@ export interface WorkOrder {
   createdPayloadHash?: string;
   appliedClientRequests?: WorkOrderAppliedClientRequest[];
   originQuoteId?: string;
+  originQuoteNumber?: number;
   clientRequestId?: string;
 }
 
@@ -412,6 +413,8 @@ export interface Sale {
   id: string;
   number: number;
   receiptToken?: string;
+  originQuoteId?: string;
+  originQuoteNumber?: number;
   customerId?: string;
   customerName?: string;
   customerCpf?: string;
@@ -429,6 +432,7 @@ export interface Sale {
   installments?: number;
   receivedAmount?: number;
   changeAmount?: number;
+  paymentStatus?: 'pago' | 'pendente';
   createdAt: string;
   updatedAt?: string;
   status?: 'concluida' | 'cancelada';
@@ -451,6 +455,7 @@ export interface Quote {
   customerId: string;
   customerName: string;
   customerPhone: string;
+  customerDocument?: string;
   equipmentDesc: string;
   reportedIssue?: string;
   items: WorkOrderItem[];
@@ -462,7 +467,9 @@ export interface Quote {
   status: 'pendente' | 'aprovado' | 'rejeitado' | 'convertido_os' | 'convertido_venda';
   notes?: string;
   createdAt: string;
+  updatedAt?: string;
   convertedWorkOrderId?: string;
+  convertedSaleId?: string;
   convertedAt?: string;
   convertedClientRequestId?: string;
   convertedPayloadHash?: string;
@@ -764,7 +771,7 @@ export interface CompanyEquipmentMaintenance {
   servicesTotal: number;
   discount: number;
   total: number;
-  warrantyDays: number;
+  warrantyDays?: number | null;
   entryDate: string;
   completionDate?: string;
   deliveredDate?: string;

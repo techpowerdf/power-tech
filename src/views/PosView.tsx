@@ -45,7 +45,7 @@ import {
   Users,
   Star
 } from 'lucide-react';
-import { Product, Customer, Sale, SaleItem, StoreSettings, WorkOrder, Seller, ServiceItem } from '../types';
+import { Product, Customer, Sale, SaleItem, StoreSettings, WorkOrder, Seller, ServiceItem, Quote } from '../types';
 import { openWhatsAppWithText, formatSaleReceiptWhatsAppMessage, sendSaleReceiptViaWhatsApp } from '../services/whatsapp';
 import { lookupCNPJ, formatCNPJ, cleanDigits } from '../services/cnpj';
 import { SendWhatsAppModal } from '../components/SendWhatsAppModal';
@@ -101,6 +101,8 @@ interface PosViewProps {
     tab?: 'pdv' | 'historico';
   } | null;
   onOpenGeneralReport?: () => void;
+  quotes?: Quote[];
+  onOpenOriginQuote?: (quoteId: string) => void;
   hideRevenue?: boolean;
   onToggleHideRevenue?: () => void;
 }
@@ -128,9 +130,17 @@ export const PosView: React.FC<PosViewProps> = ({
   onClearInitialCustomer,
   dashboardNavigationTarget = null,
   onOpenGeneralReport,
+  quotes = [],
+  onOpenOriginQuote,
   hideRevenue = false,
   onToggleHideRevenue
 }) => {
+  const resolveSaleOriginQuoteNumber = (sale: Sale): number | string | null => {
+    if (!sale.originQuoteId) return null;
+    if (sale.originQuoteNumber) return sale.originQuoteNumber;
+    const found = quotes.find((q) => q && q.id === sale.originQuoteId);
+    return found?.number || null;
+  };
   // Aba ativa: 'pdv' (frente de caixa), 'historico' (vendas do dia), 'relatorio' (faturamento)
   const [activeTab, setActiveTab] = useState<'pdv' | 'historico' | 'relatorio'>('pdv');
   useEffect(() => {
@@ -2059,6 +2069,23 @@ export const PosView: React.FC<PosViewProps> = ({
                                   NF-e Pendente
                                 </span>
                               )}
+                              {sale.originQuoteId && (
+                                onOpenOriginQuote ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => onOpenOriginQuote(sale.originQuoteId!)}
+                                    className="px-1.5 py-0.5 rounded text-[9px] font-extrabold bg-purple-500/20 text-purple-300 border border-purple-500/30 hover:bg-purple-500/30 inline-flex items-center gap-1 transition"
+                                    title="Abrir orçamento de origem"
+                                  >
+                                    <FileText className="w-2.5 h-2.5" />
+                                    <span>Orç. #{resolveSaleOriginQuoteNumber(sale) || 'Origem'}</span>
+                                  </button>
+                                ) : (
+                                  <span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold bg-purple-500/20 text-purple-300 border border-purple-500/30 inline-flex items-center gap-1">
+                                    <span>Orç. #{resolveSaleOriginQuoteNumber(sale) || 'Origem'}</span>
+                                  </span>
+                                )
+                              )}
                             </div>
                           </td>
                           <td className="p-3 font-semibold text-white">
@@ -2136,6 +2163,11 @@ export const PosView: React.FC<PosViewProps> = ({
                           <td className="p-3">
                             <div className="flex flex-col gap-1 items-start">
                               {getPaymentBadge(sale.paymentMethod, sale.installments)}
+                              {!isCancelled && sale.paymentStatus === 'pendente' && (
+                                <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                                  Pgto Pendente
+                                </span>
+                              )}
                               {isCancelled && (
                                 <span className="text-[10px] text-rose-400 font-bold uppercase tracking-wider">
                                   Estornada

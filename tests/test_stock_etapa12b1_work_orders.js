@@ -289,7 +289,7 @@ async function main() {
         customerPhone: '61999990001',
         equipmentDesc: 'NOTEBOOK LENOVO',
         reportedIssue: 'UPGRADE SSD',
-        status: 'pendente',
+        status: 'aprovado',
         items: [
           {
             id: 'qit-1',
@@ -321,7 +321,7 @@ async function main() {
         customerName: 'CLIENTE BASE TESTE',
         equipmentDesc: 'PC GAMER',
         reportedIssue: 'SEM ESTOQUE',
-        status: 'pendente',
+        status: 'aprovado',
         items: [
           {
             id: 'qit-3',
@@ -783,7 +783,7 @@ async function main() {
       assert.strictEqual(convFail.status, 409);
       assert.strictEqual(convFail.json.code, 'INSUFFICIENT_STOCK');
       const quotesAfterFail = (await apiRequest(port, 'GET', '/api/quotes', { token: adminToken })).json;
-      assert.strictEqual(quotesAfterFail.find((q) => q.id === 'quote-fail-stock').status, 'pendente');
+      assert.strictEqual(quotesAfterFail.find((q) => q.id === 'quote-fail-stock').status, 'aprovado');
 
       // Orçamento 301 com 2 RAMs -> 201, RAM 5 -> 3
       const convOk = await apiRequest(port, 'POST', '/api/quotes/quote-ok-1/convert-to-os', {

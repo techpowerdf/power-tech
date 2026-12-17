@@ -1,38 +1,32 @@
 import React from 'react';
-import { Package, Plus, History, Cpu, Eye, EyeOff } from 'lucide-react';
-
-export type InventoryMainTab = 'produtos' | 'servicos';
+import { Package, Plus, History, Cpu, Eye, EyeOff, ArrowUpRight } from 'lucide-react';
 
 interface InventoryHeaderProps {
-  activeTab: InventoryMainTab;
-  onSelectTab: (tab: InventoryMainTab) => void;
   totalProducts: number;
   lowStockAttentionCount: number;
-  totalServices: number;
+  totalServices?: number;
   canManageInventory: boolean;
-  canManageServices: boolean;
+  canAccessServices?: boolean;
   canViewFinancial: boolean;
   hideRevenue: boolean;
   onToggleHideRevenue?: () => void;
   onOpenGeneralHistory: () => void;
   onOpenCreateProduct: () => void;
-  onOpenCreateService: () => void;
+  onOpenServicesModule?: () => void;
 }
 
 export const InventoryHeader: React.FC<InventoryHeaderProps> = ({
-  activeTab,
-  onSelectTab,
   totalProducts,
   lowStockAttentionCount,
   totalServices,
   canManageInventory,
-  canManageServices,
+  canAccessServices = false,
   canViewFinancial,
   hideRevenue,
   onToggleHideRevenue,
   onOpenGeneralHistory,
   onOpenCreateProduct,
-  onOpenCreateService
+  onOpenServicesModule
 }) => {
   return (
     <div className="space-y-4">
@@ -74,126 +68,101 @@ export const InventoryHeader: React.FC<InventoryHeaderProps> = ({
             </button>
           )}
 
-          {activeTab === 'produtos' ? (
-            <>
-              {canManageInventory && (
-                <button
-                  type="button"
-                  onClick={onOpenGeneralHistory}
-                  className="h-10 px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
-                >
-                  <History className="w-4 h-4 text-blue-400" />
-                  <span>Histórico Geral</span>
-                </button>
-              )}
-
-              {canManageInventory && (
-                <button
-                  type="button"
-                  onClick={onOpenCreateProduct}
-                  className="flex-1 sm:flex-initial h-10 px-4 bg-blue-600 hover:bg-blue-500 active:scale-[0.98] text-white font-bold text-xs rounded-xl shadow-lg shadow-blue-600/30 flex items-center justify-center gap-2 whitespace-nowrap shrink-0 transition-all"
-                  style={{
-                    fontSize: 'var(--app-tab-font-size, 12px)',
-                    backgroundColor: 'var(--app-primary-color, #2563eb)'
-                  }}
-                >
-                  <Plus
-                    style={{
-                      width: 'var(--app-icon-size, 16px)',
-                      height: 'var(--app-icon-size, 16px)'
-                    }}
-                  />
-                  <span>Novo Produto</span>
-                </button>
-              )}
-            </>
-          ) : canManageServices ? (
+          {canManageInventory && (
             <button
               type="button"
-              onClick={onOpenCreateService}
-              className="flex-1 sm:flex-initial h-10 px-4 bg-purple-600 hover:bg-purple-500 active:scale-[0.98] text-white font-bold text-xs rounded-xl shadow-lg shadow-purple-600/30 flex items-center justify-center gap-2 whitespace-nowrap shrink-0 transition-all"
+              onClick={onOpenGeneralHistory}
+              className="h-10 px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
             >
-              <Plus className="w-4 h-4" />
-              <span>Cadastrar Serviço (NFS-e)</span>
+              <History className="w-4 h-4 text-blue-400" />
+              <span>Histórico Geral</span>
             </button>
-          ) : (
-            <span className="text-[11px] font-semibold px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-400">
-              Visualização (Sem permissão para alterar serviços)
-            </span>
+          )}
+
+          {canManageInventory && (
+            <button
+              type="button"
+              onClick={onOpenCreateProduct}
+              className="flex-1 sm:flex-initial h-10 px-4 bg-blue-600 hover:bg-blue-500 active:scale-[0.98] text-white font-bold text-xs rounded-xl shadow-lg shadow-blue-600/30 flex items-center justify-center gap-2 whitespace-nowrap shrink-0 transition-all"
+              style={{
+                fontSize: 'var(--app-tab-font-size, 12px)',
+                backgroundColor: 'var(--app-primary-color, #2563eb)'
+              }}
+            >
+              <Plus
+                style={{
+                  width: 'var(--app-icon-size, 16px)',
+                  height: 'var(--app-icon-size, 16px)'
+                }}
+              />
+              <span>Novo Produto</span>
+            </button>
           )}
         </div>
       </div>
 
-      {/* Navegação Interna entre Catálogos */}
-      <div className="flex items-center gap-1 sm:gap-1.5 border-b border-slate-800 overflow-x-auto sm:overflow-visible whitespace-nowrap pb-1">
-        <button
-          type="button"
-          onClick={() => onSelectTab('produtos')}
-          className={`flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-2 sm:py-2.5 rounded-t-lg font-bold border-b-2 transition-all shrink-0 ${
-            activeTab === 'produtos'
-              ? 'border-blue-500 shadow-sm'
-              : 'border-transparent text-slate-400 hover:text-white hover:bg-slate-500/10'
-          }`}
-          style={{
-            fontSize: 'var(--app-tab-font-size, 12px)',
-            backgroundColor:
-              activeTab === 'produtos' ? 'var(--app-tab-active-color, #2563eb)' : undefined,
-            color:
-              activeTab === 'produtos' ? 'var(--app-tab-active-text, #ffffff)' : undefined
-          }}
-        >
-          <Package
-            className="shrink-0"
+      {/* Navegação de Catálogo + Atalho Oficial para Mão de Obra */}
+      <div className="flex items-center justify-between gap-2 border-b border-slate-800 overflow-x-auto sm:overflow-visible whitespace-nowrap pb-1">
+        <div className="flex items-center gap-1 sm:gap-1.5">
+          <div
+            className="flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-2 sm:py-2.5 rounded-t-lg font-bold border-b-2 border-blue-500 shadow-sm shrink-0"
             style={{
-              width: 'var(--app-icon-size, 16px)',
-              height: 'var(--app-icon-size, 16px)'
-            }}
-          />
-          <span>Peças & Produtos</span>
-          <span
-            className="px-1.5 py-0.5 rounded-full font-black"
-            style={{
-              fontSize: 'calc(var(--app-tab-font-size, 12px) - 2px)',
-              backgroundColor:
-                activeTab === 'produtos' ? 'rgba(0,0,0,0.25)' : 'rgba(30,41,59,0.8)',
-              color: activeTab === 'produtos' ? '#ffffff' : '#94a3b8'
+              fontSize: 'var(--app-tab-font-size, 12px)',
+              backgroundColor: 'var(--app-tab-active-color, #2563eb)',
+              color: 'var(--app-tab-active-text, #ffffff)'
             }}
           >
-            {totalProducts}
-          </span>
-          {lowStockAttentionCount > 0 && (
-            <span className="hidden sm:inline-block text-[10px] px-1.5 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/30 font-bold">
-              {lowStockAttentionCount} atenção
+            <Package
+              className="shrink-0"
+              style={{
+                width: 'var(--app-icon-size, 16px)',
+                height: 'var(--app-icon-size, 16px)'
+              }}
+            />
+            <span>Peças & Produtos</span>
+            <span
+              className="px-1.5 py-0.5 rounded-full font-black"
+              style={{
+                fontSize: 'calc(var(--app-tab-font-size, 12px) - 2px)',
+                backgroundColor: 'rgba(0,0,0,0.25)',
+                color: '#ffffff'
+              }}
+            >
+              {totalProducts}
             </span>
-          )}
-        </button>
+            {lowStockAttentionCount > 0 && (
+              <span className="hidden sm:inline-block text-[10px] px-1.5 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/30 font-bold">
+                {lowStockAttentionCount} atenção
+              </span>
+            )}
+          </div>
 
-        <button
-          type="button"
-          onClick={() => onSelectTab('servicos')}
-          className={`flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-2 sm:py-2.5 rounded-t-lg font-bold border-b-2 transition-all shrink-0 ${
-            activeTab === 'servicos'
-              ? 'border-purple-500 bg-purple-600 text-white shadow-sm'
-              : 'border-transparent text-slate-400 hover:text-white hover:bg-slate-500/10'
-          }`}
-          style={{
-            fontSize: 'var(--app-tab-font-size, 12px)'
-          }}
-        >
-          <Cpu className="w-4 h-4 shrink-0" />
-          <span className="sm:hidden">Serviços (NFS-e)</span>
-          <span className="hidden sm:inline">Serviços & Mão de Obra (NFS-e)</span>
-          <span
-            className={`px-1.5 py-0.5 rounded-full text-[10px] font-black ${
-              activeTab === 'servicos' ? 'bg-black/25 text-white' : 'bg-slate-800 text-slate-400'
-            }`}
-          >
-            {totalServices}
-          </span>
-          <span className="hidden sm:inline-block text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold">
-            Fiscal NFS-e
-          </span>
-        </button>
+          {canAccessServices && onOpenServicesModule && (
+            <button
+              type="button"
+              onClick={onOpenServicesModule}
+              title="O gerenciamento de serviços foi centralizado no módulo oficial Mão de Obra"
+              className="flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-2 sm:py-2.5 rounded-t-lg font-bold border-b-2 border-transparent text-slate-300 hover:text-white hover:bg-blue-600/15 hover:border-blue-500/40 transition-all shrink-0"
+              style={{
+                fontSize: 'var(--app-tab-font-size, 12px)'
+              }}
+            >
+              <Cpu className="w-4 h-4 text-blue-400 shrink-0" />
+              <span className="sm:hidden">Mão de Obra</span>
+              <span className="hidden sm:inline">Mão de Obra (Módulo Oficial)</span>
+              {typeof totalServices === 'number' && (
+                <span className="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-slate-800 text-slate-300">
+                  {totalServices}
+                </span>
+              )}
+              <span className="hidden md:inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded-full bg-blue-500/15 text-blue-300 border border-blue-500/30 font-bold">
+                Centralizado
+                <ArrowUpRight className="w-3 h-3" />
+              </span>
+              <ArrowUpRight className="w-3.5 h-3.5 text-blue-400 md:hidden shrink-0" />
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

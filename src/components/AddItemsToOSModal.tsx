@@ -15,7 +15,32 @@ import {
 import { WorkOrder, Product, ServiceItem } from '../types';
 import { api, generateClientRequestId, formatStockApiError } from '../services/api';
 import { WarrantySelect } from './WarrantySelect';
-import { computeAggregateWarrantyDays, formatWarrantyLabel, formatWarrantyShort } from '../utils/warrantyHelpers';
+import {
+  formatWarrantyLabelOptional,
+  formatWarrantyShortOptional,
+  resolveWorkOrderEffectiveWarrantySummary,
+  EffectiveWorkOrderWarrantySummary
+} from '../utils/warrantyHelpers';
+
+export function computeAddItemsOSWarrantyPreview(
+  workOrder: Pick<WorkOrder, 'warrantyDays' | 'items'> | null | undefined,
+  pendingItems: Array<Pick<PendingItem, 'warrantyDays' | 'productId' | 'serviceId' | 'type' | 'description'>> = [],
+  products: Product[] = [],
+  services: ServiceItem[] = []
+): EffectiveWorkOrderWarrantySummary {
+  const existingItems = Array.isArray(workOrder?.items) ? workOrder.items : [];
+  const combinedItems = [...existingItems, ...pendingItems];
+  const explicitOsWarranty =
+    workOrder?.warrantyDays !== undefined && workOrder?.warrantyDays !== null
+      ? workOrder.warrantyDays
+      : null;
+
+  return resolveWorkOrderEffectiveWarrantySummary(
+    { warrantyDays: explicitOsWarranty, items: combinedItems as any },
+    products,
+    services
+  );
+}
 
 interface AddItemsToOSModalProps {
   workOrder: WorkOrder | null;
@@ -100,7 +125,7 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
   const [customServiceQty, setCustomServiceQty] = useState<number>(1);
   const [customServicePrice, setCustomServicePrice] = useState<number | string>('');
   const [customServiceCostPrice, setCustomServiceCostPrice] = useState<number | string>('');
-  const [customServiceWarrantyDays, setCustomServiceWarrantyDays] = useState<number>(90);
+  const [customServiceWarrantyDays, setCustomServiceWarrantyDays] = useState<number | undefined>(undefined);
   const [saveCustomServiceToSystem, setSaveCustomServiceToSystem] = useState<boolean>(false);
 
   // Campos para Peça/Produto do Estoque
@@ -113,7 +138,7 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
   const [customProductQty, setCustomProductQty] = useState<number>(1);
   const [customProductPrice, setCustomProductPrice] = useState<number | string>('');
   const [customProductCostPrice, setCustomProductCostPrice] = useState<number | string>('');
-  const [customProductWarrantyDays, setCustomProductWarrantyDays] = useState<number>(90);
+  const [customProductWarrantyDays, setCustomProductWarrantyDays] = useState<number | undefined>(undefined);
   const [customProductInitialStock, setCustomProductInitialStock] = useState<number>(0);
   const [saveCustomProductToSystem, setSaveCustomProductToSystem] = useState<boolean>(false);
 
@@ -147,12 +172,12 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
       setCustomServiceDesc('');
       setCustomServicePrice('');
       setCustomServiceCostPrice('');
-      setCustomServiceWarrantyDays(90);
+      setCustomServiceWarrantyDays(undefined);
       setSaveCustomServiceToSystem(false);
       setCustomProductDesc('');
       setCustomProductPrice('');
       setCustomProductCostPrice('');
-      setCustomProductWarrantyDays(90);
+      setCustomProductWarrantyDays(undefined);
       setCustomProductInitialStock(0);
       setSaveCustomProductToSystem(false);
       setPaymentMethod(workOrder?.paymentMethod || 'A COMBINAR');
@@ -208,6 +233,10 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
     const rawPrice = String(servicePrice).trim();
     const parsedPrice = rawPrice ? parseFloat(rawPrice.replace(',', '.')) : serv.price;
     const unitPrice = isNaN(parsedPrice) || parsedPrice < 0 ? Number(serv.price || 0) : parsedPrice;
+    const hasServiceWarranty =
+      serv.defaultWarrantyDays !== undefined &&
+      serv.defaultWarrantyDays !== null &&
+      !Number.isNaN(Number(serv.defaultWarrantyDays));
     const newItem: PendingItem = {
       id: `new-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
       type: 'servico',
@@ -215,7 +244,7 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
       quantity: qty,
       unitPrice,
       ...(canViewReports && !hideRevenue && serv.costPrice !== undefined ? { costPrice: Number(serv.costPrice || 0) } : {}),
-      warrantyDays: serv.defaultWarrantyDays !== undefined ? Number(serv.defaultWarrantyDays) : 90,
+      ...(hasServiceWarranty ? { warrantyDays: Math.max(0, Math.round(Number(serv.defaultWarrantyDays))) } : {}),
       total: qty * unitPrice,
       serviceId: serv.id,
       isCustom: false
@@ -258,7 +287,7 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
           costPrice,
           price: unitPrice,
           estimatedHours: 1,
-          defaultWarrantyDays: Number(customServiceWarrantyDays),
+          ...(customServiceWarrantyDays !== undefined ? { defaultWarrantyDays: Number(customServiceWarrantyDays) } : {}),
           description: customServiceDesc.trim().toUpperCase()
         });
         if (!res?.id) {
@@ -283,7 +312,7 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
       quantity: qty,
       unitPrice,
       ...(customCostValue !== undefined ? { costPrice: customCostValue } : {}),
-      warrantyDays: Number(customServiceWarrantyDays),
+      ...(customServiceWarrantyDays !== undefined ? { warrantyDays: Number(customServiceWarrantyDays) } : {}),
       total: qty * unitPrice,
       ...(linkedServiceId ? { serviceId: linkedServiceId, isCustom: false } : { isCustom: true })
     };
@@ -293,7 +322,7 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
     setCustomServicePrice('');
     setCustomServiceCostPrice('');
     setCustomServiceQty(1);
-    setCustomServiceWarrantyDays(90);
+    setCustomServiceWarrantyDays(undefined);
     setSaveCustomServiceToSystem(false);
     setErrorMsg(null);
   };
@@ -330,6 +359,10 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
     const rawPrice = String(productPrice).trim();
     const parsedPrice = rawPrice ? parseFloat(rawPrice.replace(',', '.')) : prod.sellingPrice;
     const unitPrice = isNaN(parsedPrice) || parsedPrice < 0 ? Number(prod.sellingPrice || 0) : parsedPrice;
+    const hasProductWarranty =
+      prod.warrantyDays !== undefined &&
+      prod.warrantyDays !== null &&
+      !Number.isNaN(Number(prod.warrantyDays));
     const newItem: PendingItem = {
       id: `new-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
       type: 'peca',
@@ -337,7 +370,7 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
       quantity: qty,
       unitPrice,
       ...(canViewReports && !hideRevenue && prod.costPrice !== undefined ? { costPrice: Number(prod.costPrice || 0) } : {}),
-      warrantyDays: prod.warrantyDays !== undefined ? Number(prod.warrantyDays) : 90,
+      ...(hasProductWarranty ? { warrantyDays: Math.max(0, Math.round(Number(prod.warrantyDays))) } : {}),
       total: qty * unitPrice,
       productId: prod.id,
       isCustom: false
@@ -390,7 +423,7 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
           stock: initialStock,
           minStock: 1,
           unit: 'UN',
-          warrantyDays: Number(customProductWarrantyDays),
+          ...(customProductWarrantyDays !== undefined ? { warrantyDays: Number(customProductWarrantyDays) } : {}),
           isActive: true,
           clientRequestId: generateClientRequestId('prod-quick')
         });
@@ -416,7 +449,7 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
       quantity: qty,
       unitPrice,
       ...(customCostValue !== undefined ? { costPrice: customCostValue } : {}),
-      warrantyDays: Number(customProductWarrantyDays),
+      ...(customProductWarrantyDays !== undefined ? { warrantyDays: Number(customProductWarrantyDays) } : {}),
       total: qty * unitPrice,
       ...(linkedProductId ? { productId: linkedProductId, isCustom: false } : { isCustom: true })
     };
@@ -426,7 +459,7 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
     setCustomProductPrice('');
     setCustomProductCostPrice('');
     setCustomProductQty(1);
-    setCustomProductWarrantyDays(90);
+    setCustomProductWarrantyDays(undefined);
     setCustomProductInitialStock(0);
     setSaveCustomProductToSystem(false);
     setErrorMsg(null);
@@ -618,7 +651,7 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
                 <option value="">-- Escolha um serviço --</option>
                 {services.map((serv) => (
                   <option key={serv.id} value={serv.id}>
-                    {serv.name} (R$ {Number(serv.price || 0).toFixed(2)} • {formatWarrantyShort(serv.defaultWarrantyDays)})
+                    {serv.name} (R$ {Number(serv.price || 0).toFixed(2)} • {formatWarrantyShortOptional(serv.defaultWarrantyDays)})
                   </option>
                 ))}
               </select>
@@ -627,7 +660,7 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
                 const s = services.find((srv) => srv.id === selectedServiceId);
                 return s ? (
                   <p className="text-[11px] text-blue-300">
-                    Garantia cadastrada do serviço: <strong>{formatWarrantyLabel(s.defaultWarrantyDays)}</strong>
+                    Garantia cadastrada do serviço: <strong>{formatWarrantyLabelOptional(s.defaultWarrantyDays)}</strong>
                   </p>
                 ) : null;
               })()}
@@ -725,10 +758,12 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
                   </div>
                 )}
                 <div>
-                  <label className="text-[11px] text-slate-400 block mb-1">Garantia do Serviço:</label>
+                  <label className="text-[11px] text-slate-400 block mb-1">Garantia do Serviço (Opcional):</label>
                   <WarrantySelect
                     value={customServiceWarrantyDays}
                     onChange={setCustomServiceWarrantyDays}
+                    allowEmpty
+                    emptyLabel="Não informada"
                   />
                 </div>
               </div>
@@ -775,7 +810,7 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
                     {prod.name} (Estoque: {prod.stock} {prod.unit}
                     {Number(prod.stock ?? 0) <= 0 ? ' - Sem saldo' : ''}) -{' '}
                     R$ {Number(prod.sellingPrice || 0).toFixed(2)} •{' '}
-                    {formatWarrantyShort(prod.warrantyDays)}
+                    {formatWarrantyShortOptional(prod.warrantyDays)}
                   </option>
                 ))}
               </select>
@@ -784,7 +819,7 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
                 const p = physicalActiveProducts.find((prod) => prod.id === selectedProductId);
                 return p ? (
                   <p className="text-[11px] text-amber-300">
-                    Garantia cadastrada do produto: <strong>{formatWarrantyLabel(p.warrantyDays)}</strong>
+                    Garantia cadastrada do produto: <strong>{formatWarrantyLabelOptional(p.warrantyDays)}</strong>
                   </p>
                 ) : null;
               })()}
@@ -882,10 +917,12 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
                   </div>
                 )}
                 <div>
-                  <label className="text-[11px] text-slate-400 block mb-1">Garantia da Peça/Produto:</label>
+                  <label className="text-[11px] text-slate-400 block mb-1">Garantia da Peça/Produto (Opcional):</label>
                   <WarrantySelect
                     value={customProductWarrantyDays}
                     onChange={setCustomProductWarrantyDays}
+                    allowEmpty
+                    emptyLabel="Não informada"
                   />
                 </div>
               </div>
@@ -975,12 +1012,14 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
                       <span className="text-slate-200 font-medium truncate">{item.description}</span>
                       <span
                         className={`text-[9px] font-bold px-1.5 py-0.5 rounded shrink-0 ${
-                          item.warrantyDays === 0
+                          item.warrantyDays === undefined || item.warrantyDays === null
+                            ? 'bg-slate-800 text-slate-400'
+                            : item.warrantyDays === 0
                             ? 'bg-amber-500/15 text-amber-300'
                             : 'bg-emerald-500/10 text-emerald-300'
                         }`}
                       >
-                        {formatWarrantyShort(item.warrantyDays)}
+                        {formatWarrantyShortOptional(item.warrantyDays)}
                       </span>
                     </div>
 
@@ -1042,18 +1081,34 @@ export const AddItemsToOSModal: React.FC<AddItemsToOSModalProps> = ({
                     </div>
                   </div>
                 ))}
-                <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between text-[11px] text-slate-400">
-                  <span>Garantia automática da OS após incluir itens:</span>
-                  <strong className="text-indigo-300">
-                    {formatWarrantyLabel(
-                      computeAggregateWarrantyDays(
-                        [...(workOrder.items || []), ...pendingItems],
-                        products,
-                        services
-                      )
-                    )}
-                  </strong>
-                </div>
+                {(() => {
+                  const warrantyPreview = computeAddItemsOSWarrantyPreview(
+                    workOrder,
+                    pendingItems,
+                    products,
+                    services
+                  );
+                  return (
+                    <div className="pt-2 border-t border-slate-800/80 space-y-1.5 text-[11px] text-slate-400">
+                      <div className="flex items-center justify-between gap-2">
+                        <span>Garantia resultante da OS após incluir itens:</span>
+                        <strong className="text-indigo-300 text-right">{warrantyPreview.label}</strong>
+                      </div>
+                      {!warrantyPreview.hasExplicitOSWarranty &&
+                        warrantyPreview.itemsSummary.mode === 'mixed' &&
+                        warrantyPreview.itemsSummary.itemEntries.length > 0 && (
+                          <div className="p-2 rounded-lg bg-slate-900/90 border border-slate-800 space-y-1 text-[10px]">
+                            {warrantyPreview.itemsSummary.itemEntries.map((entry) => (
+                              <div key={entry.index} className="flex items-center justify-between gap-2 text-slate-300">
+                                <span className="truncate">{entry.description}</span>
+                                <span className="font-semibold text-white shrink-0">{entry.label}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                    </div>
+                  );
+                })()}
               </div>
             )}
           </div>

@@ -219,12 +219,14 @@ async function main() {
     },
   });
   assert.strictEqual('costPrice' in serviceEditHiddenPayload, false, 'costPrice deve ser omitido no serviço quando hideRevenue=true');
-  assert.strictEqual('price' in serviceEditHiddenPayload, false, 'price deve ser omitido no serviço quando hideRevenue=true');
+  assert.strictEqual(serviceEditHiddenPayload.price, 0, 'price operacional permanece permitido no serviço mesmo quando hideRevenue=true');
   assert.strictEqual(serviceEditHiddenPayload.name, 'FORMATAÇÃO COMPLETA ATUALIZADA');
   assert.strictEqual(serviceEditHiddenPayload.estimatedHours, 3);
+  const servicesViewSource = fs.readFileSync('src/views/ServicesView.tsx', 'utf8');
   assert.ok(inventorySource.includes('PRODUCT_CATEGORIES'), 'Filtros devem usar as 9 categorias oficiais');
-  assert.ok(inventorySource.includes('canManageServices'), 'Sub-aba de serviços deve respeitar permissão canManageServices');
-  console.log('[PASS] 7. Nove categorias amigáveis, sigilo financeiro em serviços e permissão canManageServices validados');
+  assert.ok(inventorySource.includes('canAccessServices'), 'InventoryView deve respeitar canAccessServices para o atalho');
+  assert.ok(servicesViewSource.includes('canManageServices'), 'Módulo oficial ServicesView deve respeitar canManageServices');
+  console.log('[PASS] 7. Nove categorias amigáveis, sigilo financeiro em serviços e permissões de serviços validados');
 
   console.log('\nResumo hideRevenue produtos, categorias e serviços: 7/7 aprovados.');
 }

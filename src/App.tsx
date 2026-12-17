@@ -100,6 +100,10 @@ export const App: React.FC = () => {
     token: number;
     tab?: 'visao_geral' | 'contas_receber';
   } | null>(null);
+  const [quotesNavTarget, setQuotesNavTarget] = useState<{
+    token: number;
+    quoteId?: string;
+  } | null>(null);
   const [preselectedCustomerForOS, setPreselectedCustomerForOS] = useState<Customer | null>(null);
   const [preselectedCustomerForSale, setPreselectedCustomerForSale] = useState<Customer | null>(null);
 
@@ -218,6 +222,17 @@ export const App: React.FC = () => {
     );
   };
 
+  const canLoadQuotesForUser = (user?: AuthUser | null): boolean => {
+    if (!user) return false;
+    if (user.role === 'admin' || !user.permissions) return true;
+    return (
+      user.permissions.quotes !== false ||
+      user.permissions.customers !== false ||
+      user.permissions.workOrders !== false ||
+      user.permissions.reports !== false
+    );
+  };
+
   const loadAllData = async (userOverride?: AuthUser | null) => {
     try {
       setLoading(true);
@@ -252,7 +267,14 @@ export const App: React.FC = () => {
               throw salesErr;
             })
           : Promise.resolve([]),
-        api.getQuotes(),
+        canLoadQuotesForUser(effectiveUser)
+          ? api.getQuotes().catch((quotesErr: any) => {
+              if (quotesErr?.status === 403 || quotesErr?.code === 'FORBIDDEN_QUOTES_PERMISSION') {
+                return [];
+              }
+              throw quotesErr;
+            })
+          : Promise.resolve([]),
         loadFiscalStartupData(effectiveUser, api),
         api.getBackupInfo(),
         api.getSettings(),
@@ -498,13 +520,42 @@ export const App: React.FC = () => {
     await loadAllData();
   };
 
-  const handleConvertToOS = async (quoteId: string, clientRequestId?: string) => {
+  const handleDeleteQuote = async (id: string, adminPassword?: string, confirmApproved?: boolean) => {
+    await api.deleteQuote(id, adminPassword, confirmApproved);
+    await loadAllData();
+  };
+
+  const handleConvertToOS = async (quoteId: string, clientRequestId?: string, confirmExpired?: boolean) => {
     try {
-      const res = await api.convertQuoteToOS(quoteId, clientRequestId);
-      alert(res.message);
+      const res = await api.convertQuoteToOS(quoteId, clientRequestId, confirmExpired);
       await loadAllData();
-      setCurrentTab('os');
-      setResetToOverviewTrigger((prev) => prev + 1);
+      return res;
+    } catch (err: any) {
+      if (err?.code === 'OCC_CONFLICT' || err?.code === 'QUOTE_ALREADY_CONVERTED') {
+        await loadAllData().catch(() => {});
+      }
+      throw err;
+    }
+  };
+
+  const handleConvertToSale = async (
+    quoteId: string,
+    payload: {
+      clientRequestId?: string;
+      confirmExpired?: boolean;
+      paymentMethod: 'dinheiro' | 'pix' | 'debito' | 'credito' | 'faturado';
+      installments?: number;
+      receivedAmount?: number;
+      changeAmount?: number;
+      sellerId?: string;
+      sellerName?: string;
+      notes?: string;
+    }
+  ) => {
+    try {
+      const res = await api.convertQuoteToSale(quoteId, payload);
+      await loadAllData();
+      return res;
     } catch (err: any) {
       if (err?.code === 'OCC_CONFLICT' || err?.code === 'QUOTE_ALREADY_CONVERTED') {
         await loadAllData().catch(() => {});
@@ -826,6 +877,7 @@ export const App: React.FC = () => {
       <Sidebar
         currentTab={currentTab}
         onSelectTab={(tab) => {
+          if (!canAccessTabForUser(currentUser, tab)) return;
           setCurrentTab(tab);
           setOpenCreateExpenseTrigger(0);
           if (tab === 'os') {
@@ -940,6 +992,7 @@ export const App: React.FC = () => {
               sellers={sellers}
               storeSettings={storeSettings || undefined}
               canDelete={currentUser?.role === 'admin' || currentUser?.permissions?.workOrdersDelete !== false}
+              canCreateWorkOrder={currentUser?.role === 'admin' || !currentUser?.permissions || currentUser?.permissions.workOrders !== false}
               canManageInventory={!currentUser || currentUser.role === 'admin' || !currentUser.permissions || currentUser.permissions.inventory !== false}
               canViewReports={canAccessReportsForUser(currentUser)}
               onSaveWorkOrder={handleSaveWorkOrder}
@@ -953,6 +1006,15 @@ export const App: React.FC = () => {
               onClearInitialCustomer={() => setPreselectedCustomerForOS(null)}
               resetToOverviewTrigger={resetToOverviewTrigger}
               dashboardNavigationTarget={workOrdersNavTarget}
+              quotes={quotes}
+              onOpenOriginQuote={
+                canAccessTabForUser(currentUser, 'orcamentos')
+                  ? (quoteId) => {
+                      setCurrentTab('orcamentos');
+                      setQuotesNavTarget({ token: Date.now() + Math.random(), quoteId });
+                    }
+                  : undefined
+              }
               onOpenGeneralReport={canAccessReportsForUser(currentUser) ? () => setCurrentTab('relatorios') : undefined}
               hideRevenue={hideRevenue}
               onToggleHideRevenue={toggleHideRevenue}
@@ -982,6 +1044,15 @@ export const App: React.FC = () => {
               initialCustomer={preselectedCustomerForSale}
               onClearInitialCustomer={() => setPreselectedCustomerForSale(null)}
               dashboardNavigationTarget={posNavTarget}
+              quotes={quotes}
+              onOpenOriginQuote={
+                canAccessTabForUser(currentUser, 'orcamentos')
+                  ? (quoteId) => {
+                      setCurrentTab('orcamentos');
+                      setQuotesNavTarget({ token: Date.now() + Math.random(), quoteId });
+                    }
+                  : undefined
+              }
               onOpenGeneralReport={canAccessReportsForUser(currentUser) ? () => setCurrentTab('relatorios') : undefined}
               hideRevenue={hideRevenue}
               onToggleHideRevenue={toggleHideRevenue}
@@ -994,43 +1065,76 @@ export const App: React.FC = () => {
               customers={customers}
               products={products}
               services={services}
+              workOrders={workOrders}
+              sales={sales}
+              sellers={sellers}
               storeSettings={storeSettings || undefined}
               hideRevenue={hideRevenue}
               canViewReports={canAccessReportsForUser(currentUser)}
+              canManageQuotes={!currentUser || currentUser.role === 'admin' || !currentUser.permissions || currentUser.permissions.quotes !== false}
               canConvertToOS={!currentUser || currentUser.role === 'admin' || !currentUser.permissions || (currentUser.permissions.quotes !== false && currentUser.permissions.workOrders !== false)}
+              canConvertToSale={!currentUser || currentUser.role === 'admin' || !currentUser.permissions || (currentUser.permissions.quotes !== false && currentUser.permissions.pos !== false)}
               onCreateQuote={handleCreateQuote}
               onUpdateQuote={handleUpdateQuote}
+              onDeleteQuote={handleDeleteQuote}
               onConvertToOS={handleConvertToOS}
+              onConvertToSale={handleConvertToSale}
               onPrintQuote={(quote) => setPrintModalData({ type: 'quote', data: quote })}
+              quotesNavTarget={quotesNavTarget}
+              onOpenWorkOrder={
+                canAccessTabForUser(currentUser, 'os')
+                  ? (workOrderId) => {
+                      setCurrentTab('os');
+                      setWorkOrdersNavTarget({
+                        token: Date.now() + Math.random(),
+                        workOrderId
+                      });
+                    }
+                  : undefined
+              }
+              onOpenSalesHistory={
+                canAccessTabForUser(currentUser, 'pdv')
+                  ? () => {
+                      setCurrentTab('pdv');
+                      setPosNavTarget({
+                        token: Date.now() + Math.random(),
+                        tab: 'historico'
+                      });
+                    }
+                  : undefined
+              }
             />
           )}
 
-          {currentTab === 'produtos' && (
+          {currentTab === 'produtos' && canAccessTabForUser(currentUser, 'produtos') && (
             <InventoryView
               products={products}
-              services={services}
+              servicesCount={services.length}
               hideRevenue={hideRevenue}
               canViewFinancial={canAccessReportsForUser(currentUser)}
               onToggleHideRevenue={toggleHideRevenue}
               canManageInventory={!currentUser || currentUser.role === 'admin' || !currentUser.permissions || currentUser.permissions.inventory !== false}
-              canManageServices={!currentUser || currentUser.role === 'admin' || !currentUser.permissions || currentUser.permissions.services !== false}
+              canAccessServices={canAccessTabForUser(currentUser, 'servicos')}
               onSaveProduct={handleSaveProduct}
               onInactivateProduct={handleInactivateProduct}
               onReactivateProduct={handleReactivateProduct}
               onCreateStockMovement={handleCreateStockMovement}
               onDeleteProduct={handleDeleteProduct}
-              onSaveService={handleSaveService}
-              onDeleteService={handleDeleteService}
+              onOpenServicesModule={() => {
+                if (!canAccessTabForUser(currentUser, 'servicos')) return;
+                setCurrentTab('servicos');
+              }}
               dashboardNavigationTarget={inventoryNavTarget}
             />
           )}
 
-          {currentTab === 'servicos' && (
+          {currentTab === 'servicos' && canAccessTabForUser(currentUser, 'servicos') && (
             <ServicesView
               services={services}
               canViewReports={canAccessReportsForUser(currentUser)}
+              canManageServices={!currentUser || currentUser.role === 'admin' || !currentUser.permissions || currentUser.permissions.services !== false}
               hideRevenue={hideRevenue}
-              onSaveService={async (s) => { await handleSaveService(s); }}
+              onSaveService={handleSaveService}
               onDeleteService={handleDeleteService}
             />
           )}

@@ -112,6 +112,10 @@
     width: 100% !important;
     max-width: 100% !important;
     min-width: 100% !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    filter: none !important;
+    transform: none !important;
   }
 
   .print-modal-box {
@@ -122,12 +126,14 @@
     width: 100% !important;
     max-width: 100% !important;
     min-width: 100% !important;
+    height: auto !important;
     max-height: none !important;
     overflow: visible !important;
     display: block !important;
     border-radius: 0 !important;
     margin: 0 !important;
     padding: 0 !important;
+    transform: none !important;
   }
 
   .print-modal-body {
@@ -140,6 +146,15 @@
     width: 100% !important;
     max-width: 100% !important;
     min-width: 100% !important;
+    height: auto !important;
+  }
+
+  .print-preview-viewport {
+    overflow: visible !important;
+    width: 100% !important;
+    height: auto !important;
+    transform: none !important;
+    zoom: 1 !important;
   }
 
   #printable-document {
@@ -153,6 +168,10 @@
     margin: 0 !important;
     box-sizing: border-box !important;
     display: block !important;
+    zoom: 1 !important;
+    transform: none !important;
+    opacity: 1 !important;
+    visibility: visible !important;
   }
 
   #printable-document * {

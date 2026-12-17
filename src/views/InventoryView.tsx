@@ -4,27 +4,20 @@ import {
   Search,
   Plus,
   AlertTriangle,
-  Edit,
-  Trash2,
   X,
-  Receipt,
-  CheckCircle2,
-  Loader2,
-  Lock
+  CheckCircle2
 } from 'lucide-react';
 import {
   ManualStockMovementPayload,
   ManualStockMovementType,
-  Product,
-  ServiceItem
+  Product
 } from '../types';
 import { formatStockApiError } from '../services/api';
-import { WarrantySelect } from '../components/WarrantySelect';
-import { formatWarrantyLabel, formatWarrantyShort } from '../utils/warrantyHelpers';
+import { formatWarrantyShort } from '../utils/warrantyHelpers';
 import { AdminPasswordModal, useAdminPasswordModal } from '../components/AdminPasswordModal';
 import { StockMovementModal } from '../components/inventory/StockMovementModal';
 import { StockHistoryModal } from '../components/inventory/StockHistoryModal';
-import { InventoryHeader, InventoryMainTab } from '../components/inventory/InventoryHeader';
+import { InventoryHeader } from '../components/inventory/InventoryHeader';
 import { InventorySummaryCards } from '../components/inventory/InventorySummaryCards';
 import { ProductActionsMenu } from '../components/inventory/ProductActionsMenu';
 import { ProductFormModal } from '../components/inventory/ProductFormModal';
@@ -39,26 +32,23 @@ import {
 } from '../components/inventory/inventoryHelpers';
 import {
   PRODUCT_CATEGORIES,
-  buildServiceSavePayload,
-  formatProductCategoryLabel,
-  formatServiceCategoryLabel
+  formatProductCategoryLabel
 } from '../utils/productFormHelpers';
 
 interface InventoryViewProps {
   products: Product[];
-  services: ServiceItem[];
+  servicesCount?: number;
   hideRevenue?: boolean;
   canViewFinancial?: boolean;
   onToggleHideRevenue?: () => void;
   canManageInventory?: boolean;
-  canManageServices?: boolean;
+  canAccessServices?: boolean;
   onSaveProduct: (product: Partial<Product>) => Promise<Product | void>;
   onInactivateProduct?: (id: string, clientRequestId?: string) => Promise<void>;
   onReactivateProduct?: (id: string, clientRequestId?: string) => Promise<void>;
   onCreateStockMovement?: (payload: ManualStockMovementPayload) => Promise<void>;
   onDeleteProduct: (id: string, adminPassword?: string) => Promise<void>;
-  onSaveService: (service: Partial<ServiceItem>) => Promise<ServiceItem | void>;
-  onDeleteService: (id: string, adminPassword?: string) => Promise<void>;
+  onOpenServicesModule?: () => void;
   dashboardNavigationTarget?: {
     token: number;
     statusFilter?: ProductStatusFilter;
@@ -94,24 +84,22 @@ const CONDITION_BADGE_MAP = {
 
 export const InventoryView: React.FC<InventoryViewProps> = ({
   products,
-  services,
+  servicesCount,
   hideRevenue = false,
   canViewFinancial = true,
   onToggleHideRevenue,
   canManageInventory = true,
-  canManageServices = true,
+  canAccessServices = false,
   onSaveProduct,
   onInactivateProduct,
   onReactivateProduct,
   onCreateStockMovement,
   onDeleteProduct,
-  onSaveService,
-  onDeleteService,
+  onOpenServicesModule,
   dashboardNavigationTarget = null
 }) => {
   const { requestConfirmation: requestAdminConfirmation, modalProps: adminModalProps } = useAdminPasswordModal();
 
-  const [activeTab, setActiveTab] = useState<InventoryMainTab>('produtos');
   const [searchTerm, setSearchTerm] = useState<string>('');
 
   // Filtros e ordenação de Produtos
@@ -156,30 +144,8 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     return products.find((p) => p.id === historyModalState.product!.id) || historyModalState.product;
   }, [products, historyModalState.product]);
 
-  // Estados de Serviços
-  const [selectedServiceCategory, setSelectedServiceCategory] = useState<string>('todas');
-  const [isServiceModalOpen, setIsServiceModalOpen] = useState<boolean>(false);
-  const [editingService, setEditingService] = useState<ServiceItem | null>(null);
-  const [isSubmittingService, setIsSubmittingService] = useState<boolean>(false);
-  const [serviceFormError, setServiceFormError] = useState<string | null>(null);
-
-  const [servCode, setServCode] = useState<string>('');
-  const [servName, setServName] = useState<string>('');
-  const [servDescription, setServDescription] = useState<string>('');
-  const [servCategory, setServCategory] = useState<ServiceItem['category']>('formatacao');
-  const [servCostPrice, setServCostPrice] = useState<number>(0);
-  const [servPrice, setServPrice] = useState<number>(120);
-  const [servEstimatedHours, setServEstimatedHours] = useState<number>(2);
-  const [servDefaultWarrantyDays, setServDefaultWarrantyDays] = useState<number>(90);
-  const [servServiceCode, setServServiceCode] = useState<string>('14.01');
-  const [servCnae, setServCnae] = useState<string>('9511-8/00');
-  const [servIssRate, setServIssRate] = useState<number>(3.5);
-  const [servIssRetention, setServIssRetention] = useState<boolean>(false);
-  const [servMunicipalTaxCode, setServMunicipalTaxCode] = useState<string>('');
-
   useEffect(() => {
     if (!dashboardNavigationTarget || !dashboardNavigationTarget.token) return;
-    setActiveTab('produtos');
     setConditionFilter('todos');
     if (dashboardNavigationTarget.statusFilter) {
       setStatusFilter(dashboardNavigationTarget.statusFilter);
@@ -188,16 +154,6 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       setSortBy(dashboardNavigationTarget.sortBy);
     }
   }, [dashboardNavigationTarget]);
-
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isServiceModalOpen && !isSubmittingService) {
-        setIsServiceModalOpen(false);
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isServiceModalOpen, isSubmittingService]);
 
   const metrics = useMemo(() => computeInventoryMetrics(products), [products]);
 
@@ -212,21 +168,6 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       }),
     [products, searchTerm, statusFilter, selectedProductCategory, conditionFilter, sortBy]
   );
-
-  const filteredServices = useMemo(() => {
-    return services.filter((s) => {
-      const matchesCategory = selectedServiceCategory === 'todas' || s.category === selectedServiceCategory;
-      const q = searchTerm.trim().toLowerCase();
-      const matchesSearch =
-        !q ||
-        s.name.toLowerCase().includes(q) ||
-        s.code.toLowerCase().includes(q) ||
-        (s.description && s.description.toLowerCase().includes(q)) ||
-        (s.serviceCode && s.serviceCode.toLowerCase().includes(q));
-
-      return matchesCategory && matchesSearch;
-    });
-  }, [services, selectedServiceCategory, searchTerm]);
 
   const hasActiveProductFilters =
     searchTerm.trim() !== '' ||
@@ -367,146 +308,21 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     });
   };
 
-  // Handlers de Serviço
-  const openNewServiceModal = () => {
-    if (!canManageServices) return;
-    setEditingService(null);
-    setServCode(`SRV${Date.now().toString().slice(-4)}`);
-    setServName('');
-    setServDescription('');
-    setServCategory('formatacao');
-    setServCostPrice(0);
-    setServPrice(hideRevenue || !canViewFinancial ? 0 : 120);
-    setServEstimatedHours(2);
-    setServDefaultWarrantyDays(90);
-    setServServiceCode('14.01');
-    setServCnae('9511-8/00');
-    setServIssRate(3.5);
-    setServIssRetention(false);
-    setServMunicipalTaxCode('');
-    setServiceFormError(null);
-    setIsSubmittingService(false);
-    setIsServiceModalOpen(true);
-  };
-
-  const openEditServiceModal = (s: ServiceItem) => {
-    if (!canManageServices) return;
-    setEditingService(s);
-    setServCode(s.code);
-    setServName(s.name);
-    setServDescription(s.description || '');
-    setServCategory(s.category);
-    setServCostPrice(hideRevenue || !canViewFinancial ? 0 : s.costPrice || 0);
-    setServPrice(hideRevenue || !canViewFinancial ? 0 : s.price);
-    setServEstimatedHours(s.estimatedHours);
-    setServDefaultWarrantyDays(s.defaultWarrantyDays !== undefined ? s.defaultWarrantyDays : 90);
-    setServServiceCode(s.serviceCode || '14.01');
-    setServCnae(s.cnae || '9511-8/00');
-    setServIssRate(s.issRate !== undefined ? s.issRate : 3.5);
-    setServIssRetention(Boolean(s.issRetention));
-    setServMunicipalTaxCode(s.municipalTaxCode || '');
-    setServiceFormError(null);
-    setIsSubmittingService(false);
-    setIsServiceModalOpen(true);
-  };
-
-  const handleServiceSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (isSubmittingService || !canManageServices) return;
-    if (!servName.trim()) {
-      setServiceFormError('Informe o nome do serviço.');
-      return;
-    }
-    if (!hideRevenue && canViewFinancial && Number(servPrice) <= 0) {
-      setServiceFormError('Informe um preço válido maior que zero para o serviço.');
-      return;
-    }
-
-    setServiceFormError(null);
-    setIsSubmittingService(true);
-    try {
-      const payload = buildServiceSavePayload({
-        editingService,
-        hideRevenue: hideRevenue || !canViewFinancial,
-        draft: {
-          code: servCode,
-          name: servName,
-          description: servDescription,
-          category: servCategory,
-          costPrice: Number(servCostPrice || 0),
-          price: Number(servPrice),
-          estimatedHours: Number(servEstimatedHours),
-          defaultWarrantyDays: Number(servDefaultWarrantyDays),
-          serviceCode: servServiceCode,
-          cnae: servCnae,
-          issRate: Number(servIssRate),
-          issRetention: servIssRetention,
-          municipalTaxCode: servMunicipalTaxCode
-        }
-      });
-
-      await onSaveService(payload);
-      setIsServiceModalOpen(false);
-      setFeedbackBanner({
-        type: 'success',
-        message: editingService
-          ? `Serviço "${payload.name}" atualizado com sucesso.`
-          : `Serviço "${payload.name}" cadastrado com sucesso.`
-      });
-    } catch (err: any) {
-      setServiceFormError(formatStockApiError(err, 'Erro ao salvar serviço.'));
-    } finally {
-      setIsSubmittingService(false);
-    }
-  };
-
-  const handleDeleteServiceClick = (s: ServiceItem) => {
-    if (!canManageServices) return;
-    setFeedbackBanner(null);
-    requestAdminConfirmation({
-      title: 'Excluir Serviço',
-      itemDescription: `Serviço "${s.name}" (Código: ${s.code || 'S/N'})`,
-      actionType: 'delete',
-      onConfirm: async (adminPassword) => {
-        try {
-          await onDeleteService(s.id, adminPassword);
-          setFeedbackBanner({
-            type: 'success',
-            message: `Serviço "${s.name}" excluído.`
-          });
-        } catch (err: any) {
-          setFeedbackBanner({
-            type: 'error',
-            message: formatStockApiError(err, 'Não foi possível excluir o serviço.')
-          });
-          throw err;
-        }
-      }
-    });
-  };
-
-  const shouldProtectServiceFinancialPayload = hideRevenue || !canViewFinancial;
-
   return (
     <div className="space-y-4">
       {/* Cabeçalho Padronizado */}
       <InventoryHeader
-        activeTab={activeTab}
-        onSelectTab={(tab) => {
-          setActiveTab(tab);
-          setSearchTerm('');
-        }}
         totalProducts={metrics.totalProducts}
         lowStockAttentionCount={metrics.totalAttentionCount}
-        totalServices={services.length}
+        totalServices={servicesCount}
         canManageInventory={canManageInventory}
-        canManageServices={canManageServices}
+        canAccessServices={canAccessServices}
         canViewFinancial={canViewFinancial}
         hideRevenue={hideRevenue}
         onToggleHideRevenue={onToggleHideRevenue}
         onOpenGeneralHistory={() => openHistoryModal(null)}
         onOpenCreateProduct={openNewProductModal}
-        onOpenCreateService={openNewServiceModal}
+        onOpenServicesModule={onOpenServicesModule}
       />
 
       {/* Feedback Operacional */}
@@ -538,10 +354,9 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       )}
 
       {/* ========================================================= */}
-      {/* SEÇÃO 1: PRODUTOS & PEÇAS */}
+      {/* SEÇÃO: PRODUTOS & PEÇAS */}
       {/* ========================================================= */}
-      {activeTab === 'produtos' && (
-        <div className="space-y-4">
+      <div className="space-y-4">
           {/* Indicadores KPI Clicáveis */}
           <InventorySummaryCards
             metrics={metrics}
@@ -999,241 +814,6 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             </div>
           </div>
         </div>
-      )}
-
-      {/* ========================================================= */}
-      {/* SEÇÃO 2: SERVIÇOS & MÃO DE OBRA (COM DADOS FISCAIS NFS-E) */}
-      {/* ========================================================= */}
-      {activeTab === 'servicos' && (
-        <div className="space-y-4">
-          {/* Banner Informativo NFS-e */}
-          <div className="bg-purple-950/40 border border-purple-800/60 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="p-2.5 bg-purple-600/20 text-purple-400 rounded-xl shrink-0">
-                <Receipt className="w-5 h-5" />
-              </div>
-              <div>
-                <h4 className="text-xs font-bold text-purple-200">
-                  Catálogo de Serviços com Tributação de NFS-e (Nota de Serviços Municipal)
-                </h4>
-                <p className="text-[11px] text-purple-300/80">
-                  Serviços cadastrados com Código da Lista LC 116/03, CNAE, Alíquota de ISS e retenção fiscal para emissão automática.
-                </p>
-              </div>
-            </div>
-            {canManageServices ? (
-              <button
-                type="button"
-                onClick={openNewServiceModal}
-                className="px-3.5 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold shrink-0 shadow-md shadow-purple-600/30 transition"
-              >
-                + Adicionar Novo Serviço
-              </button>
-            ) : (
-              <span className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-[11px] font-semibold text-slate-400 shrink-0">
-                Somente consulta
-              </span>
-            )}
-          </div>
-
-          {/* Barra de Pesquisa e Filtros de Serviços */}
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3.5 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-xl">
-            <div className="relative w-full sm:w-80">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                placeholder="Buscar serviço por código, nome, descrição ou código fiscal..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                className="w-full h-9 bg-slate-950 border border-slate-800 rounded-xl pl-9 pr-3 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-purple-500"
-              />
-            </div>
-
-            <div className="flex items-center gap-1.5 overflow-x-auto w-full sm:w-auto pb-1">
-              {[
-                { id: 'todas', label: 'Todos os Serviços' },
-                { id: 'formatacao', label: 'Formatação & Software' },
-                { id: 'limpeza', label: 'Limpeza Térmica' },
-                { id: 'hardware', label: 'Placa-Mãe & Hardware' },
-                { id: 'tela_teclado', label: 'Telas & Teclados' },
-                { id: 'impressora', label: 'Impressoras' }
-              ].map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => setSelectedServiceCategory(c.id)}
-                  className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition shrink-0 ${
-                    selectedServiceCategory === c.id
-                      ? 'bg-purple-600/20 text-purple-300 border border-purple-500/40'
-                      : 'text-slate-400 hover:text-white bg-slate-950 border border-slate-800/80'
-                  }`}
-                >
-                  {c.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Tabela e Cards de Serviços */}
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
-            <div className="hidden md:block overflow-x-auto">
-              <table className="w-full text-left text-xs text-slate-300">
-                <thead className="bg-slate-950/80 text-[11px] font-bold uppercase text-slate-400 border-b border-slate-800">
-                  <tr>
-                    <th className="py-2.5 px-3">Código</th>
-                    <th className="py-2.5 px-3">Serviço & Descrição Técnica</th>
-                    <th className="py-2.5 px-3">Categoria</th>
-                    <th className="py-2.5 px-3 text-center">Tributação NFS-e</th>
-                    <th className="py-2.5 px-3 text-center">Garantia</th>
-                    {canViewFinancial && <th className="py-2.5 px-3 text-right">Custo</th>}
-                    {canViewFinancial && <th className="py-2.5 px-3 text-right">Tabela</th>}
-                    <th className="py-2.5 px-3 text-center">Ações</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-800/60 font-medium">
-                  {filteredServices.map((s) => (
-                    <tr key={s.id} className="hover:bg-slate-800/40 transition">
-                      <td className="py-2.5 px-3 font-mono text-[11px] text-slate-400">{s.code}</td>
-                      <td className="py-2.5 px-3 max-w-sm">
-                        <span className="font-bold text-white block">{s.name}</span>
-                        <span className="text-[11px] text-slate-400 line-clamp-1">
-                          {s.description || 'Sem descrição complementar'}
-                        </span>
-                      </td>
-                      <td className="py-2.5 px-3 text-slate-300">{formatServiceCategoryLabel(s.category)}</td>
-                      <td className="py-2.5 px-3 text-center">
-                        <div className="inline-flex flex-col items-center">
-                          <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-purple-500/20 text-purple-300 border border-purple-500/30">
-                            LC 116: {s.serviceCode || '14.01'}
-                          </span>
-                          <span className="text-[10px] text-slate-500 mt-0.5">
-                            ISS: {s.issRate ?? 3.5}% {s.issRetention ? '(Retido)' : ''}
-                          </span>
-                        </div>
-                      </td>
-                      <td className="py-2.5 px-3 text-center">
-                        <span
-                          className={`text-[11px] font-semibold ${
-                            s.defaultWarrantyDays === 0 ? 'text-amber-400' : 'text-slate-300'
-                          }`}
-                        >
-                          {formatWarrantyLabel(s.defaultWarrantyDays)}
-                        </span>
-                      </td>
-                      {canViewFinancial && (
-                        <td className="py-2.5 px-3 text-right font-semibold text-amber-400 whitespace-nowrap">
-                          {hideRevenue ? 'R$ •••••' : formatCurrencyBRL(s.costPrice || 0)}
-                        </td>
-                      )}
-                      {canViewFinancial && (
-                        <td className="py-2.5 px-3 text-right font-bold text-emerald-400 whitespace-nowrap">
-                          {hideRevenue ? 'R$ •••••' : formatCurrencyBRL(s.price)}
-                        </td>
-                      )}
-                      <td className="py-2.5 px-3 text-center whitespace-nowrap">
-                        {canManageServices ? (
-                          <div className="flex items-center justify-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => openEditServiceModal(s)}
-                              className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white"
-                              title="Editar Serviço"
-                            >
-                              <Edit className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteServiceClick(s)}
-                              className="p-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-400"
-                              title="Excluir Serviço"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        ) : (
-                          <span className="text-[10px] text-slate-500">Somente consulta</span>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                  {filteredServices.length === 0 && (
-                    <tr>
-                      <td colSpan={canViewFinancial ? 8 : 6} className="py-8 text-center text-slate-500">
-                        Nenhum serviço cadastrado com esses filtros.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-
-            <div className="md:hidden divide-y divide-slate-800/80">
-              {filteredServices.length > 0 ? (
-                filteredServices.map((s) => (
-                  <div key={s.id} className="p-3.5 space-y-2.5">
-                    <div className="flex items-start justify-between gap-2.5">
-                      <div className="min-w-0 flex-1">
-                        <h4 className="font-bold text-white text-xs truncate" title={s.name}>
-                          {s.name}
-                        </h4>
-                        <p className="text-[10px] text-slate-400 truncate">
-                          Cód: {s.code || 'S/N'} • {formatServiceCategoryLabel(s.category)}
-                        </p>
-                      </div>
-                      {canViewFinancial && (
-                        <span className="font-extrabold text-emerald-400 text-sm shrink-0">
-                          {hideRevenue ? 'R$ •••••' : formatCurrencyBRL(s.price)}
-                        </span>
-                      )}
-                    </div>
-
-                    {s.description && (
-                      <p className="text-[10px] text-slate-400 line-clamp-2 bg-slate-950/40 p-2 rounded-lg border border-slate-800/60">
-                        {s.description}
-                      </p>
-                    )}
-
-                    <div className="flex items-center justify-between pt-1">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="px-2 py-0.5 rounded text-[9px] font-bold bg-purple-500/20 text-purple-300 border border-purple-500/30">
-                          NFS-e: {s.serviceCode || '14.01'}
-                        </span>
-                        <span className="text-[10px] text-slate-400">
-                          Garantia: {formatWarrantyLabel(s.defaultWarrantyDays)}
-                        </span>
-                      </div>
-                      {canManageServices && (
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => openEditServiceModal(s)}
-                            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold flex items-center gap-1 active:scale-95 transition"
-                          >
-                            <Edit className="w-3.5 h-3.5" />
-                            <span>Editar</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteServiceClick(s)}
-                            className="p-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 active:scale-95 transition"
-                            title="Excluir"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                ))
-              ) : (
-                <div className="py-8 text-center text-xs text-slate-500">
-                  Nenhum serviço cadastrado com esses filtros.
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* MODAL MODERNIZADO DE CADASTRO / EDIÇÃO DE PRODUTO */}
       <ProductFormModal
@@ -1255,322 +835,6 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           })
         }
       />
-
-      {/* MODAL: CADASTRO / EDIÇÃO DE SERVIÇO (COM DADOS NFS-E) */}
-      {isServiceModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-3 sm:p-4"
-          onClick={(e) => {
-            if (e.target === e.currentTarget && !isSubmittingService) setIsServiceModalOpen(false);
-          }}
-        >
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl">
-            <div className="shrink-0 p-4 bg-slate-950 border-b border-slate-800 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Receipt className="w-5 h-5 text-purple-400" />
-                <div>
-                  <h3 className="text-sm font-bold text-white">
-                    {editingService ? 'Editar Serviço Técnico' : 'Cadastrar Serviço / Mão de Obra'}
-                  </h3>
-                  <p className="text-[11px] text-slate-400">Parâmetros operacionais e tributação de NFS-e</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                disabled={isSubmittingService}
-                onClick={() => setIsServiceModalOpen(false)}
-                className="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white disabled:opacity-50"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <form
-              id="inventory-service-form"
-              onSubmit={handleServiceSubmit}
-              className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4"
-            >
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="text-[11px] text-slate-400 block mb-1">Código do Serviço *</label>
-                  <input
-                    type="text"
-                    required
-                    value={servCode}
-                    onChange={(e) => setServCode(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-xs text-white font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="text-[11px] text-slate-400 block mb-1">Categoria de Atuação *</label>
-                  <select
-                    value={servCategory}
-                    onChange={(e) => setServCategory(e.target.value as ServiceItem['category'])}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-xs text-white"
-                  >
-                    <option value="formatacao">Formatação & Instalação de Sistema</option>
-                    <option value="limpeza">Limpeza Preventiva & Pasta Térmica</option>
-                    <option value="hardware">Reparo Eletrônico / Placa-Mãe</option>
-                    <option value="tela_teclado">Troca de Tela / Teclado / Carcaça</option>
-                    <option value="impressora">Manutenção de Impressora & Cabeça</option>
-                    <option value="outro">Outro Serviço Técnico</option>
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label className="text-[11px] text-slate-400 block mb-1">Nome do Serviço / Produto *</label>
-                <input
-                  type="text"
-                  required
-                  value={servName}
-                  onChange={(e) => setServName(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-xs text-white"
-                  placeholder="Ex: Formatação Completa com Backup e Instalação de Softwares"
-                />
-              </div>
-
-              <div>
-                <label className="text-[11px] text-slate-400 block mb-1">
-                  Descrição Detalhada do Serviço (Impresso na NFS-e) *
-                </label>
-                <textarea
-                  rows={2}
-                  required
-                  value={servDescription}
-                  onChange={(e) => setServDescription(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-xs text-white"
-                  placeholder="Ex: Prestação de serviços de manutenção técnica em equipamento de informática..."
-                />
-              </div>
-
-              {!canViewFinancial ? (
-                <div className="bg-slate-950 p-3 rounded-xl border border-slate-800 space-y-3">
-                  <div className="flex items-center gap-2 text-xs text-slate-400">
-                    <Lock className="w-4 h-4 text-slate-500 shrink-0" />
-                    <span>Campos financeiros restritos ao perfil autorizado.</span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="text-[11px] text-slate-400 block mb-1">Tempo Médio (Horas)</label>
-                      <input
-                        type="number"
-                        step="0.5"
-                        min="0.5"
-                        disabled={isSubmittingService}
-                        value={servEstimatedHours}
-                        onChange={(e) => setServEstimatedHours(Number(e.target.value))}
-                        className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-[11px] text-slate-400 block mb-1">Garantia Padrão</label>
-                      <WarrantySelect
-                        value={servDefaultWarrantyDays}
-                        onChange={setServDefaultWarrantyDays}
-                      />
-                    </div>
-                  </div>
-                </div>
-              ) : shouldProtectServiceFinancialPayload ? (
-                <div className="bg-slate-950 p-3.5 rounded-xl border border-slate-800 space-y-2">
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                    <div>
-                      <span className="text-[10px] text-slate-400 block mb-1">Preço de Custo (R$)</span>
-                      <div className="p-2 bg-slate-900 border border-slate-700 rounded-lg text-xs font-bold text-slate-300 select-none">
-                        R$ •••••
-                      </div>
-                    </div>
-                    <div>
-                      <span className="text-[10px] text-slate-400 block mb-1">Preço do Serviço (R$)</span>
-                      <div className="p-2 bg-slate-900 border border-slate-700 rounded-lg text-xs font-bold text-emerald-400 select-none">
-                        R$ •••••
-                      </div>
-                    </div>
-                    <div>
-                      <label className="text-[11px] text-slate-400 block mb-1">Tempo Médio (Horas)</label>
-                      <input
-                        type="number"
-                        step="0.5"
-                        min="0.5"
-                        disabled={isSubmittingService}
-                        value={servEstimatedHours}
-                        onChange={(e) => setServEstimatedHours(Number(e.target.value))}
-                        className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-[11px] text-slate-400 block mb-1">Garantia Padrão</label>
-                      <WarrantySelect
-                        value={servDefaultWarrantyDays}
-                        onChange={setServDefaultWarrantyDays}
-                      />
-                    </div>
-                  </div>
-                  <p className="text-[10px] text-amber-300/90">
-                    {editingService
-                      ? 'Modo Faturamento Oculto ativo: valores de custo e preço estão protegidos e serão preservados ao salvar.'
-                      : 'Modo Faturamento Oculto ativo: campos de custo e preço do serviço ocultos para privacidade.'}
-                  </p>
-                </div>
-              ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  <div>
-                    <label className="text-[11px] text-slate-400 block mb-1">Preço de Custo (R$)</label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      disabled={isSubmittingService}
-                      value={servCostPrice}
-                      onChange={(e) => setServCostPrice(Number(e.target.value))}
-                      className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-xs text-amber-400 font-bold"
-                      placeholder="0.00"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[11px] text-slate-400 block mb-1">Preço do Serviço (R$) *</label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="1"
-                      required
-                      disabled={isSubmittingService}
-                      value={servPrice}
-                      onChange={(e) => setServPrice(Number(e.target.value))}
-                      className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-xs text-emerald-400 font-bold"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[11px] text-slate-400 block mb-1">Tempo Médio (Horas)</label>
-                    <input
-                      type="number"
-                      step="0.5"
-                      min="0.5"
-                      disabled={isSubmittingService}
-                      value={servEstimatedHours}
-                      onChange={(e) => setServEstimatedHours(Number(e.target.value))}
-                      className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-xs text-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[11px] text-slate-400 block mb-1">Garantia Padrão</label>
-                    <WarrantySelect
-                      value={servDefaultWarrantyDays}
-                      onChange={setServDefaultWarrantyDays}
-                    />
-                  </div>
-                </div>
-              )}
-
-              <div className="bg-slate-950 p-4 rounded-xl border border-purple-900/60 space-y-3">
-                <div className="flex items-center gap-2 text-purple-400 border-b border-purple-900/40 pb-2">
-                  <Receipt className="w-4 h-4" />
-                  <h4 className="text-xs font-bold uppercase tracking-wider">
-                    Informações Fiscais para Emissão de NFS-e (Prefeitura)
-                  </h4>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-[11px] text-slate-400 block mb-1">
-                      Código LC 116/03 (Item Lista de Serviços) *
-                    </label>
-                    <select
-                      value={servServiceCode}
-                      onChange={(e) => setServServiceCode(e.target.value)}
-                      className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-white font-mono"
-                    >
-                      <option value="14.01">14.01 - Manutenção, conserto, restauração e revisão de computadores</option>
-                      <option value="1.07">1.07 - Suporte técnico em informática, configuração de programas</option>
-                      <option value="1.03">1.03 - Processamento, armazenamento ou hospedagem de dados</option>
-                      <option value="14.02">14.02 - Assistência técnica em equipamentos eletrônicos</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="text-[11px] text-slate-400 block mb-1">CNAE de Serviço Fiscal *</label>
-                    <input
-                      type="text"
-                      required
-                      value={servCnae}
-                      onChange={(e) => setServCnae(e.target.value)}
-                      className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-white font-mono"
-                      placeholder="9511-8/00"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="text-[11px] text-slate-400 block mb-1">Alíquota ISS (%) *</label>
-                    <input
-                      type="number"
-                      step="0.1"
-                      min="0"
-                      max="10"
-                      value={servIssRate}
-                      onChange={(e) => setServIssRate(Number(e.target.value))}
-                      className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-white"
-                      placeholder="3.5"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="text-[11px] text-slate-400 block mb-1">Cód. Tributação Municipal</label>
-                    <input
-                      type="text"
-                      value={servMunicipalTaxCode}
-                      onChange={(e) => setServMunicipalTaxCode(e.target.value)}
-                      className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-white font-mono"
-                      placeholder="Opcional (ex: 140101)"
-                    />
-                  </div>
-
-                  <div className="flex items-center pt-5">
-                    <label className="flex items-center gap-2 cursor-pointer text-xs text-slate-300">
-                      <input
-                        type="checkbox"
-                        checked={servIssRetention}
-                        onChange={(e) => setServIssRetention(e.target.checked)}
-                        className="rounded border-slate-700 text-purple-600 focus:ring-0"
-                      />
-                      <span>ISS Retido na Fonte</span>
-                    </label>
-                  </div>
-                </div>
-              </div>
-
-              {serviceFormError && (
-                <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-200 text-xs flex items-start gap-2">
-                  <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-                  <span>{serviceFormError}</span>
-                </div>
-              )}
-            </form>
-
-            <div className="shrink-0 p-4 bg-slate-950 border-t border-slate-800 flex flex-col-reverse sm:flex-row justify-end gap-2">
-              <button
-                type="button"
-                disabled={isSubmittingService}
-                onClick={() => setIsServiceModalOpen(false)}
-                className="w-full sm:w-auto px-4 py-2 bg-slate-800 text-slate-300 text-xs font-semibold rounded-xl disabled:opacity-50"
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                form="inventory-service-form"
-                disabled={isSubmittingService}
-                className="w-full sm:w-auto px-6 py-2 bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs rounded-xl shadow-md shadow-purple-600/30 disabled:opacity-50 flex items-center justify-center gap-1.5"
-              >
-                {isSubmittingService && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                <span>{isSubmittingService ? 'Salvando...' : 'Salvar Serviço (NFS-e)'}</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* MODAIS DE MOVIMENTAÇÃO MANUAL E HISTÓRICO DE ESTOQUE */}
       {onCreateStockMovement && (

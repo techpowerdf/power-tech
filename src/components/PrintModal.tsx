@@ -5,9 +5,19 @@ import { WorkOrder, Sale, Quote, StoreSettings, Customer } from '../types';
 import { SaleReceiptDocument } from './SaleReceiptDocument';
 import {
   computeAggregateWarrantyDays,
-  formatDynamicWarrantyTerms,
-  formatWarrantyLabel
+  formatDynamicWorkOrderWarrantyTerms,
+  formatWarrantyLabelOptional,
+  formatWarrantyShort,
+  formatWarrantyShortOptional,
+  resolveItemWarrantyDaysOptional,
+  resolveWorkOrderEffectiveWarrantySummary
 } from '../utils/warrantyHelpers';
+import {
+  formatQuoteCurrency,
+  formatQuoteDate,
+  formatQuoteStatusLabel,
+  getQuoteValidityState
+} from './quotes/quoteHelpers';
 import {
   openWhatsAppWithText,
   formatWorkOrderWhatsAppMessage,
@@ -18,7 +28,11 @@ import {
   sendWorkOrderViaWhatsApp,
   savePdfWithLocationPicker
 } from '../services/whatsapp';
-import { generateAndSavePdf } from '../utils/pdfGenerator';
+import {
+  generateAndSavePdf,
+  prepareAndPrint,
+  waitForElementResourcesReady
+} from '../utils/pdfGenerator';
 
 const WhatsAppIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
   <svg className={className} viewBox="0 0 24 24" fill="currentColor">
@@ -118,23 +132,40 @@ export const PrintModal: React.FC<PrintModalProps> = ({
     }
   };
 
-  const handlePrint = () => {
-    const originalTitle = document.title;
-    document.title = getDocFileName();
-    window.print();
-    setTimeout(() => {
-      document.title = originalTitle;
-    }, 2500);
-  };
-
   const [isSavingPdf, setIsSavingPdf] = useState(false);
+  const [isPreparingPrint, setIsPreparingPrint] = useState(false);
   const [isSendingWhatsApp, setIsSendingWhatsApp] = useState(false);
   const [whatsAppNotice, setWhatsAppNotice] = useState<string | null>(null);
 
+  const getActivePrintableElement = (): HTMLElement | null => {
+    if (typeof document === 'undefined') return null;
+    if (printFormat === 'termica') {
+      return document.getElementById('printable-thermal');
+    }
+    return printableDocRef.current || document.getElementById('printable-document');
+  };
+
+  const handlePrint = async () => {
+    if (isPreparingPrint || isSavingPdf) return;
+    flushSync(() => {
+      setIsPreparingPrint(true);
+    });
+    try {
+      const targetEl = getActivePrintableElement();
+      await prepareAndPrint({
+        element: targetEl,
+        documentTitle: getDocFileName()
+      });
+    } finally {
+      setIsPreparingPrint(false);
+    }
+  };
+
   const handleSavePDF = async () => {
-    const printableElement = document.getElementById('printable-document');
+    if (isSavingPdf || isPreparingPrint) return;
+    const printableElement = getActivePrintableElement();
     if (!printableElement) {
-      window.print();
+      await handlePrint();
       return;
     }
 
@@ -150,7 +181,9 @@ export const PrintModal: React.FC<PrintModalProps> = ({
     if (type === 'os') {
       const os = data as WorkOrder;
       const suffix =
-        osCopiesMode === 'cliente'
+        printFormat === 'termica'
+          ? '_Termica_80mm'
+          : osCopiesMode === 'cliente'
           ? '_Via_Cliente'
           : osCopiesMode === 'inteira'
           ? '_Folha_A4'
@@ -164,13 +197,19 @@ export const PrintModal: React.FC<PrintModalProps> = ({
       filename = `Orcamento_${quote.number || quote.id?.slice(-4) || '0'}_${cleanClient}.pdf`;
     }
 
-    try {
+    flushSync(() => {
       setIsSavingPdf(true);
+    });
+    try {
+      await waitForElementResourcesReady(printableElement);
       await generateAndSavePdf(printableElement, filename);
     } catch (err) {
       console.error('[PrintModal] Erro ao gerar PDF diretamente:', err);
-      // Fallback gracioso: aciona o diálogo de impressão do navegador
-      window.print();
+      // Fallback gracioso: prepara recursos e aciona o diálogo de impressão do navegador
+      await prepareAndPrint({
+        element: printableElement,
+        documentTitle: getDocFileName()
+      });
     } finally {
       setIsSavingPdf(false);
     }
@@ -224,8 +263,13 @@ export const PrintModal: React.FC<PrintModalProps> = ({
       sendSaleReceiptViaWhatsApp(sale, phone, defaultStore, customerObj);
     } else if (type === 'quote') {
       const quote = data as Quote;
-      const text = formatQuoteWhatsAppMessage(quote, defaultStore);
-      openWhatsAppWithText(quote.customerPhone, text);
+      const customerObj =
+        customers && quote.customerId
+          ? customers.find((c) => c.id === quote.customerId)
+          : undefined;
+      const customerDoc = quote.customerDocument || customerObj?.document || (customerObj as any)?.cpfCnpj;
+      const text = formatQuoteWhatsAppMessage(quote, defaultStore, customerDoc);
+      openWhatsAppWithText(quote.customerPhone || customerObj?.whatsapp || customerObj?.phone || '', text);
     }
   };
 
@@ -340,7 +384,8 @@ export const PrintModal: React.FC<PrintModalProps> = ({
                 <p>Ligando: <strong>{os.checklist?.ligando ? 'SIM' : 'NÃO'}</strong></p>
                 <p>Carregador/Fonte: <strong>{os.checklist?.carregadorFonte ? 'SIM' : 'NÃO'}</strong></p>
                 <p>Cabo de Força: <strong>{os.checklist?.caboForca ? 'SIM' : 'NÃO'}</strong></p>
-                <p>Senha Aparelho: <strong>{os.checklist?.senhaAparelho || 'Nenhuma'}</strong></p>
+                <p>Testado na Entrada: <strong>{os.checklist?.testadoNaEntrada ? 'SIM' : 'NÃO'}</strong></p>
+                <p className="col-span-2">Senha Aparelho: <strong>{os.checklist?.senhaAparelho || 'Nenhuma'}</strong></p>
               </div>
               {os.checklist?.avariasVisiveis ? (
                 <p className="mt-1 text-[11px] text-slate-800"><strong>Avarias Visíveis:</strong> {os.checklist.avariasVisiveis}</p>
@@ -391,11 +436,9 @@ export const PrintModal: React.FC<PrintModalProps> = ({
                       </td>
                       <td className="p-1.5 px-2 border-r border-slate-200">
                         {it.description}
-                        {it.warrantyDays !== undefined && (
-                          <span className="block text-[8.5px] text-slate-500">
-                            Garantia: {formatWarrantyLabel(it.warrantyDays)}
-                          </span>
-                        )}
+                        <span className="block text-[8.5px] text-slate-500">
+                          Garantia: {formatWarrantyLabelOptional(resolveItemWarrantyDaysOptional(it))}
+                        </span>
                       </td>
                       <td className="p-1.5 px-2 border-r border-slate-200 text-center">{it.quantity}</td>
                       <td className="p-1.5 px-2 border-r border-slate-200 text-right">R$ {Number(it.unitPrice).toFixed(2)}</td>
@@ -415,7 +458,7 @@ export const PrintModal: React.FC<PrintModalProps> = ({
                   <td colSpan={3} className="p-2 text-left text-xs">
                     {os.discount > 0 && <span>DESCONTO: -R$ {Number(os.discount).toFixed(2)} | </span>}
                     <span>STATUS: {os.status.toUpperCase()}</span>
-                    <span> | GARANTIA: {os.warrantyDays === 0 ? 'SEM GARANTIA' : `${os.warrantyDays !== undefined ? os.warrantyDays : 90} DIAS`}</span>
+                    <span> | GARANTIA: {resolveWorkOrderEffectiveWarrantySummary(os).shortLabel.toUpperCase()}</span>
                     {os.paymentMethod && <span> | PAGTO: {os.paymentMethod.toUpperCase()}{os.paymentStatus === 'pago' ? ' (PAGO)' : ''}</span>}
                   </td>
                   <td className="p-2 text-right text-xs">TOTAL:</td>
@@ -431,7 +474,7 @@ export const PrintModal: React.FC<PrintModalProps> = ({
           <div className="p-2.5 rounded bg-slate-50 border border-slate-200 text-[10px] leading-tight text-slate-600">
             <strong className="block text-slate-800 uppercase mb-0.5">Termo de Garantia e Condições Legais (CDC):</strong>
             <p className="whitespace-pre-line">
-              {formatDynamicWarrantyTerms(os.warrantyDays, defaultStore.warrantyTerms, 'os')}
+              {formatDynamicWorkOrderWarrantyTerms(os, defaultStore.warrantyTerms)}
             </p>
           </div>
 
@@ -550,7 +593,8 @@ export const PrintModal: React.FC<PrintModalProps> = ({
                 <p>LIGANDO: <strong>{os.checklist?.ligando ? 'SIM' : 'NÃO'}</strong></p>
                 <p>FONTE: <strong>{os.checklist?.carregadorFonte ? 'SIM' : 'NÃO'}</strong></p>
                 <p>CABO: <strong>{os.checklist?.caboForca ? 'SIM' : 'NÃO'}</strong></p>
-                <p>SENHA: <strong>{os.checklist?.senhaAparelho || 'NENHUMA'}</strong></p>
+                <p>TESTADO: <strong>{os.checklist?.testadoNaEntrada ? 'SIM' : 'NÃO'}</strong></p>
+                <p className="col-span-2">SENHA: <strong>{os.checklist?.senhaAparelho || 'NENHUMA'}</strong></p>
               </div>
               <p className="mt-0.5 text-[8px] text-slate-700">
                 <strong>AVARIAS VISÍVEIS:</strong> {os.checklist?.avariasVisiveis || 'NENHUMA NOTADA NA ENTRADA'}
@@ -587,11 +631,9 @@ export const PrintModal: React.FC<PrintModalProps> = ({
                       </td>
                       <td className="p-0.5 px-1 border-r border-slate-200">
                         {it.description}
-                        {it.warrantyDays !== undefined && (
-                          <span className="block text-[7.5px] text-slate-500">
-                            Garantia: {formatWarrantyLabel(it.warrantyDays)}
-                          </span>
-                        )}
+                        <span className="block text-[7.5px] text-slate-500">
+                          Garantia: {formatWarrantyLabelOptional(resolveItemWarrantyDaysOptional(it))}
+                        </span>
                       </td>
                       <td className="p-0.5 px-1 border-r border-slate-200 text-center">{it.quantity}</td>
                       <td className="p-0.5 px-1 border-r border-slate-200 text-right">R$ {Number(it.unitPrice).toFixed(2)}</td>
@@ -611,7 +653,7 @@ export const PrintModal: React.FC<PrintModalProps> = ({
                   <td colSpan={3} className="p-0.5 px-1 text-left text-[8.5px]">
                     {os.discount > 0 && <span>DESCONTO: -R$ {Number(os.discount).toFixed(2)} | </span>}
                     <span>STATUS: {os.status.toUpperCase()}</span>
-                    <span> | GARANTIA: {os.warrantyDays === 0 ? 'SEM GARANTIA' : `${os.warrantyDays !== undefined ? os.warrantyDays : 90} DIAS`}</span>
+                    <span> | GARANTIA: {resolveWorkOrderEffectiveWarrantySummary(os).shortLabel.toUpperCase()}</span>
                     {os.paymentMethod && <span> | PAGTO: {os.paymentMethod.toUpperCase()}{os.paymentStatus === 'pago' ? ' (PAGO)' : ''}</span>}
                   </td>
                   <td className="p-0.5 px-1 text-right text-[8.5px]">TOTAL:</td>
@@ -624,11 +666,9 @@ export const PrintModal: React.FC<PrintModalProps> = ({
 
         {/* Rodapé: Termo de Garantia e Assinaturas */}
         <div>
-          <p className="text-[7.5px] leading-tight text-slate-600 bg-slate-50 p-1 rounded border border-slate-200 mb-1">
+          <p className="text-[7.5px] leading-tight text-slate-600 bg-slate-50 p-1 rounded border border-slate-200 mb-1 whitespace-pre-line">
             <strong>TERMO DE GARANTIA:</strong>{' '}
-            {os.warrantyDays === 0
-              ? 'Serviço/equipamento sem garantia conforme acordado entre as partes.'
-              : `Garantia de ${os.warrantyDays !== undefined ? os.warrantyDays : 90} ${(os.warrantyDays ?? 90) === 1 ? 'dia' : 'dias'} sobre serviços e peças aplicadas${(os.warrantyDays ?? 90) === 90 ? ' (Art. 26 CDC)' : ''}. Válida mediante apresentação desta OS e lacres intactos. Não cobre danos por queda, água, descarga elétrica ou violação. Equipamento não retirado em 90 dias sujeito às regras da legislação vigente.`}
+            {formatDynamicWorkOrderWarrantyTerms(os, defaultStore.warrantyTerms)}
           </p>
 
           <div className="grid grid-cols-2 gap-4 text-center text-[8.5px]">
@@ -679,11 +719,11 @@ export const PrintModal: React.FC<PrintModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="print-modal-box bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-5xl overflow-hidden shadow-2xl flex flex-col h-[96vh] sm:h-auto sm:max-h-[92vh]">
+      <div className="print-modal-box bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-6xl overflow-hidden shadow-2xl flex flex-col h-[96vh] sm:h-auto sm:max-h-[92vh]">
         {/* Top bar controls (no-print) */}
         <div className="no-print bg-slate-950 border-b border-slate-800">
           {/* Linha Principal do Cabeçalho */}
-          <div className="p-3 sm:p-4 flex items-center justify-between gap-3">
+          <div className="p-3 sm:p-4 flex items-center justify-between gap-2.5 flex-wrap xl:flex-nowrap">
             <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
               <div className="p-2 rounded-lg bg-blue-600/20 text-blue-400 shrink-0">
                 <Printer className="w-4 h-4 sm:w-5 sm:h-5" />
@@ -846,11 +886,23 @@ export const PrintModal: React.FC<PrintModalProps> = ({
 
               <button
                 type="button"
+                disabled={isPreparingPrint || isSavingPdf}
                 onClick={handlePrint}
-                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold shadow-sm transition active:scale-[0.98]"
+                className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold shadow-sm transition active:scale-[0.98] ${
+                  isPreparingPrint ? 'opacity-70 cursor-wait' : ''
+                }`}
               >
-                <Printer className="w-3.5 h-3.5" />
-                <span>Imprimir</span>
+                {isPreparingPrint ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Preparando...</span>
+                  </>
+                ) : (
+                  <>
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>Imprimir</span>
+                  </>
+                )}
               </button>
 
               <button
@@ -1139,6 +1191,23 @@ export const PrintModal: React.FC<PrintModalProps> = ({
               {/* ========================================================================= */}
               {type === 'quote' && (() => {
                 const quote = data as Quote;
+                const linkedCustomer =
+                  customers && quote.customerId
+                    ? customers.find((c) => c.id === quote.customerId)
+                    : undefined;
+                const customerDoc =
+                  quote.customerDocument || linkedCustomer?.document || (linkedCustomer as any)?.cpfCnpj || '';
+                const validity = getQuoteValidityState(
+                  quote,
+                  Date.now(),
+                  quote.status === 'convertido_os' || quote.status === 'convertido_venda' || Boolean(quote.convertedWorkOrderId)
+                );
+                const quoteItems = Array.isArray(quote.items) ? quote.items : [];
+                const computedSubtotal =
+                  Number(quote.subtotal || 0) > 0
+                    ? Number(quote.subtotal)
+                    : quoteItems.reduce((acc, it) => acc + Number(it?.total || 0), 0);
+
                 return (
                   <div className="space-y-4">
                     {/* Header */}
@@ -1162,59 +1231,85 @@ export const PrintModal: React.FC<PrintModalProps> = ({
                           </p>
                         </div>
                       </div>
-                      <div className="text-right border-l-2 border-slate-300 pl-4">
+                      <div className="text-right border-l-2 border-slate-300 pl-4 shrink-0">
                         <span className="inline-block px-3 py-1 bg-slate-900 text-white font-bold rounded text-xs uppercase mb-1">
-                          Proposta Comercial
+                          Proposta Comercial / Orçamento
                         </span>
                         <p className="text-xl font-black text-slate-900">
                           #{quote.number}
                         </p>
                         <p className="text-[11px] text-slate-500">
-                          Data: {new Date(quote.createdAt).toLocaleDateString('pt-BR')}
+                          Emissão: {formatQuoteDate(quote.createdAt)}
                         </p>
                       </div>
                     </div>
 
-                    <div className="bg-slate-50 p-3 rounded border border-slate-200 flex justify-between">
-                      <div>
+                    <div className="bg-slate-50 p-3 rounded border border-slate-200 flex justify-between gap-4 text-[11px]">
+                      <div className="space-y-0.5 flex-1">
                         <p><strong>Cliente:</strong> {quote.customerName}</p>
-                        <p><strong>Telefone:</strong> {quote.customerPhone}</p>
-                        <p><strong>Equipamento / Demanda:</strong> {quote.equipmentDesc}</p>
+                        {customerDoc && <p><strong>CPF/CNPJ:</strong> {customerDoc}</p>}
+                        <p><strong>Telefone / WhatsApp:</strong> {quote.customerPhone || linkedCustomer?.whatsapp || linkedCustomer?.phone || 'Não informado'}</p>
+                        <p><strong>Equipamento / Demanda:</strong> {quote.equipmentDesc || 'Não informado'}</p>
+                        {quote.reportedIssue && (
+                          <p><strong>Problema Relatado:</strong> {quote.reportedIssue}</p>
+                        )}
                       </div>
-                      <div className="text-right">
-                        <p><strong>Validade da Proposta:</strong> {quote.validDays} dias</p>
-                        <p><strong>Vencimento:</strong> {new Date(quote.validUntil).toLocaleDateString('pt-BR')}</p>
-                        <p><strong>Status:</strong> <span className="uppercase font-bold">{quote.status}</span></p>
+                      <div className="text-right space-y-0.5 shrink-0">
+                        <p><strong>Validade:</strong> {quote.validDays} dias</p>
+                        <p><strong>Vencimento:</strong> {formatQuoteDate(quote.validUntil)}</p>
+                        <p>
+                          <strong>Status:</strong>{' '}
+                          <span className="uppercase font-bold">{formatQuoteStatusLabel(quote.status)}</span>
+                          {validity.isExpired && (
+                            <span className="ml-1 text-rose-700 font-bold">(Vencido)</span>
+                          )}
+                        </p>
                       </div>
                     </div>
 
                     <table className="w-full border-collapse border border-slate-300 text-[11px]">
                       <thead>
                         <tr className="bg-slate-100 border-b border-slate-300 text-left">
-                          <th className="p-1.5 border-r border-slate-300">Tipo</th>
+                          <th className="p-1.5 border-r border-slate-300 w-24">Tipo</th>
                           <th className="p-1.5 border-r border-slate-300">Descrição do Item / Serviço</th>
-                          <th className="p-1.5 border-r border-slate-300 text-center w-16">Qtd</th>
+                          <th className="p-1.5 border-r border-slate-300 text-center w-20">Garantia</th>
+                          <th className="p-1.5 border-r border-slate-300 text-center w-14">Qtd</th>
                           <th className="p-1.5 border-r border-slate-300 text-right w-24">Vl. Unit.</th>
-                          <th className="p-1.5 text-right w-24">Total</th>
+                          <th className="p-1.5 text-right w-24">Subtotal</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {quote.items.map((it, idx) => (
-                          <tr key={idx} className="border-b border-slate-200">
+                        {quoteItems.map((it, idx) => (
+                          <tr key={it.id || idx} className="border-b border-slate-200">
                             <td className="p-1.5 border-r border-slate-200 font-semibold uppercase text-[10px]">
                               {it.type === 'peca' ? 'Peça' : 'Mão de Obra'}
                             </td>
                             <td className="p-1.5 border-r border-slate-200">{it.description}</td>
+                            <td className="p-1.5 border-r border-slate-200 text-center text-[10px]">
+                              {formatWarrantyShortOptional(resolveItemWarrantyDaysOptional(it))}
+                            </td>
                             <td className="p-1.5 border-r border-slate-200 text-center">{it.quantity}</td>
-                            <td className="p-1.5 border-r border-slate-200 text-right">R$ {Number(it.unitPrice).toFixed(2)}</td>
-                            <td className="p-1.5 text-right font-medium">R$ {Number(it.total).toFixed(2)}</td>
+                            <td className="p-1.5 border-r border-slate-200 text-right">{formatQuoteCurrency(it.unitPrice)}</td>
+                            <td className="p-1.5 text-right font-medium">{formatQuoteCurrency(it.total)}</td>
                           </tr>
                         ))}
                       </tbody>
                       <tfoot>
-                        <tr className="bg-slate-200 font-black text-sm text-slate-900">
-                          <td colSpan={4} className="p-2 text-right">VALOR TOTAL ESTIMADO:</td>
-                          <td className="p-2 text-right">R$ {Number(quote.total).toFixed(2)}</td>
+                        {Number(quote.discount || 0) > 0 && (
+                          <>
+                            <tr className="bg-slate-50 border-t border-slate-300 text-slate-700 font-semibold">
+                              <td colSpan={5} className="p-1.5 text-right">Subtotal dos Itens:</td>
+                              <td className="p-1.5 text-right">{formatQuoteCurrency(computedSubtotal)}</td>
+                            </tr>
+                            <tr className="bg-slate-50 text-emerald-700 font-semibold">
+                              <td colSpan={5} className="p-1.5 text-right">Desconto Concedido:</td>
+                              <td className="p-1.5 text-right">- {formatQuoteCurrency(quote.discount)}</td>
+                            </tr>
+                          </>
+                        )}
+                        <tr className="bg-slate-200 font-black text-sm text-slate-900 border-t border-slate-300">
+                          <td colSpan={5} className="p-2 text-right">VALOR TOTAL DA PROPOSTA:</td>
+                          <td className="p-2 text-right">{formatQuoteCurrency(quote.total)}</td>
                         </tr>
                       </tfoot>
                     </table>
@@ -1222,9 +1317,22 @@ export const PrintModal: React.FC<PrintModalProps> = ({
                     {quote.notes && (
                       <div className="p-3 bg-amber-50 border border-amber-200 rounded text-[11px]">
                         <strong>Observações & Condições de Pagamento:</strong>
-                        <p>{quote.notes}</p>
+                        <p className="mt-0.5 whitespace-pre-wrap">{quote.notes}</p>
                       </div>
                     )}
+
+                    <div className="pt-4 mt-4 border-t border-slate-300 grid grid-cols-2 gap-8 text-[10px] text-slate-600">
+                      <div className="text-center">
+                        <div className="border-b border-slate-400 h-8 mb-1" />
+                        <p className="font-semibold text-slate-800 uppercase">{defaultStore.tradeName || defaultStore.storeName}</p>
+                        <p>Responsável Técnico / Comercial</p>
+                      </div>
+                      <div className="text-center">
+                        <div className="border-b border-slate-400 h-8 mb-1" />
+                        <p className="font-semibold text-slate-800 uppercase">{quote.customerName}</p>
+                        <p>De acordo / Aprovação do Cliente</p>
+                      </div>
+                    </div>
                   </div>
                 );
               })()}
@@ -1303,17 +1411,32 @@ export const PrintModal: React.FC<PrintModalProps> = ({
               </div>
 
               <div className="pt-2 text-center text-[10px] leading-tight">
-                {(() => {
+                {type === 'quote' ? (
+                  <p>
+                    Proposta válida por {(data as Quote).validDays || 10} dias (até {formatQuoteDate((data as Quote).validUntil)}).
+                  </p>
+                ) : type === 'os' ? (() => {
+                  const effWarr = resolveWorkOrderEffectiveWarrantySummary(data as WorkOrder);
+                  return (
+                    <p>
+                      {effWarr.explicitDays === 0
+                        ? 'Sem garantia para este serviço/produto.'
+                        : effWarr.hasExplicitOSWarranty
+                        ? `Garantia de ${effWarr.explicitDays} ${effWarr.explicitDays === 1 ? 'dia' : 'dias'}${effWarr.explicitDays === 90 ? ' conforme CDC' : ''}.`
+                        : effWarr.itemsSummary.mode === 'uniform' && effWarr.itemsSummary.uniformDays !== undefined
+                        ? effWarr.itemsSummary.uniformDays === 0
+                          ? 'Sem garantia para este serviço/produto.'
+                          : `Garantia de ${effWarr.itemsSummary.uniformDays} ${effWarr.itemsSummary.uniformDays === 1 ? 'dia' : 'dias'}.`
+                        : effWarr.itemsSummary.mode === 'mixed'
+                        ? `Garantias por item: ${effWarr.itemsSummary.itemEntries.map((e) => `${e.description} (${e.label})`).join(' | ')}.`
+                        : 'Garantia não especificada para os itens.'}
+                    </p>
+                  );
+                })() : (() => {
                   const thermalWarranty =
-                    type === 'os'
-                      ? (data as WorkOrder).warrantyDays !== undefined
-                        ? Number((data as WorkOrder).warrantyDays)
-                        : 90
-                      : type === 'sale'
-                      ? (data as Sale).warrantyDays !== undefined && (data as Sale).warrantyDays !== null
-                        ? Number((data as Sale).warrantyDays)
-                        : computeAggregateWarrantyDays((data as Sale).items || [])
-                      : 90;
+                    (data as Sale).warrantyDays !== undefined && (data as Sale).warrantyDays !== null
+                      ? Number((data as Sale).warrantyDays)
+                      : computeAggregateWarrantyDays((data as Sale).items || []);
                   return (
                     <p>
                       {thermalWarranty === 0
@@ -1364,11 +1487,18 @@ export const PrintModal: React.FC<PrintModalProps> = ({
 
           <button
             type="button"
+            disabled={isPreparingPrint || isSavingPdf}
             onClick={handlePrint}
-            className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-xl bg-blue-600 active:bg-blue-700 text-white text-xs font-bold shadow-md transition active:scale-[0.98]"
+            className={`flex-1 flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-xl bg-blue-600 active:bg-blue-700 text-white text-xs font-bold shadow-md transition active:scale-[0.98] ${
+              isPreparingPrint ? 'opacity-70 cursor-wait' : ''
+            }`}
           >
-            <Printer className="w-4 h-4" />
-            <span>Imprimir</span>
+            {isPreparingPrint ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Printer className="w-4 h-4" />
+            )}
+            <span>{isPreparingPrint ? 'Preparando...' : 'Imprimir'}</span>
           </button>
         </div>
       </div>

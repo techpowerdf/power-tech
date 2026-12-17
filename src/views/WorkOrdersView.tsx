@@ -37,7 +37,7 @@ import {
   Star,
   Image as ImageIcon
 } from 'lucide-react';
-import { WorkOrder, WorkOrderStatus, Customer, Product, ServiceItem, StoreSettings, Sale, Seller, WorkOrderPhotoStage } from '../types';
+import { WorkOrder, WorkOrderStatus, Customer, Product, ServiceItem, StoreSettings, Sale, Seller, WorkOrderPhotoStage, Quote } from '../types';
 import { compressImage, formatFileSize } from '../utils/imageCompressor';
 import {
   openWhatsAppWithText,
@@ -68,15 +68,19 @@ import {
 } from '../utils/reportHelpers';
 import { WarrantySelect } from '../components/WarrantySelect';
 import {
-  computeAggregateWarrantyDays,
   formatWarrantyLabel,
+  formatWarrantyLabelOptional,
   formatWarrantyShort,
-  resolveItemWarrantyDays
+  formatWarrantyShortOptional,
+  resolveItemWarrantyDaysOptional,
+  resolveWorkOrderEffectiveWarrantySummary,
+  summarizeWorkOrderItemsWarranty
 } from '../utils/warrantyHelpers';
 import { getStatusBadgeStyle, STATUS_LABELS } from '../utils/themeCustomizer';
 import { WorkOrdersHeader } from '../components/workOrders/WorkOrdersHeader';
 import { WorkOrdersSummaryCards } from '../components/workOrders/WorkOrdersSummaryCards';
 import { WorkOrderActionsMenu } from '../components/workOrders/WorkOrderActionsMenu';
+import { CustomerAutocomplete } from '../components/workOrders/CustomerAutocomplete';
 
 interface WorkOrdersViewProps {
   workOrders: WorkOrder[];
@@ -87,6 +91,7 @@ interface WorkOrdersViewProps {
   sellers?: Seller[];
   storeSettings?: StoreSettings;
   canDelete?: boolean;
+  canCreateWorkOrder?: boolean;
   canManageInventory?: boolean;
   canViewReports?: boolean;
   onSaveWorkOrder: (os: Partial<WorkOrder>, options?: { deferAutoPrint?: boolean }) => Promise<WorkOrder | void>;
@@ -105,6 +110,8 @@ interface WorkOrdersViewProps {
     workOrderId?: string;
   } | null;
   onOpenGeneralReport?: () => void;
+  quotes?: Quote[];
+  onOpenOriginQuote?: (quoteId: string) => void;
   hideRevenue?: boolean;
   onToggleHideRevenue?: () => void;
 }
@@ -121,6 +128,15 @@ export interface StagedPhoto {
   compressedSizeBytes: number;
 }
 
+const DEFAULT_EMPTY_WORK_ORDER_CHECKLIST = {
+  ligando: false,
+  carregadorFonte: false,
+  caboForca: false,
+  avariasVisiveis: '',
+  senhaAparelho: '',
+  testadoNaEntrada: false
+};
+
 export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
   workOrders,
   customers,
@@ -130,6 +146,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
   sellers = [],
   storeSettings,
   canDelete = true,
+  canCreateWorkOrder = true,
   canManageInventory = true,
   canViewReports = true,
   onSaveWorkOrder,
@@ -144,9 +161,17 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
   resetToOverviewTrigger = 0,
   dashboardNavigationTarget = null,
   onOpenGeneralReport,
+  quotes = [],
+  onOpenOriginQuote,
   hideRevenue = false,
   onToggleHideRevenue
 }) => {
+  const resolveOriginQuoteNumber = (os: WorkOrder): number | string | null => {
+    if (!os.originQuoteId) return null;
+    if (os.originQuoteNumber) return os.originQuoteNumber;
+    const found = quotes.find((q) => q && q.id === os.originQuoteId);
+    return found?.number || null;
+  };
   const [selectedStatus, setSelectedStatus] = useState<string>('todas');
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
@@ -203,6 +228,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
   const { requestConfirmation: requestAdminConfirmation, modalProps: adminModalProps } = useAdminPasswordModal();
 
   // Form State
+  const [customerSearch, setCustomerSearch] = useState<string>('');
   const [customerId, setCustomerId] = useState<string>('');
   const [customerName, setCustomerName] = useState<string>('');
   const [customerPhone, setCustomerPhone] = useState<string>('');
@@ -237,7 +263,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
   const [sellerId, setSellerId] = useState<string>('');
   const [sellerName, setSellerName] = useState<string>('');
   const [discount, setDiscount] = useState<number>(0);
-  const [warrantyDays, setWarrantyDays] = useState<number>(90);
+  const [warrantyDays, setWarrantyDays] = useState<number | undefined>(undefined);
   const [deliveredDate, setDeliveredDate] = useState<string>('');
   const [entryDate, setEntryDate] = useState<string>('');
   const [paymentMethod, setPaymentMethod] = useState<string>('A COMBINAR');
@@ -245,12 +271,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
 
   // Checklist
   const [checklist, setChecklist] = useState({
-    ligando: true,
-    carregadorFonte: true,
-    caboForca: false,
-    avariasVisiveis: '',
-    senhaAparelho: '',
-    testadoNaEntrada: true
+    ...DEFAULT_EMPTY_WORK_ORDER_CHECKLIST
   });
 
   // Items (Peças e Serviços)
@@ -262,12 +283,13 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
   const [selectedProductId, setSelectedProductId] = useState<string>('');
   const [itemQuantity, setItemQuantity] = useState<number>(1);
   const [itemUnitPrice, setItemUnitPrice] = useState<string>('');
+  const [selectedItemWarrantyDays, setSelectedItemWarrantyDays] = useState<number | undefined>(undefined);
   const [customItemDescription, setCustomItemDescription] = useState<string>('');
   const [customItemPrice, setCustomItemPrice] = useState<string>('');
   const [customItemCostPrice, setCustomItemCostPrice] = useState<string>('');
   const [customItemQuantity, setCustomItemQuantity] = useState<number>(1);
   const [customItemCategory, setCustomItemCategory] = useState<'servico' | 'peca'>('servico');
-  const [customItemWarrantyDays, setCustomItemWarrantyDays] = useState<number>(90);
+  const [customItemWarrantyDays, setCustomItemWarrantyDays] = useState<number | undefined>(undefined);
   const [customItemInitialStock, setCustomItemInitialStock] = useState<number>(0);
   const [customItemSaveToSystem, setCustomItemSaveToSystem] = useState<boolean>(false);
   const [isAddingCustomItem, setIsAddingCustomItem] = useState<boolean>(false);
@@ -354,8 +376,10 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
   };
 
   const openNewModal = () => {
+    if (!canCreateWorkOrder) return;
     setActiveMainTab('ordens');
     setEditingOS(null);
+    setCustomerSearch('');
     setCustomerId('');
     setCustomerName('');
     setCustomerPhone('');
@@ -392,30 +416,26 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
     setSellerId('');
     setSellerName('');
     setDiscount(0);
-    setWarrantyDays(90);
+    setWarrantyDays(undefined);
     setDeliveredDate('');
     setEntryDate(new Date().toISOString().slice(0, 16));
     setPaymentMethod('A COMBINAR');
     setPaymentStatus('pendente');
     setChecklist({
-      ligando: true,
-      carregadorFonte: true,
-      caboForca: false,
-      avariasVisiveis: '',
-      senhaAparelho: '',
-      testadoNaEntrada: true
+      ...DEFAULT_EMPTY_WORK_ORDER_CHECKLIST
     });
     setItems([]);
     setSelectedServiceId('');
     setSelectedProductId('');
     setItemQuantity(1);
     setItemUnitPrice('');
+    setSelectedItemWarrantyDays(undefined);
     setCustomItemDescription('');
     setCustomItemPrice('');
     setCustomItemCostPrice('');
     setCustomItemQuantity(1);
     setCustomItemCategory('servico');
-    setCustomItemWarrantyDays(90);
+    setCustomItemWarrantyDays(undefined);
     setCustomItemInitialStock(0);
     setCustomItemSaveToSystem(false);
     setStagedPhotos([]);
@@ -506,7 +526,9 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
           handleSelectCustomer(initialCustomer.id);
         } else {
           setCustomerId(initialCustomer.id);
-          setCustomerName((initialCustomer.name || '').toUpperCase());
+          const upperInitialName = (initialCustomer.name || '').toUpperCase();
+          setCustomerSearch(upperInitialName);
+          setCustomerName(upperInitialName);
           setCustomerPhone(initialCustomer.whatsapp || initialCustomer.phone || '');
           setCustomerCpf(initialCustomer.document || '');
           setCustomerEmail(initialCustomer.email || '');
@@ -558,6 +580,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
 
   const openEditModal = (os: WorkOrder) => {
     setEditingOS(os);
+    setCustomerSearch(os.customerName || '');
     setCustomerId(os.customerId || '');
     setCustomerName(os.customerName || '');
     setCustomerPhone(os.customerPhone || '');
@@ -594,7 +617,11 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
     setSellerId(os.sellerId || '');
     setSellerName(os.sellerName || '');
     setDiscount(os.discount || 0);
-    setWarrantyDays(os.warrantyDays !== undefined ? os.warrantyDays : 90);
+    setWarrantyDays(
+      os.warrantyDays !== undefined && os.warrantyDays !== null
+        ? Number(os.warrantyDays)
+        : undefined
+    );
     setDeliveredDate(os.deliveredDate || '');
     setPaymentMethod(os.paymentMethod || 'A COMBINAR');
     setPaymentStatus(os.paymentStatus || 'pendente');
@@ -606,20 +633,23 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
         : new Date().toISOString().slice(0, 16)
     );
     setChecklist(
-      os.checklist || {
-        ligando: true,
-        carregadorFonte: false,
-        caboForca: false,
-        avariasVisiveis: '',
-        senhaAparelho: '',
-        testadoNaEntrada: true
-      }
+      os.checklist
+        ? {
+            ligando: Boolean(os.checklist.ligando),
+            carregadorFonte: Boolean(os.checklist.carregadorFonte),
+            caboForca: Boolean(os.checklist.caboForca),
+            avariasVisiveis: os.checklist.avariasVisiveis || '',
+            senhaAparelho: os.checklist.senhaAparelho || '',
+            testadoNaEntrada: Boolean(os.checklist.testadoNaEntrada)
+          }
+        : { ...DEFAULT_EMPTY_WORK_ORDER_CHECKLIST }
     );
     setItems(os.items || []);
     setSelectedServiceId('');
     setSelectedProductId('');
     setItemQuantity(1);
     setItemUnitPrice('');
+    setSelectedItemWarrantyDays(undefined);
     setStagedPhotos([]);
     setIsProcessingPhotos(false);
     setPhotoProcessingMessage('');
@@ -798,8 +828,12 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
 
   const handleSelectCustomer = (id: string) => {
     setCustomerId(id);
+    if (!id) {
+      return;
+    }
     const c = customers.find((cust) => cust.id === id);
     if (c) {
+      setCustomerSearch((c.name || '').toUpperCase());
       setCustomerName((c.name || '').toUpperCase());
       setCustomerTradeName((c.tradeName || '').toUpperCase());
       setCustomerStateRegistration((c.stateRegistration || '').toUpperCase());
@@ -832,12 +866,77 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
     }
   };
 
+  const handleAutocompleteSelectCustomer = (selected: Customer | null) => {
+    if (!selected) {
+      setCustomerId('');
+      setCustomerSearch('');
+      setCustomerName('');
+      setCustomerPhone('');
+      setCustomerAddress('');
+      setCustomerCpf('');
+      setCustomerEmail('');
+      setCustomerTradeName('');
+      setCustomerStateRegistration('');
+      setCustomerStatus('');
+      setCustomerOpeningDate('');
+      setCustomerCnae('');
+      setCustomerLegalNature('');
+      setCustomerPartners('');
+      setCustomerCep('');
+      setCustomerStreet('');
+      setCustomerNumber('');
+      setCustomerComplement('');
+      setCustomerNeighborhood('');
+      setCustomerCity('');
+      setCustomerState('');
+      setCnpjFeedback(null);
+      return;
+    }
+    handleSelectCustomer(selected.id);
+  };
+
+  const handleOpenNewOSFromHistory = (selectedCust: Customer) => {
+    if (!canCreateWorkOrder) return;
+    openNewModal();
+
+    const cleanTargetDoc = cleanDigits(selectedCust.document || (selectedCust as any).cpfCnpj);
+    const cleanTargetPhone = cleanDigits(selectedCust.whatsapp || selectedCust.phone);
+    const matched =
+      customers.find((cust) => cust.id === selectedCust.id) ||
+      (cleanTargetDoc.length >= 11
+        ? customers.find((cust) => cleanDigits(cust.document) === cleanTargetDoc)
+        : undefined) ||
+      (cleanTargetPhone.length >= 8
+        ? customers.find((cust) => {
+            const cp = cleanDigits(cust.phone);
+            const cw = cleanDigits(cust.whatsapp);
+            return cp === cleanTargetPhone || cw === cleanTargetPhone;
+          })
+        : undefined);
+
+    if (matched) {
+      handleSelectCustomer(matched.id);
+      return;
+    }
+
+    const isSyntheticId = !selectedCust.id || String(selectedCust.id).startsWith('os-cust-');
+    setCustomerId(isSyntheticId ? '' : selectedCust.id);
+    const upperName = (selectedCust.name || '').toUpperCase();
+    setCustomerSearch(upperName);
+    setCustomerName(upperName);
+    setCustomerPhone(selectedCust.whatsapp || selectedCust.phone || '');
+    setCustomerCpf(selectedCust.document || '');
+    setCustomerEmail(selectedCust.email || '');
+    setCustomerAddress((selectedCust.street || '').toUpperCase());
+  };
+
   const handleItemTypeChange = (type: 'peca' | 'servico' | 'avulso') => {
     setSelectedItemType(type);
     setSelectedServiceId('');
     setSelectedProductId('');
     setItemQuantity(1);
     setItemUnitPrice('');
+    setSelectedItemWarrantyDays(undefined);
   };
 
   const handleServiceChange = (id: string) => {
@@ -846,8 +945,14 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
     if (s) {
       setItemUnitPrice(Number(s.price || 0).toFixed(2));
       setItemQuantity(1);
+      setSelectedItemWarrantyDays(
+        s.defaultWarrantyDays !== undefined && s.defaultWarrantyDays !== null
+          ? Math.max(0, Math.round(Number(s.defaultWarrantyDays)))
+          : undefined
+      );
     } else {
       setItemUnitPrice('');
+      setSelectedItemWarrantyDays(undefined);
     }
   };
 
@@ -857,8 +962,14 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
     if (p) {
       setItemUnitPrice(Number(p.sellingPrice || 0).toFixed(2));
       setItemQuantity(1);
+      setSelectedItemWarrantyDays(
+        p.warrantyDays !== undefined && p.warrantyDays !== null
+          ? Math.max(0, Math.round(Number(p.warrantyDays)))
+          : undefined
+      );
     } else {
       setItemUnitPrice('');
+      setSelectedItemWarrantyDays(undefined);
     }
   };
 
@@ -874,7 +985,12 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
         const parsedPrice = rawPrice ? parseFloat(rawPrice.replace(',', '.')) : s.price;
         const unitPrice = isNaN(parsedPrice) || parsedPrice < 0 ? Number(s.price || 0) : parsedPrice;
         const total = qty * unitPrice;
-        const itemWarranty = s.defaultWarrantyDays !== undefined ? Number(s.defaultWarrantyDays) : 90;
+        const itemWarranty =
+          selectedItemWarrantyDays !== undefined
+            ? Number(selectedItemWarrantyDays)
+            : s.defaultWarrantyDays !== undefined && s.defaultWarrantyDays !== null
+            ? Number(s.defaultWarrantyDays)
+            : undefined;
 
         const nextItems = [
           ...items,
@@ -885,16 +1001,16 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
             quantity: qty,
             unitPrice: unitPrice,
             ...(canViewReports && !hideRevenue && s.costPrice !== undefined ? { costPrice: Number(s.costPrice || 0) } : {}),
-            warrantyDays: itemWarranty,
+            ...(itemWarranty !== undefined ? { warrantyDays: itemWarranty } : {}),
             total: total,
             serviceId: s.id
           }
         ];
         setItems(nextItems);
-        setWarrantyDays(computeAggregateWarrantyDays(nextItems, products, services));
         setSelectedServiceId('');
         setItemUnitPrice('');
         setItemQuantity(1);
+        setSelectedItemWarrantyDays(undefined);
       }
     } else if (selectedItemType === 'peca' && selectedProductId) {
       const p = products.find((prod) => prod.id === selectedProductId);
@@ -932,7 +1048,12 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
         const parsedPrice = rawPrice ? parseFloat(rawPrice.replace(',', '.')) : p.sellingPrice;
         const unitPrice = isNaN(parsedPrice) || parsedPrice < 0 ? Number(p.sellingPrice || 0) : parsedPrice;
         const total = qty * unitPrice;
-        const itemWarranty = p.warrantyDays !== undefined ? Number(p.warrantyDays) : 90;
+        const itemWarranty =
+          selectedItemWarrantyDays !== undefined
+            ? Number(selectedItemWarrantyDays)
+            : p.warrantyDays !== undefined && p.warrantyDays !== null
+            ? Number(p.warrantyDays)
+            : undefined;
 
         const nextItems = [
           ...items,
@@ -943,16 +1064,16 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
             quantity: qty,
             unitPrice: unitPrice,
             ...(canViewReports && !hideRevenue && p.costPrice !== undefined ? { costPrice: Number(p.costPrice || 0) } : {}),
-            warrantyDays: itemWarranty,
+            ...(itemWarranty !== undefined ? { warrantyDays: itemWarranty } : {}),
             total: total,
             productId: p.id
           }
         ];
         setItems(nextItems);
-        setWarrantyDays(computeAggregateWarrantyDays(nextItems, products, services));
         setSelectedProductId('');
         setItemUnitPrice('');
         setItemQuantity(1);
+        setSelectedItemWarrantyDays(undefined);
       }
     } else if (selectedItemType === 'avulso') {
       const desc = customItemDescription.trim();
@@ -1003,7 +1124,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
               stock: initialStock,
               minStock: 1,
               unit: 'UN',
-              warrantyDays: Number(customItemWarrantyDays),
+              warrantyDays: customItemWarrantyDays !== undefined ? Number(customItemWarrantyDays) : undefined,
               isActive: true,
               clientRequestId: generateClientRequestId('prod-os-quick')
             };
@@ -1031,7 +1152,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
               costPrice,
               price,
               estimatedHours: 1,
-              defaultWarrantyDays: Number(customItemWarrantyDays),
+              defaultWarrantyDays: customItemWarrantyDays !== undefined ? Number(customItemWarrantyDays) : undefined,
               description: desc.toUpperCase()
             };
             const savedSrv = onSaveService ? await onSaveService(newSrv) : await api.createService(newSrv);
@@ -1060,7 +1181,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
           quantity: qty,
           unitPrice: price,
           ...(customCostValue !== undefined ? { costPrice: customCostValue } : {}),
-          warrantyDays: Number(customItemWarrantyDays),
+          ...(customItemWarrantyDays !== undefined ? { warrantyDays: Number(customItemWarrantyDays) } : {}),
           total: itemTotal,
           ...(registeredProductId ? { productId: registeredProductId, isCustom: false } : {}),
           ...(registeredServiceId ? { serviceId: registeredServiceId, isCustom: false } : {}),
@@ -1068,12 +1189,11 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
         }
       ];
       setItems(nextItems);
-      setWarrantyDays(computeAggregateWarrantyDays(nextItems, products, services));
       setCustomItemDescription('');
       setCustomItemPrice('');
       setCustomItemCostPrice('');
       setCustomItemQuantity(1);
-      setCustomItemWarrantyDays(90);
+      setCustomItemWarrantyDays(undefined);
       setCustomItemInitialStock(0);
       setCustomItemSaveToSystem(false);
     }
@@ -1151,10 +1271,22 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
   const handleRemoveItem = (index: number) => {
     const nextItems = items.filter((_, idx) => idx !== index);
     setItems(nextItems);
-    if (nextItems.length > 0) {
-      setWarrantyDays(computeAggregateWarrantyDays(nextItems, products, services));
-    }
   };
+
+  const itemsWarrantySummary = useMemo(
+    () => summarizeWorkOrderItemsWarranty(items, products, services),
+    [items, products, services]
+  );
+
+  const resolvedSubmittedWarrantyDays = useMemo(() => {
+    if (warrantyDays !== undefined && warrantyDays !== null && !Number.isNaN(Number(warrantyDays))) {
+      return Math.max(0, Math.round(Number(warrantyDays)));
+    }
+    if (itemsWarrantySummary.mode === 'uniform' && itemsWarrantySummary.uniformDays !== undefined) {
+      return itemsWarrantySummary.uniformDays;
+    }
+    return null;
+  }, [warrantyDays, itemsWarrantySummary]);
 
   const partsTotal = items
     .filter((it) => it.type === 'peca')
@@ -1226,7 +1358,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
       servicesTotal,
       discount,
       total: totalCalculated,
-      warrantyDays,
+      warrantyDays: resolvedSubmittedWarrantyDays,
       technicianName: technicianName.trim().toUpperCase(),
       sellerId: sellerId || undefined,
       sellerName: (sellerId
@@ -1761,6 +1893,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
           ).length
         }
         onOpenCreateModal={openNewModal}
+        canCreateWorkOrder={canCreateWorkOrder}
         canViewReports={canViewReports}
         hideRevenue={hideRevenue}
         onToggleHideRevenue={onToggleHideRevenue}
@@ -1937,6 +2070,23 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                               Entregue: {new Date(os.deliveredDate).toLocaleDateString('pt-BR')}
                             </span>
                           )}
+                          {os.originQuoteId && (
+                            onOpenOriginQuote ? (
+                              <button
+                                type="button"
+                                onClick={() => onOpenOriginQuote(os.originQuoteId!)}
+                                className="mt-1 inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-300 border border-purple-500/30 hover:bg-purple-500/25 transition"
+                                title="Abrir orçamento de origem"
+                              >
+                                <ExternalLink className="w-2.5 h-2.5" />
+                                <span>Orç. #{resolveOriginQuoteNumber(os) || 'Origem'}</span>
+                              </button>
+                            ) : (
+                              <span className="mt-1 inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-300 border border-purple-500/30">
+                                <span>Orç. #{resolveOriginQuoteNumber(os) || 'Origem'}</span>
+                              </span>
+                            )
+                          )}
                         </td>
                         <td className="py-3 px-3 max-w-[190px] align-top">
                           <button
@@ -1975,15 +2125,27 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                                 <span className="text-[10px] text-slate-400 uppercase truncate max-w-[180px]">
                                   {os.equipmentType} &bull; S/N: {os.serialNumber || 'N/A'}{os.configuration ? ` • ${os.configuration}` : ''}
                                 </span>
-                                {os.warrantyDays === 0 ? (
-                                  <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-400 font-bold border border-amber-500/20">
-                                    Sem garantia
-                                  </span>
-                                ) : (
-                                  <span className="text-[9px] px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-400 font-bold border border-blue-500/20">
-                                    {formatWarrantyShort(os.warrantyDays)}
-                                  </span>
-                                )}
+                                {(() => {
+                                  const wSummary = resolveWorkOrderEffectiveWarrantySummary(os, products, services);
+                                  const isNone = wSummary.explicitDays === 0 || (wSummary.itemsSummary.mode === 'uniform' && wSummary.itemsSummary.uniformDays === 0);
+                                  const isUnspecified = !wSummary.hasExplicitOSWarranty && (wSummary.itemsSummary.mode === 'empty' || wSummary.itemsSummary.mode === 'unspecified');
+                                  return (
+                                    <span
+                                      className={`text-[9px] px-1.5 py-0.5 rounded font-bold border ${
+                                        isNone
+                                          ? 'bg-amber-500/10 text-amber-400 border-amber-500/20'
+                                          : isUnspecified
+                                          ? 'bg-slate-800/80 text-slate-400 border-slate-700'
+                                          : wSummary.itemsSummary.mode === 'mixed' && !wSummary.hasExplicitOSWarranty
+                                          ? 'bg-indigo-500/10 text-indigo-300 border-indigo-500/30'
+                                          : 'bg-blue-500/10 text-blue-400 border-blue-500/20'
+                                      }`}
+                                      title={wSummary.label}
+                                    >
+                                      {wSummary.shortLabel}
+                                    </span>
+                                  );
+                                })()}
                               </div>
                               {(os.reportedIssue || os.reportedDefect) && (
                                 <p className="text-[10px] text-slate-400 truncate mt-1">
@@ -2111,6 +2273,21 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                         <span className="text-[10px] text-slate-400 truncate">
                           {os.entryDate ? new Date(os.entryDate).toLocaleDateString('pt-BR') : '-'}
                         </span>
+                        {os.originQuoteId && (
+                          onOpenOriginQuote ? (
+                            <button
+                              type="button"
+                              onClick={() => onOpenOriginQuote(os.originQuoteId!)}
+                              className="inline-flex items-center gap-1 text-[9px] font-bold px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-300 border border-purple-500/30 shrink-0"
+                            >
+                              <span>Orç. #{resolveOriginQuoteNumber(os) || 'Origem'}</span>
+                            </button>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-[9px] font-bold px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-300 border border-purple-500/30 shrink-0">
+                              <span>Orç. #{resolveOriginQuoteNumber(os) || 'Origem'}</span>
+                            </span>
+                          )
+                        )}
                       </div>
                       <div className="shrink-0">
                         <select
@@ -2198,7 +2375,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                     {/* Rodapé Mobile com Ações Organizadas */}
                     <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
                       <span className="text-[10px] text-slate-400">
-                        {os.warrantyDays === 0 ? 'Sem garantia' : formatWarrantyShort(os.warrantyDays)}
+                        {resolveWorkOrderEffectiveWarrantySummary(os, products, services).shortLabel}
                       </span>
                       <WorkOrderActionsMenu
                         compact
@@ -2463,15 +2640,22 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                                 <span className="text-[10px] text-slate-500 uppercase">
                                   {os.equipmentType} &bull; S/N: {os.serialNumber || 'N/A'}{os.configuration ? ` • ${os.configuration}` : ''}
                                 </span>
-                                {os.warrantyDays === 0 ? (
-                                  <span className="text-[9px] px-1.5 py-0.2 rounded bg-amber-500/10 text-amber-400 font-bold border border-amber-500/20">
-                                    Sem garantia
-                                  </span>
-                                ) : (
-                                  <span className="text-[9px] px-1.5 py-0.2 rounded bg-indigo-500/10 text-indigo-400 font-bold border border-indigo-500/20">
-                                    {formatWarrantyShort(os.warrantyDays)}
-                                  </span>
-                                )}
+                                {(() => {
+                                  const wSummary = resolveWorkOrderEffectiveWarrantySummary(os, products, services);
+                                  const isNone = wSummary.explicitDays === 0 || (wSummary.itemsSummary.mode === 'uniform' && wSummary.itemsSummary.uniformDays === 0);
+                                  return (
+                                    <span
+                                      className={`text-[9px] px-1.5 py-0.2 rounded font-bold border ${
+                                        isNone
+                                          ? 'bg-amber-500/10 text-amber-400 border-amber-500/20'
+                                          : 'bg-indigo-500/10 text-indigo-400 border-indigo-500/20'
+                                      }`}
+                                      title={wSummary.label}
+                                    >
+                                      {wSummary.shortLabel}
+                                    </span>
+                                  );
+                                })()}
                               </div>
                             </div>
                           </div>
@@ -3118,7 +3302,9 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <div>
                     <div className="flex items-center justify-between mb-1">
-                      <label className="text-[11px] text-slate-400 block">Selecionar Cliente Cadastrado</label>
+                      <label htmlFor="os-customer-select" className="text-[11px] text-slate-400 block">
+                        Selecionar Cliente Cadastrado
+                      </label>
                       {customerId && (
                         <button
                           type="button"
@@ -3137,20 +3323,13 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                         </button>
                       )}
                     </div>
-                    <select
-                      id="os-customer-select"
-                      name="customerId"
-                      value={customerId}
-                      onChange={(e) => handleSelectCustomer(e.target.value)}
-                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-blue-500"
-                    >
-                      <option value="">Cliente Avulso / Balcão</option>
-                      {customers.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name} {c.document ? `(${c.document})` : ''} - {c.phone || c.whatsapp}
-                        </option>
-                      ))}
-                    </select>
+                    <CustomerAutocomplete
+                      customers={customers}
+                      selectedCustomerId={customerId}
+                      searchText={customerSearch}
+                      onSearchTextChange={setCustomerSearch}
+                      onSelectCustomer={handleAutocompleteSelectCustomer}
+                    />
                     {customerId && (
                       <div className="mt-1 flex items-center justify-between text-[11px]">
                         <span className="text-slate-400">Cliente selecionado</span>
@@ -3994,7 +4173,11 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                           <option value="">Selecione o serviço da tabela...</option>
                           {services.map((s) => (
                             <option key={s.id} value={s.id}>
-                              {s.name} (Padrão: R$ {Number(s.price).toFixed(2)} • {formatWarrantyShort(s.defaultWarrantyDays)})
+                              {s.name} (Padrão: R$ {Number(s.price).toFixed(2)} •{' '}
+                              {s.defaultWarrantyDays !== undefined && s.defaultWarrantyDays !== null
+                                ? formatWarrantyShort(s.defaultWarrantyDays)
+                                : 'Garantia não informada'}
+                              )
                             </option>
                           ))}
                         </select>
@@ -4014,7 +4197,10 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                           <option value="">Selecione a peça do estoque (saldo disponível)...</option>
                           {physicalActiveProducts.map((p) => (
                             <option key={p.id} value={p.id} disabled={Number(p.stock ?? 0) <= 0}>
-                              {p.name} (Estoque: {p.stock}{Number(p.stock ?? 0) <= 0 ? ' - Sem saldo' : ''}) - R$ {Number(p.sellingPrice).toFixed(2)} • {formatWarrantyShort(p.warrantyDays)}
+                              {p.name} (Estoque: {p.stock}{Number(p.stock ?? 0) <= 0 ? ' - Sem saldo' : ''}) - R$ {Number(p.sellingPrice).toFixed(2)} •{' '}
+                              {p.warrantyDays !== undefined && p.warrantyDays !== null
+                                ? formatWarrantyShort(p.warrantyDays)
+                                : 'Garantia não informada'}
                             </option>
                           ))}
                         </select>
@@ -4140,6 +4326,22 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                         </div>
                       </div>
 
+                      {(selectedItemType === 'servico' || selectedItemType === 'peca') && (
+                        <div className="min-w-[170px]">
+                          <label htmlFor="os-selected-item-warranty" className="text-[10px] text-slate-400 font-bold uppercase block mb-1">
+                            Garantia deste Item:
+                          </label>
+                          <WarrantySelect
+                            id="os-selected-item-warranty"
+                            value={selectedItemWarrantyDays}
+                            onChange={setSelectedItemWarrantyDays}
+                            allowEmpty
+                            emptyLabel="Não informada"
+                            title="Garantia carregada do cadastro do item (edite se necessário)"
+                          />
+                        </div>
+                      )}
+
                       {selectedItemType === 'avulso' && (
                         <>
                           {!hideRevenue && canViewReports && (
@@ -4176,7 +4378,9 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                             <WarrantySelect
                               value={customItemWarrantyDays}
                               onChange={setCustomItemWarrantyDays}
-                              title="Escolha a garantia deste item ou serviço avulso"
+                              allowEmpty
+                              emptyLabel="Não informada"
+                              title="Escolha a garantia deste item ou serviço avulso (opcional)"
                             />
                           </div>
                         </>
@@ -4244,14 +4448,23 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                     </div>
                   </div>
 
-                  {/* Dica de valor padrão */}
+                  {/* Dica de garantia do cadastro do item selecionado */}
                   {selectedItemType === 'servico' && selectedServiceId && (() => {
                     const selSrv = services.find((srv) => srv.id === selectedServiceId);
+                    const hasRegisteredWarranty = selSrv?.defaultWarrantyDays !== undefined && selSrv?.defaultWarrantyDays !== null;
                     return (
                       <div className="text-[11px] text-blue-400/90 flex items-center gap-1 pl-0.5 flex-wrap">
                         <span>
-                          💡 <strong>Tabela carregada:</strong> Garantia cadastrada:{' '}
-                          <strong>{formatWarrantyLabel(selSrv?.defaultWarrantyDays)}</strong> (atualiza automaticamente a OS ao adicionar).
+                          {hasRegisteredWarranty ? (
+                            <>
+                              💡 <strong>Garantia do serviço cadastrado:</strong>{' '}
+                              <strong>{formatWarrantyLabelOptional(selSrv?.defaultWarrantyDays)}</strong> (vinculada automaticamente a este item).
+                            </>
+                          ) : (
+                            <>
+                              ℹ️ <strong>Este serviço não possui garantia cadastrada</strong> (nenhum prazo presumido; informe manualmente se aplicável).
+                            </>
+                          )}
                         </span>
                       </div>
                     );
@@ -4259,27 +4472,36 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
 
                   {selectedItemType === 'peca' && selectedProductId && (() => {
                     const selProd = products.find((prod) => prod.id === selectedProductId);
+                    const hasRegisteredWarranty = selProd?.warrantyDays !== undefined && selProd?.warrantyDays !== null;
                     return (
                       <div className="text-[11px] text-amber-400/90 flex items-center gap-1 pl-0.5 flex-wrap">
                         <span>
-                          💡 <strong>Estoque carregado:</strong> Garantia cadastrada:{' '}
-                          <strong>{formatWarrantyLabel(selProd?.warrantyDays)}</strong> (atualiza automaticamente a OS ao adicionar).
+                          {hasRegisteredWarranty ? (
+                            <>
+                              💡 <strong>Garantia do produto cadastrado:</strong>{' '}
+                              <strong>{formatWarrantyLabelOptional(selProd?.warrantyDays)}</strong> (vinculada automaticamente a este item).
+                            </>
+                          ) : (
+                            <>
+                              ℹ️ <strong>Este produto não possui garantia cadastrada</strong> (nenhum prazo presumido; informe manualmente se aplicável).
+                            </>
+                          )}
                         </span>
                       </div>
                     );
                   })()}
                 </div>
 
-                {/* Lista de Itens Adicionados (com opção de alterar valores e quantidades) */}
+                {/* Lista de Itens Adicionados (com opção de alterar valores, garantia e quantidades) */}
                 <div className="space-y-1.5 mt-2">
                   {items.map((it, idx) => {
-                    const itemWarr = resolveItemWarrantyDays(it, products, services);
+                    const itemWarr = resolveItemWarrantyDaysOptional(it, products, services);
                     return (
                     <div
                       key={idx}
                       className="flex flex-col sm:flex-row sm:items-center justify-between p-2 rounded-lg bg-slate-900 border border-slate-800 text-xs gap-2"
                     >
-                      <div className="flex items-center gap-2 flex-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-1 min-w-0 flex-wrap">
                         <span
                           className={`text-[9px] font-bold px-1.5 py-0.5 rounded uppercase shrink-0 ${
                             it.isCustom
@@ -4296,12 +4518,14 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                         </span>
                         <span
                           className={`text-[9px] font-bold px-1.5 py-0.5 rounded shrink-0 ${
-                            itemWarr === 0
+                            itemWarr === undefined
+                              ? 'bg-slate-800 text-slate-400 border border-slate-700'
+                              : itemWarr === 0
                               ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
                               : 'bg-emerald-500/10 text-emerald-300 border border-emerald-500/30'
                           }`}
                         >
-                          {formatWarrantyShort(itemWarr)}
+                          {formatWarrantyShortOptional(itemWarr)}
                         </span>
                         {it.isCustom && !it.productId && !it.serviceId && (it.type === 'servico' || canManageInventory) ? (
                           <button
@@ -4377,6 +4601,32 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                                 setItems(items.map((item, i) => i === idx ? { ...item, unitPrice: val, total: item.quantity * val } : item));
                               }}
                               className="w-20 bg-slate-950 border border-slate-700 focus:border-blue-500 rounded pl-5 pr-1.5 py-1 text-xs text-white font-bold text-right font-mono"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1" title="Alterar garantia individual deste item">
+                          <span className="text-[10px] text-slate-400">Garantia:</span>
+                          <div className="w-36">
+                            <WarrantySelect
+                              value={itemWarr}
+                              allowEmpty
+                              emptyLabel="Não informada"
+                              onChange={(daysVal) => {
+                                setItems(
+                                  items.map((item, i) => {
+                                    if (i !== idx) return item;
+                                    const next = { ...item };
+                                    if (daysVal === undefined || daysVal === null) {
+                                      delete next.warrantyDays;
+                                    } else {
+                                      next.warrantyDays = Number(daysVal);
+                                    }
+                                    return next;
+                                  })
+                                );
+                              }}
+                              className="py-1 px-1.5 text-[11px]"
                             />
                           </div>
                         </div>
@@ -4468,15 +4718,46 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                 </div>
                 <div>
                   <label htmlFor="os-warranty-days" className="text-[11px] text-slate-400 block mb-1 font-semibold text-slate-300">
-                    Garantia da OS (Automática / Editável)
+                    Garantia Manual da OS (Opcional)
                   </label>
                   <WarrantySelect
                     id="os-warranty-days"
                     name="warrantyDays"
                     value={warrantyDays}
                     onChange={setWarrantyDays}
-                    title="Atualizada automaticamente conforme serviços e peças inseridos, ou ajuste manualmente"
+                    allowEmpty
+                    emptyLabel="Vinculada aos itens (sem padrão automático)"
+                    title="Deixe vinculado aos itens ou informe um prazo manual específico para a OS"
                   />
+                  {warrantyDays !== undefined && warrantyDays !== null ? (
+                    <p className="mt-1 text-[10px] text-indigo-300 font-medium">
+                      Garantia manual informada: <strong>{formatWarrantyLabel(warrantyDays)}</strong>.
+                    </p>
+                  ) : itemsWarrantySummary.mode === 'empty' ? (
+                    <p className="mt-1 text-[10px] text-slate-400">
+                      Nenhuma garantia automática predefinida; será exibida conforme os itens adicionados ou definição manual.
+                    </p>
+                  ) : itemsWarrantySummary.mode === 'unspecified' ? (
+                    <p className="mt-1 text-[10px] text-slate-400">
+                      Os itens selecionados não possuem prazo de garantia cadastrado.
+                    </p>
+                  ) : itemsWarrantySummary.mode === 'uniform' && itemsWarrantySummary.uniformDays !== undefined ? (
+                    <p className="mt-1 text-[10px] text-emerald-300 font-medium">
+                      Prazo dos itens selecionados: <strong>{formatWarrantyLabel(itemsWarrantySummary.uniformDays)}</strong>.
+                    </p>
+                  ) : (
+                    <div className="mt-1.5 p-2 rounded-lg bg-slate-900 border border-slate-800 space-y-1 text-[10px]">
+                      <span className="font-bold text-indigo-300 block">
+                        Prazos distintos por item (preservados individualmente):
+                      </span>
+                      {itemsWarrantySummary.itemEntries.map((entry) => (
+                        <div key={entry.index} className="flex items-center justify-between gap-2 text-slate-300">
+                          <span className="truncate">{entry.description}</span>
+                          <span className="font-semibold text-white shrink-0">{entry.label}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
                 <div>
                   <label className="text-[11px] text-slate-400 block mb-1">Desconto Concedido (R$)</label>
@@ -4657,6 +4938,27 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                         Ordem de Serviço #{viewingOS.number}
                       </h3>
                       {getStatusBadge(viewingOS.status)}
+                      {viewingOS.originQuoteId && (
+                        onOpenOriginQuote ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const qId = viewingOS.originQuoteId!;
+                              setViewingOS(null);
+                              onOpenOriginQuote(qId);
+                            }}
+                            className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/30 hover:bg-purple-500/30 transition"
+                            title="Navegar para o orçamento de origem"
+                          >
+                            <ExternalLink className="w-3 h-3" />
+                            <span>Origem: Orçamento #{resolveOriginQuoteNumber(viewingOS) || 'Vinculado'}</span>
+                          </button>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/30">
+                            <span>Origem: Orçamento #{resolveOriginQuoteNumber(viewingOS) || 'Vinculado'}</span>
+                          </span>
+                        )
+                      )}
                     </div>
                     <p className="text-[11px] sm:text-xs text-slate-400 truncate">
                       {viewingOS.brand} {viewingOS.model} &bull; Entrada em {new Date(viewingOS.entryDate || (viewingOS as any).createdAt || Date.now()).toLocaleDateString('pt-BR')} às {new Date(viewingOS.entryDate || (viewingOS as any).createdAt || Date.now()).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
@@ -4950,15 +5252,22 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                             </td>
                             <td className="py-2 px-3 text-white font-medium">
                               <span>{it.description}</span>
-                              {it.warrantyDays !== undefined && (
-                                <span className={`ml-2 text-[9px] px-1.5 py-0.2 rounded font-bold ${
-                                  it.warrantyDays === 0
-                                    ? 'bg-amber-500/15 text-amber-300'
-                                    : 'bg-indigo-500/15 text-indigo-300'
-                                }`}>
-                                  {formatWarrantyShort(it.warrantyDays)}
-                                </span>
-                              )}
+                              {(() => {
+                                const wDays = resolveItemWarrantyDaysOptional(it, products, services);
+                                return (
+                                  <span
+                                    className={`ml-2 text-[9px] px-1.5 py-0.2 rounded font-bold ${
+                                      wDays === undefined
+                                        ? 'bg-slate-800 text-slate-400'
+                                        : wDays === 0
+                                        ? 'bg-amber-500/15 text-amber-300'
+                                        : 'bg-indigo-500/15 text-indigo-300'
+                                    }`}
+                                  >
+                                    {formatWarrantyShortOptional(wDays)}
+                                  </span>
+                                );
+                              })()}
                             </td>
                             <td className="py-2 px-3 text-center">{it.quantity}</td>
                             <td className="py-2 px-3 text-right">R$ {Number(it.unitPrice || 0).toFixed(2)}</td>
@@ -5013,9 +5322,30 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                 </div>
                 <div>
                   <span className="text-[10px] text-slate-400 uppercase font-bold block mb-0.5">Garantia Oferecida</span>
-                  <strong className={`text-xs ${viewingOS.warrantyDays === 0 ? 'text-amber-400 font-bold' : 'text-indigo-400'}`}>
-                    {viewingOS.warrantyDays === 0 ? 'Sem garantia' : `${viewingOS.warrantyDays || 90} dias após entrega`}
-                  </strong>
+                  {(() => {
+                    const effWarranty = resolveWorkOrderEffectiveWarrantySummary(viewingOS, products, services);
+                    const isNoWarr = effWarranty.explicitDays === 0 || (effWarranty.itemsSummary.mode === 'uniform' && effWarranty.itemsSummary.uniformDays === 0);
+                    return (
+                      <div className="space-y-1">
+                        <strong className={`text-xs block ${isNoWarr ? 'text-amber-400 font-bold' : 'text-indigo-400'}`}>
+                          {effWarranty.hasExplicitOSWarranty
+                            ? effWarranty.explicitDays === 0
+                              ? 'Sem garantia'
+                              : `${effWarranty.explicitDays} ${effWarranty.explicitDays === 1 ? 'dia' : 'dias'} após entrega`
+                            : effWarranty.label}
+                        </strong>
+                        {!effWarranty.hasExplicitOSWarranty && effWarranty.itemsSummary.mode === 'mixed' && (
+                          <div className="space-y-0.5 text-[10px] text-slate-300">
+                            {effWarranty.itemsSummary.itemEntries.map((entry) => (
+                              <div key={entry.index} className="truncate">
+                                • {entry.description}: <strong>{entry.label}</strong>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
                 {viewingOS.status === 'entregue' && viewingOS.deliveredDate && (
                   <div>
@@ -5135,9 +5465,11 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
         customer={historyCustomer}
         workOrders={workOrders}
         sales={sales || []}
+        quotes={quotes}
         storeSettings={storeSettings}
         hideRevenue={hideRevenue}
         onPrintOS={onPrintWorkOrder}
+        onNewOS={canCreateWorkOrder ? handleOpenNewOSFromHistory : undefined}
       />
 
       {/* Modal de Senha do Administrador para Exclusões */}

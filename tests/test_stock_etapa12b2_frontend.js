@@ -79,7 +79,7 @@ runCase('3. api.ts envia clientRequestId em OS, itens de OS, exclusão e convers
   assert.ok(apiSrc.includes('updateWorkOrder: (id: string, data: Partial<WorkOrder>, clientRequestId?: string)'));
   assert.ok(apiSrc.includes("'x-idempotency-key': clientRequestId"));
   assert.ok(apiSrc.includes('addItemsToWorkOrder:') && apiSrc.includes('clientRequestId?: string'));
-  assert.ok(apiSrc.includes('convertQuoteToOS: (id: string, clientRequestId?: string)'));
+  assert.ok(apiSrc.includes('convertQuoteToOS: (id: string, clientRequestId?: string, confirmExpired?: boolean)'));
 });
 
 runCase('4. PUT /api/work-orders/:id redundante foi removido após AddItemsToOSModal', () => {

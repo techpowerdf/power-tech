@@ -646,22 +646,48 @@ export const formatSaleReceiptWhatsAppMessage = (
   return msg;
 };
 
+const QUOTE_WHATSAPP_STATUS_LABELS: Record<string, string> = {
+  pendente: 'Pendente',
+  aprovado: 'Aprovado',
+  rejeitado: 'Rejeitado',
+  convertido_os: 'Convertido em OS',
+  convertido_venda: 'Convertido em Venda'
+};
+
+function formatBrlWhatsappValue(val: number | undefined | null): string {
+  return Number(val || 0).toLocaleString('pt-BR', {
+    style: 'currency',
+    currency: 'BRL'
+  });
+}
+
 /**
  * Gera mensagem profissional para envio de ORÇAMENTO pelo WhatsApp.
  */
 export const formatQuoteWhatsAppMessage = (
   quote: Quote,
-  store?: StoreSettings
+  store?: StoreSettings,
+  customerDocument?: string
 ): string => {
   const storeName = (store?.storeName || 'Power Tech - Assistência Técnica & Vendas').toUpperCase();
   const phone = store?.phone || '(11) 3456-7890';
+  const statusLabel = QUOTE_WHATSAPP_STATUS_LABELS[quote.status] || quote.status;
+  const validUntilText =
+    quote.validUntil && !Number.isNaN(Date.parse(quote.validUntil))
+      ? new Date(quote.validUntil).toLocaleDateString('pt-BR')
+      : null;
 
   let msg = `*${storeName}*\n`;
-  msg += `📋 *ORÇAMENTO #${quote.number}*\n`;
+  msg += `📋 *ORÇAMENTO #${quote.number}* (${statusLabel})\n`;
   msg += `━━━━━━━━━━━━━━━━━━━━━\n\n`;
 
   msg += `👤 *Cliente:* ${quote.customerName}\n`;
-  msg += `💻 *Equipamento:* ${quote.equipmentDesc}\n`;
+  if (customerDocument) {
+    msg += `🪪 *CPF/CNPJ:* ${customerDocument}\n`;
+  }
+  if (quote.equipmentDesc) {
+    msg += `💻 *Equipamento:* ${quote.equipmentDesc}\n`;
+  }
   if (quote.reportedIssue) {
     msg += `⚠️ *Problema Relatado:* ${quote.reportedIssue}\n`;
   }
@@ -669,13 +695,17 @@ export const formatQuoteWhatsAppMessage = (
   msg += `\n🛠️ *ITENS / SERVIÇOS ESTIMADOS:*\n`;
   if (quote.items && Array.isArray(quote.items)) {
     quote.items.forEach((it) => {
-      msg += `• ${it.quantity}x ${it.description} - R$ ${Number(it.total).toFixed(2)}\n`;
+      msg += `• ${it.quantity}x ${it.description} - ${formatBrlWhatsappValue(it.total)}\n`;
     });
   }
 
   msg += `━━━━━━━━━━━━━━━━━━━━━\n`;
-  msg += `💰 *VALOR TOTAL: R$ ${Number(quote.total).toFixed(2)}*\n`;
-  msg += `⏳ *Validade da Proposta:* ${quote.validDays || 10} dias\n\n`;
+  if (Number(quote.discount || 0) > 0) {
+    msg += `Subtotal: ${formatBrlWhatsappValue(quote.subtotal)}\n`;
+    msg += `Desconto: -${formatBrlWhatsappValue(quote.discount)}\n`;
+  }
+  msg += `💰 *VALOR TOTAL: ${formatBrlWhatsappValue(quote.total)}*\n`;
+  msg += `⏳ *Validade da Proposta:* ${quote.validDays || 10} dias${validUntilText ? ` (até ${validUntilText})` : ''}\n\n`;
 
   if (quote.notes) {
     msg += `📝 *Observações:* ${quote.notes}\n\n`;

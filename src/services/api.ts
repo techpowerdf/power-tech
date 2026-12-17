@@ -475,12 +475,23 @@ export const api = {
 
   // Services (Mão de Obra)
   getServices: () => fetchJson<ServiceItem[]>('/services'),
-  createService: (data: Partial<ServiceItem>) =>
-    fetchJson<ServiceItem>('/services', { method: 'POST', body: JSON.stringify(data) }),
-  updateService: (id: string, data: Partial<ServiceItem>) =>
-    fetchJson<ServiceItem>(`/services/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  createService: (data: Partial<ServiceItem> & { clientRequestId?: string }) =>
+    fetchJson<ServiceItem>('/services', {
+      method: 'POST',
+      headers: data.clientRequestId ? { 'x-idempotency-key': data.clientRequestId } : undefined,
+      body: JSON.stringify(data)
+    }),
+  updateService: (id: string, data: Partial<ServiceItem> & { clientRequestId?: string }) =>
+    fetchJson<ServiceItem>(`/services/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      headers: data.clientRequestId ? { 'x-idempotency-key': data.clientRequestId } : undefined,
+      body: JSON.stringify(data)
+    }),
   deleteService: (id: string, adminPassword?: string) =>
-    fetchJson<{ success: boolean }>(`/services/${id}`, { method: 'DELETE', headers: buildAdminHeader(adminPassword) }),
+    fetchJson<{ success: boolean }>(`/services/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: buildAdminHeader(adminPassword)
+    }),
 
   // Customers
   getCustomers: () => fetchJson<Customer[]>('/customers'),
@@ -538,21 +549,56 @@ export const api = {
 
   // Quotes (Orçamentos)
   getQuotes: () => fetchJson<Quote[]>('/quotes'),
-  createQuote: (data: Partial<Quote>) =>
-    fetchJson<Quote>('/quotes', { method: 'POST', body: JSON.stringify(data) }),
-  updateQuote: (id: string, data: Partial<Quote>) =>
-    fetchJson<Quote>(`/quotes/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
-  deleteQuote: (id: string, adminPassword?: string) =>
-    fetchJson<{ success: boolean; message: string }>(`/quotes/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-      headers: buildAdminHeader(adminPassword)
+  createQuote: (data: Partial<Quote> & { clientRequestId?: string }) =>
+    fetchJson<Quote>('/quotes', {
+      method: 'POST',
+      headers: data.clientRequestId ? { 'x-idempotency-key': data.clientRequestId } : undefined,
+      body: JSON.stringify(data)
     }),
-  convertQuoteToOS: (id: string, clientRequestId?: string) =>
+  updateQuote: (id: string, data: Partial<Quote>) =>
+    fetchJson<Quote>(`/quotes/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(data) }),
+  deleteQuote: (id: string, adminPassword?: string, confirmApproved?: boolean) =>
+    fetchJson<{ success: boolean; message: string }>(
+      `/quotes/${encodeURIComponent(id)}${confirmApproved ? '?confirmApproved=true' : ''}`,
+      {
+        method: 'DELETE',
+        headers: buildAdminHeader(adminPassword),
+        ...(confirmApproved ? { body: JSON.stringify({ confirmApproved: true }) } : {})
+      }
+    ),
+  convertQuoteToOS: (id: string, clientRequestId?: string, confirmExpired?: boolean) =>
     fetchJson<{ message: string; workOrder: WorkOrder; quote?: Quote; idempotentReplay?: boolean }>(
-      `/quotes/${id}/convert-to-os`,
+      `/quotes/${encodeURIComponent(id)}/convert-to-os`,
       {
         method: 'POST',
-        body: JSON.stringify(clientRequestId ? { clientRequestId } : {})
+        headers: clientRequestId ? { 'x-idempotency-key': clientRequestId } : undefined,
+        body: JSON.stringify({
+          ...(clientRequestId ? { clientRequestId } : {}),
+          ...(confirmExpired ? { confirmExpired: true } : {})
+        })
+      }
+    ),
+  convertQuoteToSale: (
+    id: string,
+    payload: {
+      clientRequestId?: string;
+      confirmExpired?: boolean;
+      paymentMethod: 'dinheiro' | 'pix' | 'debito' | 'credito' | 'faturado';
+      installments?: number;
+      receivedAmount?: number;
+      changeAmount?: number;
+      sellerId?: string;
+      sellerName?: string;
+      notes?: string;
+      fiscalStatus?: 'nao_emitida' | 'solicitada';
+    }
+  ) =>
+    fetchJson<{ message: string; sale: Sale; quote?: Quote; idempotentReplay?: boolean }>(
+      `/quotes/${encodeURIComponent(id)}/convert-to-sale`,
+      {
+        method: 'POST',
+        headers: payload.clientRequestId ? { 'x-idempotency-key': payload.clientRequestId } : undefined,
+        body: JSON.stringify(payload)
       }
     ),
 

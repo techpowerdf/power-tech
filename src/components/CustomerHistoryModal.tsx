@@ -871,10 +871,11 @@ export const CustomerHistoryModal: React.FC<CustomerHistoryModalProps> = ({
                   onClose();
                   onNewOS(customer);
                 }}
+                title={`Abrir nova Ordem de Serviço para ${customer.name}`}
                 className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs shadow-md shadow-blue-600/30 transition flex items-center gap-1.5"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>Nova OS para {customer.name.split(' ')[0]}</span>
+                <span>Nova Ordem de Serviço</span>
               </button>
             )}
 

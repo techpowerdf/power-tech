@@ -1,4 +1,4 @@
-import { Product, ServiceItem } from '../types';
+import { Product, ServiceItem, WorkOrder } from '../types';
 
 export const WARRANTY_PRESET_OPTIONS = [
   { value: 0, label: 'Sem garantia' },
@@ -16,7 +16,7 @@ export const WARRANTY_PRESET_VALUES = new Set<number>(
 );
 
 /** Formata o prazo de garantia em texto legível (tratando 0 como "Sem garantia"). */
-export function formatWarrantyLabel(days?: number): string {
+export function formatWarrantyLabel(days?: number | null): string {
   const num = days === undefined || days === null || Number.isNaN(Number(days))
     ? 90
     : Math.max(0, Math.round(Number(days)));
@@ -26,8 +26,16 @@ export function formatWarrantyLabel(days?: number): string {
   return `${num} ${num === 1 ? 'dia' : 'dias'}`;
 }
 
+/** Formata o prazo de garantia sem presumir 90 dias quando ausente/não informado. */
+export function formatWarrantyLabelOptional(days?: number | null): string {
+  if (days === undefined || days === null || Number.isNaN(Number(days))) {
+    return 'Garantia não informada';
+  }
+  return formatWarrantyLabel(days);
+}
+
 /** Versão curta para badges de tabela e cards. */
-export function formatWarrantyShort(days?: number): string {
+export function formatWarrantyShort(days?: number | null): string {
   const num = days === undefined || days === null || Number.isNaN(Number(days))
     ? 90
     : Math.max(0, Math.round(Number(days)));
@@ -35,13 +43,20 @@ export function formatWarrantyShort(days?: number): string {
   return `${num}d garantia`;
 }
 
+/** Versão curta que não presume 90 dias quando a garantia não está informada. */
+export function formatWarrantyShortOptional(days?: number | null): string {
+  if (days === undefined || days === null || Number.isNaN(Number(days))) {
+    return 'Não informada';
+  }
+  return formatWarrantyShort(days);
+}
+
 /**
- * Resolve o prazo de garantia de um item (prioriza o campo no item;
- * caso ausente, busca automaticamente no catálogo de serviços ou produtos).
+ * Resolve o prazo de garantia de um item sem presumir 90 dias quando não houver cadastro.
  */
-export function resolveItemWarrantyDays(
+export function resolveItemWarrantyDaysOptional(
   item: {
-    warrantyDays?: number;
+    warrantyDays?: number | null;
     productId?: string;
     serviceId?: string;
     type?: string;
@@ -50,8 +65,13 @@ export function resolveItemWarrantyDays(
   },
   products: Product[] = [],
   services: ServiceItem[] = []
-): number {
-  if (item.warrantyDays !== undefined && item.warrantyDays !== null && !Number.isNaN(Number(item.warrantyDays))) {
+): number | undefined {
+  if (
+    item.warrantyDays !== undefined &&
+    item.warrantyDays !== null &&
+    String(item.warrantyDays).trim() !== '' &&
+    !Number.isNaN(Number(item.warrantyDays))
+  ) {
     return Math.max(0, Math.round(Number(item.warrantyDays)));
   }
 
@@ -73,7 +93,155 @@ export function resolveItemWarrantyDays(
     }
   }
 
-  return 90;
+  return undefined;
+}
+
+/**
+ * Resolve o prazo de garantia de um item (prioriza o campo no item;
+ * caso ausente, busca automaticamente no catálogo de serviços ou produtos).
+ */
+export function resolveItemWarrantyDays(
+  item: {
+    warrantyDays?: number | null;
+    productId?: string;
+    serviceId?: string;
+    type?: string;
+    productName?: string;
+    description?: string;
+  },
+  products: Product[] = [],
+  services: ServiceItem[] = []
+): number {
+  const resolved = resolveItemWarrantyDaysOptional(item, products, services);
+  return resolved !== undefined ? resolved : 90;
+}
+
+export interface ItemWarrantyBreakdownEntry {
+  index: number;
+  description: string;
+  warrantyDays?: number;
+  label: string;
+  shortLabel: string;
+}
+
+export interface WorkOrderItemsWarrantySummary {
+  mode: 'empty' | 'unspecified' | 'uniform' | 'mixed';
+  uniformDays?: number;
+  distinctDays: number[];
+  itemEntries: ItemWarrantyBreakdownEntry[];
+  summaryLabel: string;
+  shortLabel: string;
+}
+
+/**
+ * Analisa os prazos de garantia individuais dos itens de uma OS sem unificar
+ * incorretamente prazos diferentes e sem presumir 90 dias quando ausente.
+ */
+export function summarizeWorkOrderItemsWarranty(
+  items: Array<{
+    warrantyDays?: number | null;
+    productId?: string;
+    serviceId?: string;
+    type?: string;
+    productName?: string;
+    description?: string;
+  }> = [],
+  products: Product[] = [],
+  services: ServiceItem[] = []
+): WorkOrderItemsWarrantySummary {
+  if (!Array.isArray(items) || items.length === 0) {
+    return {
+      mode: 'empty',
+      distinctDays: [],
+      itemEntries: [],
+      summaryLabel: 'Conforme itens selecionados',
+      shortLabel: 'Não definida'
+    };
+  }
+
+  const itemEntries: ItemWarrantyBreakdownEntry[] = items.map((it, idx) => {
+    const resolved = resolveItemWarrantyDaysOptional(it, products, services);
+    return {
+      index: idx,
+      description: String(it.description || it.productName || `Item ${idx + 1}`),
+      warrantyDays: resolved,
+      label: formatWarrantyLabelOptional(resolved),
+      shortLabel: formatWarrantyShortOptional(resolved)
+    };
+  });
+
+  const definedValues = itemEntries
+    .map((entry) => entry.warrantyDays)
+    .filter((days): days is number => days !== undefined);
+  const distinctDays = Array.from(new Set(definedValues));
+  const hasUnspecified = itemEntries.some((entry) => entry.warrantyDays === undefined);
+
+  if (distinctDays.length === 0) {
+    return {
+      mode: 'unspecified',
+      distinctDays: [],
+      itemEntries,
+      summaryLabel: 'Garantia não informada nos itens',
+      shortLabel: 'Não informada'
+    };
+  }
+
+  if (distinctDays.length === 1 && !hasUnspecified) {
+    const uniformDays = distinctDays[0];
+    return {
+      mode: 'uniform',
+      uniformDays,
+      distinctDays,
+      itemEntries,
+      summaryLabel: formatWarrantyLabel(uniformDays),
+      shortLabel: formatWarrantyShort(uniformDays)
+    };
+  }
+
+  return {
+    mode: 'mixed',
+    distinctDays,
+    itemEntries,
+    summaryLabel: 'Prazos distintos por item',
+    shortLabel: 'Por item (distinta)'
+  };
+}
+
+export interface EffectiveWorkOrderWarrantySummary {
+  hasExplicitOSWarranty: boolean;
+  explicitDays?: number;
+  itemsSummary: WorkOrderItemsWarrantySummary;
+  label: string;
+  shortLabel: string;
+}
+
+/**
+ * Resolve a exibição da garantia de uma OS preservando garantias antigas/manuais explícitas
+ * e evitando unificação indevida ou suposição de prazo em novas OS sem garantia definida.
+ */
+export function resolveWorkOrderEffectiveWarrantySummary(
+  os: Pick<WorkOrder, 'warrantyDays' | 'items'>,
+  products: Product[] = [],
+  services: ServiceItem[] = []
+): EffectiveWorkOrderWarrantySummary {
+  const itemsSummary = summarizeWorkOrderItemsWarranty(os?.items || [], products, services);
+  if (os?.warrantyDays !== undefined && os?.warrantyDays !== null && !Number.isNaN(Number(os.warrantyDays))) {
+    const days = Math.max(0, Math.round(Number(os.warrantyDays)));
+    return {
+      hasExplicitOSWarranty: true,
+      explicitDays: days,
+      itemsSummary,
+      label: formatWarrantyLabel(days),
+      shortLabel: formatWarrantyShort(days)
+    };
+  }
+
+  return {
+    hasExplicitOSWarranty: false,
+    itemsSummary,
+    label: itemsSummary.summaryLabel,
+    shortLabel: itemsSummary.shortLabel
+  };
 }
 
 /**
@@ -84,7 +252,7 @@ export function resolveItemWarrantyDays(
  */
 export function computeAggregateWarrantyDays(
   items: Array<{
-    warrantyDays?: number;
+    warrantyDays?: number | null;
     productId?: string;
     serviceId?: string;
     type?: string;
@@ -105,7 +273,7 @@ export function computeAggregateWarrantyDays(
  * Gera o texto de termo de garantia adaptado exatamente ao prazo configurado.
  */
 export function formatDynamicWarrantyTerms(
-  warrantyDays: number | undefined,
+  warrantyDays: number | undefined | null,
   storeWarrantyTerms?: string,
   mode: 'os' | 'sale' = 'os'
 ): string {
@@ -140,4 +308,33 @@ export function formatDynamicWarrantyTerms(
   }
 
   return `Prazo de garantia concedido nesta OS: ${dayWord}.\n${baseTerms}`;
+}
+
+/**
+ * Gera os termos de garantia para uma Ordem de Serviço considerando prazos individuais por item
+ * quando não houver garantia manual/única definida no cabeçalho da OS.
+ */
+export function formatDynamicWorkOrderWarrantyTerms(
+  os: Pick<WorkOrder, 'warrantyDays' | 'items'>,
+  storeWarrantyTerms?: string,
+  products: Product[] = [],
+  services: ServiceItem[] = []
+): string {
+  const effective = resolveWorkOrderEffectiveWarrantySummary(os, products, services);
+  if (effective.hasExplicitOSWarranty && effective.explicitDays !== undefined) {
+    return formatDynamicWarrantyTerms(effective.explicitDays, storeWarrantyTerms, 'os');
+  }
+
+  if (effective.itemsSummary.mode === 'uniform' && effective.itemsSummary.uniformDays !== undefined) {
+    return formatDynamicWarrantyTerms(effective.itemsSummary.uniformDays, storeWarrantyTerms, 'os');
+  }
+
+  if (effective.itemsSummary.mode === 'mixed') {
+    const breakdownLines = effective.itemsSummary.itemEntries
+      .map((entry) => `• ${entry.description}: ${entry.label}`)
+      .join('\n');
+    return `Prazos de garantia individuais por item/serviço nesta OS:\n${breakdownLines}\nA garantia cobre exclusivamente os itens e serviços nos respectivos prazos indicados acima e perde validade em caso de violação de lacres, mau uso, queda, líquidos ou intervenção de terceiros.`;
+  }
+
+  return 'Garantia não especificada para os itens desta Ordem de Serviço (consulte as condições gerais da loja ou discriminação técnica).';
 }

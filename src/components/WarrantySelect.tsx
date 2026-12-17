@@ -4,8 +4,10 @@ import { WARRANTY_PRESET_OPTIONS, WARRANTY_PRESET_VALUES } from '../utils/warran
 interface WarrantySelectProps {
   id?: string;
   name?: string;
-  value: number;
-  onChange: (days: number) => void;
+  value?: number | null;
+  onChange: (days: any) => void;
+  allowEmpty?: boolean;
+  emptyLabel?: string;
   className?: string;
   title?: string;
 }
@@ -15,25 +17,41 @@ export const WarrantySelect: React.FC<WarrantySelectProps> = ({
   name,
   value,
   onChange,
+  allowEmpty = false,
+  emptyLabel = 'Não informada / Conforme itens',
   className = '',
   title
 }) => {
-  const safeVal = Number.isNaN(Number(value)) ? 90 : Math.max(0, Math.round(Number(value)));
-  const isPreset = WARRANTY_PRESET_VALUES.has(safeVal);
-  const [customMode, setCustomMode] = useState<boolean>(!isPreset);
+  const isEmptyValue = allowEmpty && (value === undefined || value === null || Number.isNaN(Number(value)));
+  const safeVal = isEmptyValue
+    ? null
+    : Number.isNaN(Number(value)) || value === undefined || value === null
+    ? 90
+    : Math.max(0, Math.round(Number(value)));
+  const isPreset = safeVal !== null && WARRANTY_PRESET_VALUES.has(safeVal);
+  const [customMode, setCustomMode] = useState<boolean>(safeVal !== null && !isPreset);
 
   useEffect(() => {
-    if (!WARRANTY_PRESET_VALUES.has(safeVal)) {
+    if (isEmptyValue || safeVal === null) {
+      setCustomMode(false);
+    } else if (!WARRANTY_PRESET_VALUES.has(safeVal)) {
       setCustomMode(true);
     } else {
       setCustomMode(false);
     }
-  }, [safeVal]);
+  }, [isEmptyValue, safeVal]);
 
   const handleSelectChange = (raw: string) => {
+    if (allowEmpty && raw === '__empty__') {
+      setCustomMode(false);
+      onChange(undefined);
+      return;
+    }
     if (raw === 'custom') {
       setCustomMode(true);
-      if (isPreset) {
+      if (isEmptyValue || safeVal === null) {
+        onChange(45);
+      } else if (isPreset) {
         onChange(safeVal === 90 ? 45 : safeVal);
       }
     } else {
@@ -42,20 +60,27 @@ export const WarrantySelect: React.FC<WarrantySelectProps> = ({
     }
   };
 
+  const selectValue = customMode ? 'custom' : isEmptyValue || safeVal === null ? '__empty__' : safeVal;
+
   return (
     <div className="flex items-center gap-1.5">
       <select
         id={id}
         name={name}
-        value={customMode ? 'custom' : safeVal}
+        value={selectValue}
         onChange={(e) => handleSelectChange(e.target.value)}
         title={title}
         className={`w-full bg-slate-900 border rounded-lg px-2.5 py-2 text-xs font-semibold focus:outline-none focus:border-blue-500 cursor-pointer ${
-          safeVal === 0
+          isEmptyValue
+            ? 'border-slate-700 text-slate-300'
+            : safeVal === 0
             ? 'border-amber-500/50 text-amber-300'
             : 'border-slate-700 text-white'
         } ${className}`}
       >
+        {allowEmpty && (
+          <option value="__empty__">{emptyLabel}</option>
+        )}
         {WARRANTY_PRESET_OPTIONS.map((opt) => (
           <option key={opt.value} value={opt.value}>
             {opt.label}
@@ -64,7 +89,7 @@ export const WarrantySelect: React.FC<WarrantySelectProps> = ({
         <option value="custom">Outro prazo (dias)...</option>
       </select>
 
-      {customMode && (
+      {customMode && safeVal !== null && (
         <div className="flex items-center gap-1 shrink-0">
           <input
             type="number"

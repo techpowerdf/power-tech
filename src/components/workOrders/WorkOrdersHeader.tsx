@@ -9,6 +9,7 @@ interface WorkOrdersHeaderProps {
   totalWorkOrders: number;
   todayCount: number;
   onOpenCreateModal: () => void;
+  canCreateWorkOrder?: boolean;
   canViewReports?: boolean;
   hideRevenue?: boolean;
   onToggleHideRevenue?: () => void;
@@ -20,6 +21,7 @@ export const WorkOrdersHeader: React.FC<WorkOrdersHeaderProps> = ({
   totalWorkOrders,
   todayCount,
   onOpenCreateModal,
+  canCreateWorkOrder = true,
   canViewReports = true,
   hideRevenue = false,
   onToggleHideRevenue
@@ -70,23 +72,25 @@ export const WorkOrdersHeader: React.FC<WorkOrdersHeaderProps> = ({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={onOpenCreateModal}
-            className="flex-1 sm:flex-initial h-10 px-4 bg-blue-600 hover:bg-blue-500 active:scale-[0.98] text-white font-bold text-xs rounded-xl shadow-lg shadow-blue-600/30 flex items-center justify-center gap-2 whitespace-nowrap shrink-0 transition-all"
-            style={{
-              fontSize: 'var(--app-tab-font-size, 12px)',
-              backgroundColor: 'var(--app-primary-color, #2563eb)'
-            }}
-          >
-            <Plus
+          {canCreateWorkOrder && (
+            <button
+              type="button"
+              onClick={onOpenCreateModal}
+              className="flex-1 sm:flex-initial h-10 px-4 bg-blue-600 hover:bg-blue-500 active:scale-[0.98] text-white font-bold text-xs rounded-xl shadow-lg shadow-blue-600/30 flex items-center justify-center gap-2 whitespace-nowrap shrink-0 transition-all"
               style={{
-                width: 'var(--app-icon-size, 16px)',
-                height: 'var(--app-icon-size, 16px)'
+                fontSize: 'var(--app-tab-font-size, 12px)',
+                backgroundColor: 'var(--app-primary-color, #2563eb)'
               }}
-            />
-            <span>Nova Ordem de Serviço</span>
-          </button>
+            >
+              <Plus
+                style={{
+                  width: 'var(--app-icon-size, 16px)',
+                  height: 'var(--app-icon-size, 16px)'
+                }}
+              />
+              <span>Nova Ordem de Serviço</span>
+            </button>
+          )}
         </div>
       </div>
 

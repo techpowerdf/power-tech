@@ -6,46 +6,199 @@ export interface GeneratePdfOptions {
   marginMm?: number | [number, number, number, number];
   scale?: number;
   orientation?: 'portrait' | 'landscape';
+  format?: 'a4' | [number, number];
 }
 
 /**
- * Aguarda todas as imagens dentro do elemento terminarem de carregar
- * para garantir que logos, códigos de barras e ícones sejam desenhados no canvas.
+ * Aguarda dois frames de pintura para garantir que React/DOM tenham concluído layout e estilos.
+ */
+export const waitForNextPaintFrames = async (frames = 2): Promise<void> => {
+  if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
+    return;
+  }
+  for (let i = 0; i < frames; i++) {
+    await new Promise<void>((resolve) => {
+      window.requestAnimationFrame(() => resolve());
+    });
+  }
+};
+
+/**
+ * Aguarda fontes da página (document.fonts.ready) sem travar em ambientes offline.
+ */
+export const waitForDocumentFontsReady = async (timeoutMs = 2500): Promise<void> => {
+  if (typeof document === 'undefined' || !(document as any).fonts?.ready) {
+    return;
+  }
+  try {
+    await Promise.race([
+      (document as any).fonts.ready,
+      new Promise<void>((resolve) => setTimeout(resolve, timeoutMs)),
+    ]);
+  } catch {
+    // Segue com fonte fallback se houver falha no FontFaceSet
+  }
+};
+
+/**
+ * Aguarda todas as imagens dentro do elemento terminarem de carregar e decodificar
+ * para garantir que logos, códigos de barras e ícones estejam prontos no primeiro render.
  */
 export const waitForElementImages = async (element: HTMLElement): Promise<void> => {
   const images = Array.from(element.querySelectorAll('img'));
   if (images.length === 0) return;
 
   await Promise.all(
-    images.map((img) => {
-      if (img.complete && img.naturalHeight !== 0) {
-        return Promise.resolve();
+    images.map(async (img) => {
+      if (!img.complete) {
+        await new Promise<void>((resolve) => {
+          let settled = false;
+          const onDone = () => {
+            if (settled) return;
+            settled = true;
+            img.removeEventListener('load', onDone);
+            img.removeEventListener('error', onDone);
+            resolve();
+          };
+          img.addEventListener('load', onDone);
+          img.addEventListener('error', onDone);
+          setTimeout(onDone, 3000);
+        });
       }
-      return new Promise<void>((resolve) => {
-        const onDone = () => {
-          img.removeEventListener('load', onDone);
-          img.removeEventListener('error', onDone);
-          resolve();
-        };
-        img.addEventListener('load', onDone);
-        img.addEventListener('error', onDone);
-        // Timeout de segurança para não travar caso a imagem falhe
-        setTimeout(onDone, 3000);
-      });
+      if (typeof img.decode === 'function') {
+        try {
+          await Promise.race([
+            img.decode(),
+            new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+          ]);
+        } catch {
+          // Ignora falha de decode em imagem corrompida/svg inline
+        }
+      }
     })
   );
 };
 
 /**
- * Utilitário para converter strings contendo oklch(...) para rgb/rgba padrão.
+ * Aguarda fontes, imagens e ciclos de pintura antes de imprimir ou gerar PDF,
+ * evitando o defeito de primeira tentativa em branco.
+ */
+export const waitForElementResourcesReady = async (element?: HTMLElement | null): Promise<void> => {
+  if (typeof document === 'undefined') return;
+  const target = element || document.body;
+  await waitForDocumentFontsReady();
+  if (target) {
+    await waitForElementImages(target);
+  }
+  await waitForNextPaintFrames(2);
+};
+
+/**
+ * Prepara recursos (fontes, imagens e layout) e dispara window.print() com restauração segura de título.
+ */
+export const prepareAndPrint = async (options: {
+  element?: HTMLElement | null;
+  documentTitle?: string;
+} = {}): Promise<void> => {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+
+  await waitForElementResourcesReady(options.element || null);
+
+  const originalTitle = document.title;
+  let restored = false;
+  const restoreTitle = () => {
+    if (restored) return;
+    restored = true;
+    document.title = originalTitle;
+  };
+
+  if (options.documentTitle) {
+    document.title = options.documentTitle;
+    window.addEventListener('afterprint', restoreTitle, { once: true });
+    setTimeout(restoreTitle, 10000);
+  }
+
+  window.print();
+};
+
+/**
+ * Substitui expressões CSS modernas (oklch, oklab, color-mix) com parênteses balanceados
+ * por rgb/rgba via canvas 2D para compatibilidade total com html2canvas/jsPDF.
+ */
+function replaceCssColorFunctions(input: string, resolveColor: (expr: string) => string): string {
+  const fnNames = ['oklch(', 'oklab(', 'color-mix('];
+  let result = '';
+  let cursor = 0;
+
+  while (cursor < input.length) {
+    let nextIdx = -1;
+    for (const fn of fnNames) {
+      const idx = input.indexOf(fn, cursor);
+      if (idx !== -1 && (nextIdx === -1 || idx < nextIdx)) {
+        nextIdx = idx;
+      }
+    }
+    if (nextIdx === -1) {
+      result += input.slice(cursor);
+      break;
+    }
+
+    result += input.slice(cursor, nextIdx);
+    const openParenIdx = input.indexOf('(', nextIdx);
+    let depth = 0;
+    let endIdx = -1;
+    for (let i = openParenIdx; i < input.length; i++) {
+      if (input[i] === '(') depth++;
+      else if (input[i] === ')') {
+        depth--;
+        if (depth === 0) {
+          endIdx = i;
+          break;
+        }
+      }
+    }
+
+    if (endIdx === -1) {
+      result += input.slice(nextIdx);
+      break;
+    }
+
+    const expr = input.slice(nextIdx, endIdx + 1);
+    result += resolveColor(expr);
+    cursor = endIdx + 1;
+  }
+
+  return result;
+}
+
+/**
+ * Utilitário para converter strings contendo oklch(...), oklab(...) ou color-mix(...) para rgb/rgba padrão.
  */
 const createOklchConverter = () => {
   let canvas: HTMLCanvasElement | null = null;
   let ctx: CanvasRenderingContext2D | null = null;
   const colorCache = new Map<string, string>();
 
+  const resolveSingleColor = (match: string): string => {
+    if (colorCache.has(match)) return colorCache.get(match)!;
+    try {
+      if (!ctx) return match;
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = '#000000';
+      ctx.fillStyle = match;
+      ctx.fillRect(0, 0, 1, 1);
+      const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+      const res = a === 255 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${(a / 255).toFixed(2)})`;
+      colorCache.set(match, res);
+      return res;
+    } catch {
+      return match;
+    }
+  };
+
   return (str: string): string => {
-    if (!str || typeof str !== 'string' || !str.includes('oklch')) return str;
+    if (!str || typeof str !== 'string') return str;
+    if (!str.includes('oklch') && !str.includes('oklab') && !str.includes('color-mix')) return str;
     if (typeof document === 'undefined') return str;
 
     if (!canvas) {
@@ -55,29 +208,15 @@ const createOklchConverter = () => {
       ctx = canvas.getContext('2d', { willReadFrequently: true });
     }
 
-    return str.replace(/oklch\([^)]+\)/g, (match) => {
-      if (colorCache.has(match)) return colorCache.get(match)!;
-      try {
-        if (!ctx) return match;
-        ctx.clearRect(0, 0, 1, 1);
-        ctx.fillStyle = match;
-        ctx.fillRect(0, 0, 1, 1);
-        const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
-        const res = a === 255 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${(a / 255).toFixed(2)})`;
-        colorCache.set(match, res);
-        return res;
-      } catch {
-        return match;
-      }
-    });
+    return replaceCssColorFunctions(str, resolveSingleColor);
   };
 };
 
 /**
  * Gera um Blob de PDF diretamente no cliente a partir de um elemento HTML DOM
  * utilizando html2pdf.js (html2canvas + jsPDF).
- * Funciona perfeitamente na Vercel e navegadores desktop e móveis sem depender
- * de binários ou executáveis instalados no servidor.
+ * Aguarda fontes, decodificação de imagens e layout antes da captura para garantir
+ * que a primeira emissão gere o documento completo.
  */
 export const generatePdfBlobFromElement = async (
   element: HTMLElement,
@@ -88,16 +227,17 @@ export const generatePdfBlobFromElement = async (
     marginMm = [3, 4, 3, 4], // mm: superior, esquerdo, inferior, direito
     scale = 2,
     orientation = 'portrait',
+    format = element.id === 'printable-thermal' ? [80, 297] : 'a4',
   } = options;
 
-  // Garante que todas as imagens (ex: /logo.png) estejam carregadas antes da captura
-  await waitForElementImages(element);
+  // Aguarda fontes, imagens e paint commit antes de capturar
+  await waitForElementResourcesReady(element);
 
   const convertOklch = createOklchConverter();
   const origWindowGetComputedStyle = typeof window !== 'undefined' ? window.getComputedStyle : null;
 
   // Intercepta globalmente window.getComputedStyle durante a execução do html2canvas
-  // para converter qualquer oklch(...) do Tailwind v4 em rgb(...) compatível.
+  // para converter qualquer oklch/oklab/color-mix do Tailwind v4 em rgb(...) compatível.
   if (typeof window !== 'undefined' && origWindowGetComputedStyle) {
     (window as any).getComputedStyle = function (el: Element, pseudo?: string | null) {
       const style = origWindowGetComputedStyle.call(window, el, pseudo);
@@ -110,7 +250,7 @@ export const generatePdfBlobFromElement = async (
             };
           }
           const val = (target as any)[prop];
-          if (typeof val === 'string' && val.includes('oklch')) {
+          if (typeof val === 'string' && (val.includes('oklch') || val.includes('oklab') || val.includes('color-mix'))) {
             return convertOklch(val);
           }
           if (typeof val === 'function') {
@@ -123,8 +263,9 @@ export const generatePdfBlobFromElement = async (
   }
 
   try {
+    const isThermal = element.id === 'printable-thermal';
     const opt = {
-      margin: marginMm,
+      margin: isThermal ? [2, 2, 2, 2] : marginMm,
       filename,
       image: { type: 'jpeg', quality: 0.98 },
       enableLinks: false,
@@ -140,20 +281,61 @@ export const generatePdfBlobFromElement = async (
           if (clonedDoc.documentElement) {
             clonedDoc.documentElement.style.backgroundColor = '#ffffff';
             clonedDoc.documentElement.style.color = '#0f172a';
+            clonedDoc.documentElement.scrollTop = 0;
+            clonedDoc.documentElement.scrollLeft = 0;
           }
           if (clonedDoc.body) {
             clonedDoc.body.style.backgroundColor = '#ffffff';
             clonedDoc.body.style.color = '#0f172a';
+            clonedDoc.body.style.overflow = 'visible';
+            clonedDoc.body.style.height = 'auto';
+            clonedDoc.body.scrollTop = 0;
+            clonedDoc.body.scrollLeft = 0;
           }
-          // Garante que o documento clonado seja renderizado no tamanho oficial A4 sem transformações mobile
+
+          // Remove overflow/backdrop-filter/scroll dos wrappers modais clonados
+          clonedDoc
+            .querySelectorAll('.app-root-shell, .print-modal-overlay, .print-modal-box, .print-modal-body, .print-preview-viewport')
+            .forEach((node) => {
+              const el = node as HTMLElement;
+              el.style.position = 'static';
+              el.style.overflow = 'visible';
+              el.style.height = 'auto';
+              el.style.maxHeight = 'none';
+              el.style.transform = 'none';
+              el.style.backdropFilter = 'none';
+              (el.style as any).webkitBackdropFilter = 'none';
+              el.style.filter = 'none';
+              el.style.animation = 'none';
+              el.style.transition = 'none';
+              el.scrollTop = 0;
+              el.scrollLeft = 0;
+            });
+
+          // Garante que o documento clonado seja renderizado sem transformações ou zoom mobile
           const clonedPrintable = clonedDoc.getElementById('printable-document');
           if (clonedPrintable) {
             clonedPrintable.style.transform = 'none';
+            (clonedPrintable.style as any).zoom = '1';
+            clonedPrintable.style.opacity = '1';
+            clonedPrintable.style.visibility = 'visible';
             clonedPrintable.style.width = '202mm';
             clonedPrintable.style.minWidth = '202mm';
             clonedPrintable.style.maxWidth = '202mm';
             clonedPrintable.style.margin = '0 auto';
             clonedPrintable.style.boxSizing = 'border-box';
+          }
+          const clonedThermal = clonedDoc.getElementById('printable-thermal');
+          if (clonedThermal) {
+            clonedThermal.style.transform = 'none';
+            (clonedThermal.style as any).zoom = '1';
+            clonedThermal.style.opacity = '1';
+            clonedThermal.style.visibility = 'visible';
+            clonedThermal.style.width = '76mm';
+            clonedThermal.style.minWidth = '76mm';
+            clonedThermal.style.maxWidth = '76mm';
+            clonedThermal.style.margin = '0 auto';
+            clonedThermal.style.boxSizing = 'border-box';
           }
           const clonedScaler = clonedDoc.querySelector('.print-preview-scaler') as HTMLElement | null;
           if (clonedScaler) {
@@ -161,12 +343,13 @@ export const generatePdfBlobFromElement = async (
             clonedScaler.style.height = 'auto';
             clonedScaler.style.minHeight = 'auto';
             clonedScaler.style.transform = 'none';
+            (clonedScaler.style as any).zoom = '1';
           }
         },
       },
       jsPDF: {
         unit: 'mm',
-        format: 'a4',
+        format,
         orientation,
         compress: true,
       },

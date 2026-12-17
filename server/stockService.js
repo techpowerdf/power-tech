@@ -212,8 +212,14 @@ function checkIdempotencyRecord(db, { clientRequestId, operationType, targetScop
   const matchedProduct = (Array.isArray(db?.products) ? db.products : []).find(
     (p) => p && p.createdClientRequestId === validKey
   ) || null;
+  const matchedService = (Array.isArray(db?.services) ? db.services : []).find(
+    (s) => s && s.createdClientRequestId === validKey
+  ) || null;
   const matchedWorkOrder = (Array.isArray(db?.workOrders) ? db.workOrders : []).find(
     (o) => o && o.createdClientRequestId === validKey
+  ) || null;
+  const matchedQuoteCreate = (Array.isArray(db?.quotes) ? db.quotes : []).find(
+    (q) => q && q.createdClientRequestId === validKey
   ) || null;
   const matchedQuote = (Array.isArray(db?.quotes) ? db.quotes : []).find(
     (q) => q && q.convertedClientRequestId === validKey
@@ -289,6 +295,76 @@ function checkIdempotencyRecord(db, { clientRequestId, operationType, targetScop
         movementIds: matchedMovements.map((m) => m.id),
         recoveredFromCatalog: true,
         createdAt: matchedProduct.createdAt || '',
+      },
+    };
+  }
+
+  if (matchedService) {
+    const matchesServiceCreate =
+      normalizedOp === 'service_create' &&
+      (matchedService.createdPayloadHash ? matchedService.createdPayloadHash === payloadHash : true);
+    if (!matchesServiceCreate) {
+      throw new StockServiceError(
+        'A chave clientRequestId já foi utilizada no cadastro de outro serviço.',
+        'IDEMPOTENCY_KEY_CONFLICT',
+        409,
+        {
+          clientRequestId: validKey,
+          existingOperationType: 'service_create',
+          existingTargetScope: matchedService.id,
+          requestedOperationType: normalizedOp,
+          requestedTargetScope: normalizedScope,
+        }
+      );
+    }
+    return {
+      validKey,
+      payloadHash,
+      existingRecord: {
+        key: validKey,
+        operationType: normalizedOp,
+        targetScope: normalizedScope,
+        payloadHash,
+        statusCode: 200,
+        resultRefId: matchedService.id,
+        movementIds: [],
+        recoveredFromServiceCatalog: true,
+        createdAt: matchedService.createdAt || '',
+      },
+    };
+  }
+
+  if (matchedQuoteCreate) {
+    const matchesQuoteCreate =
+      normalizedOp === 'quote_create' &&
+      (matchedQuoteCreate.createdPayloadHash ? matchedQuoteCreate.createdPayloadHash === payloadHash : true);
+    if (!matchesQuoteCreate) {
+      throw new StockServiceError(
+        'A chave clientRequestId já foi utilizada na criação de outro orçamento.',
+        'IDEMPOTENCY_KEY_CONFLICT',
+        409,
+        {
+          clientRequestId: validKey,
+          existingOperationType: 'quote_create',
+          existingTargetScope: matchedQuoteCreate.id,
+          requestedOperationType: normalizedOp,
+          requestedTargetScope: normalizedScope,
+        }
+      );
+    }
+    return {
+      validKey,
+      payloadHash,
+      existingRecord: {
+        key: validKey,
+        operationType: normalizedOp,
+        targetScope: normalizedScope,
+        payloadHash,
+        statusCode: 200,
+        resultRefId: matchedQuoteCreate.id,
+        movementIds: [],
+        recoveredFromQuoteCreate: true,
+        createdAt: matchedQuoteCreate.createdAt || '',
       },
     };
   }
@@ -1993,6 +2069,473 @@ function deleteProductTransactional(db, productId, options = {}) {
   };
 }
 
+const SERVICE_CATEGORIES = new Set([
+  'formatacao',
+  'limpeza',
+  'hardware',
+  'tela_teclado',
+  'impressora',
+  'outro',
+]);
+
+function validateServiceCategory(value, defaultCategory = 'outro') {
+  if (value === undefined || value === null || String(value).trim() === '') {
+    return defaultCategory;
+  }
+  const normalized = String(value).trim().toLowerCase();
+  if (!SERVICE_CATEGORIES.has(normalized)) {
+    throw new StockServiceError(
+      'Categoria de serviço inválida.',
+      'INVALID_SERVICE_CATEGORY',
+      400,
+      { category: value, allowedCategories: Array.from(SERVICE_CATEGORIES) }
+    );
+  }
+  return normalized;
+}
+
+function validateServiceEstimatedHours(value, defaultHours = 1) {
+  if (value === undefined || value === null || (typeof value === 'string' && value.trim() === '')) {
+    return defaultHours;
+  }
+  if (typeof value === 'boolean' || typeof value === 'object') {
+    throw new StockServiceError('Tempo estimado de serviço inválido.', 'INVALID_ESTIMATED_HOURS', 400, { received: value });
+  }
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    throw new StockServiceError('O tempo estimado do serviço deve ser maior que zero.', 'INVALID_ESTIMATED_HOURS', 400, { received: value });
+  }
+  return Math.round(parsed * 100) / 100;
+}
+
+function validateServiceWarrantyDays(value, defaultDays = 90) {
+  if (value === undefined || value === null || (typeof value === 'string' && value.trim() === '')) {
+    return defaultDays;
+  }
+  if (typeof value === 'boolean' || typeof value === 'object') {
+    throw new StockServiceError('Garantia padrão inválida.', 'INVALID_WARRANTY', 400, { received: value });
+  }
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    throw new StockServiceError('Garantia padrão inválida.', 'INVALID_WARRANTY', 400, { received: value });
+  }
+  return Math.round(parsed);
+}
+
+function validateServiceIssRate(value, defaultRate = 3.5) {
+  if (value === undefined || value === null || (typeof value === 'string' && value.trim() === '')) {
+    return defaultRate;
+  }
+  if (typeof value === 'boolean' || typeof value === 'object') {
+    throw new StockServiceError('Alíquota de ISS inválida.', 'INVALID_ISS_RATE', 400, { received: value });
+  }
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100) {
+    throw new StockServiceError('A alíquota de ISS deve ser um valor entre 0 e 100%.', 'INVALID_ISS_RATE', 400, { received: value });
+  }
+  return Math.round(parsed * 100) / 100;
+}
+
+function validateServiceRequiredPriceOnUpdate(value, fieldLabel) {
+  if (value === null || (typeof value === 'string' && value.trim() === '')) {
+    throw new StockServiceError(`Valor inválido para ${fieldLabel}.`, 'INVALID_NUMBER', 400, { fieldLabel, received: value });
+  }
+  return validateNonNegativePrice(value, fieldLabel);
+}
+
+function serviceHasReferences(db, serviceId) {
+  const services = Array.isArray(db?.services) ? db.services : [];
+  const exists = services.some((s) => s && s.id === serviceId);
+  if (!exists) {
+    return {
+      exists: false,
+      workOrderCount: 0,
+      saleCount: 0,
+      quoteCount: 0,
+      planCount: 0,
+      contractCount: 0,
+      hasReferences: false,
+      canDelete: false,
+    };
+  }
+
+  const matchesItem = (it) => Boolean(it && (it.serviceId === serviceId || it.productId === serviceId));
+  const matchesPlanSrv = (srv) => Boolean(srv && (srv.id === serviceId || srv.serviceId === serviceId));
+
+  const workOrderCount = (Array.isArray(db?.workOrders) ? db.workOrders : []).filter(
+    (os) => Array.isArray(os?.items) && os.items.some(matchesItem)
+  ).length;
+  const saleCount = (Array.isArray(db?.sales) ? db.sales : []).filter(
+    (s) => Array.isArray(s?.items) && s.items.some(matchesItem)
+  ).length;
+  const quoteCount = (Array.isArray(db?.quotes) ? db.quotes : []).filter(
+    (q) => Array.isArray(q?.items) && q.items.some(matchesItem)
+  ).length;
+  const planCount = (Array.isArray(db?.companyPlans) ? db.companyPlans : []).filter(
+    (p) =>
+      (Array.isArray(p?.services) && p.services.some(matchesPlanSrv)) ||
+      (Array.isArray(p?.includedServices) && p.includedServices.some(matchesPlanSrv))
+  ).length;
+  const contractCount = (Array.isArray(db?.companyContracts) ? db.companyContracts : []).filter(
+    (c) =>
+      (Array.isArray(c?.services) && c.services.some(matchesPlanSrv)) ||
+      (Array.isArray(c?.includedServices) && c.includedServices.some(matchesPlanSrv))
+  ).length;
+
+  const hasReferences =
+    workOrderCount > 0 || saleCount > 0 || quoteCount > 0 || planCount > 0 || contractCount > 0;
+
+  return {
+    exists: true,
+    workOrderCount,
+    saleCount,
+    quoteCount,
+    planCount,
+    contractCount,
+    hasReferences,
+    canDelete: !hasReferences,
+  };
+}
+
+function createServiceTransactional(db, payload = {}, options = {}) {
+  if (!db || typeof db !== 'object') {
+    throw new StockServiceError('Estrutura de banco de dados inválida.', 'INVALID_DATABASE', 500);
+  }
+  const { clientRequestId, canEditCost = true, now } = options;
+  const createdAt = now instanceof Date ? now.toISOString() : typeof now === 'string' ? now : new Date().toISOString();
+  const parsedCreatedMs = Date.parse(createdAt);
+  const operationNowMs = Number.isFinite(parsedCreatedMs) ? parsedCreatedMs : Date.now();
+
+  const name = normalizeUpper(payload?.name);
+  if (!name) {
+    throw new StockServiceError('Informe o nome do serviço.', 'SERVICE_NAME_REQUIRED', 400);
+  }
+
+  const category = validateServiceCategory(payload?.category, 'outro');
+  const code = normalizeUpper(payload?.code, `SRV${Date.now().toString().slice(-4)}`);
+  const isHideRevenue = Boolean(payload?.hideRevenue);
+  const allowCost = Boolean(canEditCost) && !isHideRevenue;
+  const costPrice = allowCost
+    ? validateNonNegativePrice(payload?.costPrice, 'preço de custo do serviço')
+    : 0;
+  const price =
+    payload?.price !== undefined && payload?.price !== null && payload?.price !== ''
+      ? validateNonNegativePrice(payload.price, 'preço do serviço')
+      : 0;
+  const estimatedHours = validateServiceEstimatedHours(payload?.estimatedHours, 1);
+  const defaultWarrantyDays = validateServiceWarrantyDays(payload?.defaultWarrantyDays, 90);
+  const description = normalizeUpper(payload?.description || name);
+  const serviceCode = normalizeUpper(payload?.serviceCode, '14.01');
+  const cnae = normalizeUpper(payload?.cnae, '9511-8/00');
+  const issRate = validateServiceIssRate(payload?.issRate, 3.5);
+  const issRetention = Boolean(payload?.issRetention || false);
+  const municipalTaxCode = normalizeUpper(payload?.municipalTaxCode);
+
+  const effectiveRequestId = clientRequestId ?? payload?.clientRequestId;
+  const idempotencyPayload = {
+    code,
+    name,
+    category,
+    costPrice,
+    price,
+    estimatedHours,
+    defaultWarrantyDays,
+    description,
+    serviceCode,
+    cnae,
+    issRate,
+    issRetention,
+    municipalTaxCode,
+  };
+
+  const idempotency = checkIdempotencyRecord(db, {
+    clientRequestId: effectiveRequestId,
+    operationType: 'service_create',
+    targetScope: 'services',
+    payload: idempotencyPayload,
+  });
+
+  if (idempotency.existingRecord) {
+    const existingService =
+      (Array.isArray(db.services) ? db.services : []).find(
+        (s) =>
+          s &&
+          (s.id === idempotency.existingRecord.resultRefId || s.createdClientRequestId === idempotency.validKey)
+      ) || null;
+    return {
+      nextDb: db,
+      service: existingService,
+      idempotentReplay: true,
+      operationRecord: idempotency.existingRecord,
+    };
+  }
+
+  const existingServices = Array.isArray(db.services) ? db.services : [];
+  let newId = `serv-${Date.now()}`;
+  while (existingServices.some((s) => s && s.id === newId)) {
+    newId = `serv-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
+  }
+
+  const newService = {
+    id: newId,
+    code,
+    name,
+    category,
+    costPrice,
+    price,
+    estimatedHours,
+    defaultWarrantyDays,
+    description,
+    serviceCode,
+    cnae,
+    issRate,
+    issRetention,
+    municipalTaxCode,
+    createdAt,
+    ...(idempotency.validKey
+      ? {
+          createdClientRequestId: idempotency.validKey,
+          createdPayloadHash: idempotency.payloadHash,
+        }
+      : {}),
+  };
+
+  let nextOperations = Array.isArray(db.stockOperations) ? db.stockOperations : [];
+  let operationRecord = null;
+  if (idempotency.validKey) {
+    operationRecord = {
+      key: idempotency.validKey,
+      operationType: 'service_create',
+      targetScope: 'services',
+      payloadHash: idempotency.payloadHash,
+      statusCode: 201,
+      resultRefId: newId,
+      movementIds: [],
+      summary: { serviceId: newId, code, name },
+      createdAt,
+    };
+    nextOperations = appendStockOperationRecord(nextOperations, operationRecord, operationNowMs);
+  }
+
+  return {
+    nextDb: {
+      ...db,
+      services: [...existingServices, newService],
+      stockOperations: nextOperations,
+    },
+    service: newService,
+    idempotentReplay: false,
+    operationRecord,
+  };
+}
+
+function updateServiceTransactional(db, serviceId, payload = {}, options = {}) {
+  if (!db || typeof db !== 'object') {
+    throw new StockServiceError('Estrutura de banco de dados inválida.', 'INVALID_DATABASE', 500);
+  }
+  const { clientRequestId, canEditCost = true, now } = options;
+  const createdAt = now instanceof Date ? now.toISOString() : typeof now === 'string' ? now : new Date().toISOString();
+  const parsedCreatedMs = Date.parse(createdAt);
+  const operationNowMs = Number.isFinite(parsedCreatedMs) ? parsedCreatedMs : Date.now();
+
+  const services = Array.isArray(db.services) ? db.services : [];
+  const index = services.findIndex((s) => s && s.id === serviceId);
+  if (index < 0) {
+    throw new StockServiceError('Serviço não encontrado.', 'SERVICE_NOT_FOUND', 404, { serviceId });
+  }
+  const existing = services[index];
+
+  if (
+    payload?.id !== undefined &&
+    payload?.id !== null &&
+    String(payload.id).trim() !== '' &&
+    String(payload.id).trim() !== String(existing.id)
+  ) {
+    throw new StockServiceError(
+      'Não é permitido alterar o identificador do serviço.',
+      'SERVICE_ID_IMMUTABLE',
+      400,
+      { serviceId: existing.id, requestedId: payload.id }
+    );
+  }
+
+  const nextName = payload?.name !== undefined ? normalizeUpper(payload.name) : existing.name;
+  if (!nextName) {
+    throw new StockServiceError('Informe o nome do serviço.', 'SERVICE_NAME_REQUIRED', 400);
+  }
+
+  let nextCode = existing.code;
+  if (payload?.code !== undefined) {
+    const trimmedCode = normalizeUpper(payload.code);
+    if (!trimmedCode) {
+      throw new StockServiceError('Informe o código do serviço.', 'SERVICE_CODE_REQUIRED', 400);
+    }
+    nextCode = trimmedCode;
+  }
+
+  const nextCategory =
+    payload?.category !== undefined
+      ? validateServiceCategory(payload.category, existing.category || 'outro')
+      : existing.category || 'outro';
+
+  const isHideRevenue = Boolean(payload?.hideRevenue);
+  const allowCost = Boolean(canEditCost) && !isHideRevenue;
+  const nextCostPrice =
+    allowCost && payload?.costPrice !== undefined
+      ? validateServiceRequiredPriceOnUpdate(payload.costPrice, 'preço de custo do serviço')
+      : Number(existing.costPrice || 0);
+
+  const nextPrice =
+    payload?.price !== undefined
+      ? validateServiceRequiredPriceOnUpdate(payload.price, 'preço do serviço')
+      : Number(existing.price || 0);
+
+  const nextEstimatedHours =
+    payload?.estimatedHours !== undefined
+      ? validateServiceEstimatedHours(payload.estimatedHours, Number(existing.estimatedHours || 1))
+      : Number(existing.estimatedHours || 1);
+
+  const nextDefaultWarrantyDays =
+    payload?.defaultWarrantyDays !== undefined
+      ? validateServiceWarrantyDays(
+          payload.defaultWarrantyDays,
+          existing.defaultWarrantyDays !== undefined ? Number(existing.defaultWarrantyDays) : 90
+        )
+      : existing.defaultWarrantyDays !== undefined
+      ? Number(existing.defaultWarrantyDays)
+      : 90;
+
+  const nextDescription =
+    payload?.description !== undefined ? normalizeUpper(payload.description) : existing.description;
+  const nextServiceCode =
+    payload?.serviceCode !== undefined
+      ? normalizeUpper(payload.serviceCode, existing.serviceCode || '14.01')
+      : existing.serviceCode;
+  const nextCnae =
+    payload?.cnae !== undefined ? normalizeUpper(payload.cnae, existing.cnae || '9511-8/00') : existing.cnae;
+  const nextIssRate =
+    payload?.issRate !== undefined
+      ? validateServiceIssRate(payload.issRate, existing.issRate !== undefined ? Number(existing.issRate) : 3.5)
+      : existing.issRate;
+  const nextIssRetention =
+    payload?.issRetention !== undefined ? Boolean(payload.issRetention) : Boolean(existing.issRetention);
+  const nextMunicipalTaxCode =
+    payload?.municipalTaxCode !== undefined
+      ? normalizeUpper(payload.municipalTaxCode)
+      : existing.municipalTaxCode;
+
+  const effectiveRequestId = clientRequestId ?? payload?.clientRequestId;
+  const idempotency = checkIdempotencyRecord(db, {
+    clientRequestId: effectiveRequestId,
+    operationType: 'service_update',
+    targetScope: existing.id,
+    payload: {
+      code: nextCode,
+      name: nextName,
+      category: nextCategory,
+      costPrice: nextCostPrice,
+      price: nextPrice,
+      estimatedHours: nextEstimatedHours,
+      defaultWarrantyDays: nextDefaultWarrantyDays,
+      description: nextDescription,
+      serviceCode: nextServiceCode,
+      cnae: nextCnae,
+      issRate: nextIssRate,
+      issRetention: nextIssRetention,
+      municipalTaxCode: nextMunicipalTaxCode,
+    },
+  });
+
+  if (idempotency.existingRecord) {
+    return {
+      nextDb: db,
+      service: existing,
+      idempotentReplay: true,
+      operationRecord: idempotency.existingRecord,
+    };
+  }
+
+  const updatedService = {
+    ...existing,
+    id: existing.id,
+    code: nextCode,
+    name: nextName,
+    category: nextCategory,
+    costPrice: nextCostPrice,
+    price: nextPrice,
+    estimatedHours: nextEstimatedHours,
+    defaultWarrantyDays: nextDefaultWarrantyDays,
+    ...(nextDescription !== undefined ? { description: nextDescription } : {}),
+    ...(nextServiceCode !== undefined ? { serviceCode: nextServiceCode } : {}),
+    ...(nextCnae !== undefined ? { cnae: nextCnae } : {}),
+    ...(nextIssRate !== undefined ? { issRate: nextIssRate } : {}),
+    issRetention: nextIssRetention,
+    ...(nextMunicipalTaxCode !== undefined ? { municipalTaxCode: nextMunicipalTaxCode } : {}),
+    updatedAt: createdAt,
+  };
+
+  const nextServices = [...services];
+  nextServices[index] = updatedService;
+
+  let nextOperations = Array.isArray(db.stockOperations) ? db.stockOperations : [];
+  let operationRecord = null;
+  if (idempotency.validKey) {
+    operationRecord = {
+      key: idempotency.validKey,
+      operationType: 'service_update',
+      targetScope: existing.id,
+      payloadHash: idempotency.payloadHash,
+      statusCode: 200,
+      resultRefId: existing.id,
+      movementIds: [],
+      summary: { serviceId: existing.id },
+      createdAt,
+    };
+    nextOperations = appendStockOperationRecord(nextOperations, operationRecord, operationNowMs);
+  }
+
+  return {
+    nextDb: {
+      ...db,
+      services: nextServices,
+      stockOperations: nextOperations,
+    },
+    service: updatedService,
+    idempotentReplay: false,
+    operationRecord,
+  };
+}
+
+function deleteServiceTransactional(db, serviceId) {
+  if (!db || typeof db !== 'object') {
+    throw new StockServiceError('Estrutura de banco de dados inválida.', 'INVALID_DATABASE', 500);
+  }
+  const services = Array.isArray(db.services) ? db.services : [];
+  const existing = services.find((s) => s && s.id === serviceId);
+  if (!existing) {
+    throw new StockServiceError('Serviço não encontrado.', 'SERVICE_NOT_FOUND', 404, { serviceId });
+  }
+
+  const usage = serviceHasReferences(db, serviceId);
+  if (!usage.canDelete) {
+    throw new StockServiceError(
+      'Este serviço possui histórico ou vínculos (OS, vendas, orçamentos, planos ou contratos) e não pode ser excluído.',
+      'SERVICE_HAS_REFERENCES',
+      409,
+      { serviceId, ...usage }
+    );
+  }
+
+  return {
+    nextDb: {
+      ...db,
+      services: services.filter((s) => s && s.id !== serviceId),
+    },
+    deletedService: existing,
+    usage,
+  };
+}
+
 function isLowStockProduct(product) {
   if (!product || typeof product !== 'object') {
     return false;
@@ -2182,12 +2725,37 @@ function createWorkOrderTransactional(db, body = {}, helpers = {}) {
       : null;
   const finalCustomerId = associatedCust ? associatedCust.id : (body.customerId || undefined);
 
-  const formattedItems = (Array.isArray(body.items) ? body.items : []).map((it) => ({
-    ...it,
-    description: normalizeUpper(it.description),
-    costPrice: typeof resolveItemCost === 'function' ? resolveItemCost(workingDb, it) : Number(it.costPrice || 0),
-    warrantyDays: typeof resolveItemWarranty === 'function' ? resolveItemWarranty(workingDb, it) : Number(it.warrantyDays ?? 90),
-  }));
+  const formattedItems = (Array.isArray(body.items) ? body.items : []).map((it) => {
+    const resolvedWarranty =
+      typeof resolveItemWarranty === 'function'
+        ? resolveItemWarranty(workingDb, it, { allowUndefined: true })
+        : it.warrantyDays !== undefined && it.warrantyDays !== null
+        ? Math.max(0, Math.round(Number(it.warrantyDays)))
+        : undefined;
+    const itemCopy = {
+      ...it,
+      description: normalizeUpper(it.description),
+      costPrice: typeof resolveItemCost === 'function' ? resolveItemCost(workingDb, it) : Number(it.costPrice || 0),
+    };
+    if (resolvedWarranty !== undefined) {
+      itemCopy.warrantyDays = resolvedWarranty;
+    } else {
+      delete itemCopy.warrantyDays;
+    }
+    return itemCopy;
+  });
+
+  const resolvedItemWarranties = formattedItems.map((it) =>
+    it.warrantyDays !== undefined && it.warrantyDays !== null ? Number(it.warrantyDays) : undefined
+  );
+  const definedItemWarranties = resolvedItemWarranties.filter((w) => w !== undefined);
+  const distinctItemWarranties = Array.from(new Set(definedItemWarranties));
+  const computedUniformOSWarranty =
+    formattedItems.length > 0 &&
+    definedItemWarranties.length === formattedItems.length &&
+    distinctItemWarranties.length === 1
+      ? distinctItemWarranties[0]
+      : null;
 
   const newOsId = generateUniqueId('os', workingDb.workOrders);
   const trackingToken = typeof generateSecureToken === 'function' ? generateSecureToken() : crypto.randomBytes(16).toString('hex');
@@ -2228,25 +2796,35 @@ function createWorkOrderTransactional(db, body = {}, helpers = {}) {
     technicalReport: normalizeUpper(body.technicalReport),
     additionalInfo: normalizeUpper(body.additionalInfo),
     status: normalizedStatus,
-    checklist: body.checklist || {
-      ligando: true,
-      carregadorFonte: false,
-      caboForca: false,
-      avariasVisiveis: '',
-      senhaAparelho: '',
-      testadoNaEntrada: true,
-    },
+    checklist: body.checklist
+      ? {
+          ligando: Boolean(body.checklist.ligando),
+          carregadorFonte: Boolean(body.checklist.carregadorFonte),
+          caboForca: Boolean(body.checklist.caboForca),
+          avariasVisiveis: normalizeUpper(body.checklist.avariasVisiveis),
+          senhaAparelho:
+            body.checklist.senhaAparelho !== undefined && body.checklist.senhaAparelho !== null
+              ? String(body.checklist.senhaAparelho).trim()
+              : '',
+          testadoNaEntrada: Boolean(body.checklist.testadoNaEntrada),
+        }
+      : {
+          ligando: false,
+          carregadorFonte: false,
+          caboForca: false,
+          avariasVisiveis: '',
+          senhaAparelho: '',
+          testadoNaEntrada: false,
+        },
     items: formattedItems,
     partsTotal: Number(body.partsTotal || 0),
     servicesTotal: Number(body.servicesTotal || 0),
     discount: Number(body.discount || 0),
     total: Number(body.total || 0),
     warrantyDays:
-      body.warrantyDays !== undefined
-        ? Number(body.warrantyDays)
-        : typeof computeWarrantyFromItems === 'function'
-        ? computeWarrantyFromItems(workingDb, body.items || [], 90)
-        : 90,
+      body.warrantyDays !== undefined && body.warrantyDays !== null && body.warrantyDays !== ''
+        ? Math.max(0, Math.round(Number(body.warrantyDays)))
+        : computedUniformOSWarranty,
     entryDate,
     estimatedDeliveryDate: body.estimatedDeliveryDate,
     completionDate:
@@ -2458,12 +3036,25 @@ function updateWorkOrderTransactional(db, workOrderId, body = {}, helpers = {}) 
   }
 
   const formattedItems = Array.isArray(body.items)
-    ? body.items.map((it) => ({
-        ...it,
-        description: normalizeUpper(it.description),
-        costPrice: typeof resolveItemCost === 'function' ? resolveItemCost(workingDb, it) : Number(it.costPrice || 0),
-        warrantyDays: typeof resolveItemWarranty === 'function' ? resolveItemWarranty(workingDb, it) : Number(it.warrantyDays ?? 90),
-      }))
+    ? body.items.map((it) => {
+        const resolvedWarranty =
+          typeof resolveItemWarranty === 'function'
+            ? resolveItemWarranty(workingDb, it, { allowUndefined: true })
+            : it.warrantyDays !== undefined && it.warrantyDays !== null
+            ? Math.max(0, Math.round(Number(it.warrantyDays)))
+            : undefined;
+        const itemCopy = {
+          ...it,
+          description: normalizeUpper(it.description),
+          costPrice: typeof resolveItemCost === 'function' ? resolveItemCost(workingDb, it) : Number(it.costPrice || 0),
+        };
+        if (resolvedWarranty !== undefined) {
+          itemCopy.warrantyDays = resolvedWarranty;
+        } else {
+          delete itemCopy.warrantyDays;
+        }
+        return itemCopy;
+      })
     : existing.items;
 
   const sellerFields =
@@ -2526,11 +3117,13 @@ function updateWorkOrderTransactional(db, workOrderId, body = {}, helpers = {}) 
     deliveredDate,
     statusDates,
     warrantyDays:
-      body.warrantyDays !== undefined
-        ? Number(body.warrantyDays)
+      body.warrantyDays === null
+        ? null
+        : body.warrantyDays !== undefined && body.warrantyDays !== ''
+        ? Math.max(0, Math.round(Number(body.warrantyDays)))
         : existing.warrantyDays !== undefined
-        ? Number(existing.warrantyDays)
-        : 90,
+        ? existing.warrantyDays
+        : null,
     paymentMethod: body.paymentMethod !== undefined ? normalizeUpper(body.paymentMethod) : existing.paymentMethod,
     paymentStatus: body.paymentStatus !== undefined ? body.paymentStatus : (existing.paymentStatus || 'pendente'),
     updatedAt: createdAt,
@@ -2689,20 +3282,29 @@ function addWorkOrderItemsTransactional(db, idOrNum, body = {}, helpers = {}) {
   const formattedNewItems = newItems.map((it) => {
     const qty = Number(it.quantity) || 1;
     const price = Number(it.unitPrice) || 0;
-    return {
+    const resolvedWarranty =
+      typeof resolveItemWarranty === 'function'
+        ? resolveItemWarranty(db, it, { allowUndefined: true })
+        : it.warrantyDays !== undefined && it.warrantyDays !== null
+        ? Math.max(0, Math.round(Number(it.warrantyDays)))
+        : undefined;
+    const itemCopy = {
       id: it.id || `item-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
       type: it.type === 'peca' ? 'peca' : 'servico',
       description: normalizeUpper(it.description),
       quantity: qty,
       unitPrice: price,
       costPrice: typeof resolveItemCost === 'function' ? resolveItemCost(db, it) : Number(it.costPrice || 0),
-      warrantyDays: typeof resolveItemWarranty === 'function' ? resolveItemWarranty(db, it) : Number(it.warrantyDays ?? 90),
       total: Number(it.total) || qty * price,
       productId: it.productId,
       serviceId: it.serviceId,
       isCustom: !!it.isCustom,
       paymentMethod: it.paymentMethod ? normalizeUpper(it.paymentMethod) : undefined,
     };
+    if (resolvedWarranty !== undefined) {
+      itemCopy.warrantyDays = resolvedWarranty;
+    }
+    return itemCopy;
   });
 
   const allItems = [...(os.items || []), ...formattedNewItems];
@@ -2742,11 +3344,13 @@ function addWorkOrderItemsTransactional(db, idOrNum, body = {}, helpers = {}) {
     servicesTotal,
     total,
     warrantyDays:
-      body.warrantyDays !== undefined
+      body.warrantyDays === null
+        ? null
+        : body.warrantyDays !== undefined && body.warrantyDays !== ''
         ? Math.max(0, Number(body.warrantyDays))
-        : typeof computeWarrantyFromItems === 'function'
-        ? computeWarrantyFromItems(workingDb, allItems, os.warrantyDays !== undefined ? Number(os.warrantyDays) : 90)
-        : os.warrantyDays ?? 90,
+        : os.warrantyDays !== undefined
+        ? os.warrantyDays
+        : null,
     ...(body.paymentMethod !== undefined && body.paymentMethod !== ''
       ? { paymentMethod: normalizeUpper(body.paymentMethod) }
       : {}),
@@ -3041,13 +3645,777 @@ function deleteWorkOrderTransactional(db, rawParam, options = {}) {
   };
 }
 
+const ALLOWED_QUOTE_EDIT_STATUSES = Object.freeze(['pendente', 'aprovado', 'rejeitado']);
+const QUOTE_EDIT_STATUS_SET = new Set(ALLOWED_QUOTE_EDIT_STATUSES);
+
+function validateQuoteValidityDays(value, defaultDays = 10) {
+  if (value === undefined || value === null || (typeof value === 'string' && value.trim() === '')) {
+    return defaultDays;
+  }
+  if (typeof value === 'boolean' || typeof value === 'object') {
+    throw new StockServiceError('Validade do orçamento inválida.', 'INVALID_QUOTE_VALIDITY', 400, { received: value });
+  }
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || !Number.isInteger(parsed) || parsed < 1 || parsed > 3650) {
+    throw new StockServiceError(
+      'A validade do orçamento deve ser um número inteiro entre 1 e 3650 dias.',
+      'INVALID_QUOTE_VALIDITY',
+      400,
+      { received: value }
+    );
+  }
+  return parsed;
+}
+
+function validateAndComputeQuoteFinancials(body = {}) {
+  if (body && body.items !== undefined && !Array.isArray(body.items)) {
+    throw new StockServiceError('Lista de itens do orçamento inválida.', 'INVALID_QUOTE_ITEMS', 400);
+  }
+
+  const rawItems = Array.isArray(body?.items) ? body.items : [];
+  if (rawItems.length === 0) {
+    throw new StockServiceError(
+      'O orçamento precisa conter ao menos um item ou serviço.',
+      'EMPTY_QUOTE_ITEMS',
+      400
+    );
+  }
+
+  const normalizedItems = [];
+  let computedSubtotalCents = 0;
+
+  for (let i = 0; i < rawItems.length; i += 1) {
+    const item = rawItems[i];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new StockServiceError('Item de orçamento inválido.', 'INVALID_QUOTE_ITEM', 400, { index: i });
+    }
+
+    const rawType = item.type !== undefined && item.type !== null ? String(item.type).trim().toLowerCase() : 'servico';
+    if (rawType !== 'peca' && rawType !== 'servico') {
+      throw new StockServiceError(
+        `Tipo de item inválido no orçamento (${item.type}). Utilize "peca" ou "servico".`,
+        'INVALID_QUOTE_ITEM_TYPE',
+        400,
+        { index: i, type: item.type }
+      );
+    }
+
+    const normalizedDesc = normalizeUpper(item.description || item.productName);
+    if (!normalizedDesc) {
+      throw new StockServiceError(
+        `Informe a descrição do item #${i + 1} do orçamento.`,
+        'QUOTE_ITEM_DESCRIPTION_REQUIRED',
+        400,
+        { index: i }
+      );
+    }
+
+    const qty = validatePositiveQuantity(item.quantity, 'quantidade do item');
+    const unitPriceRes = parseSaleMoneyToCents(
+      item.unitPrice,
+      'preço unitário do item',
+      'INVALID_ITEM_PRICE',
+      { optional: false }
+    );
+
+    const expectedItemTotalCents = Math.round(Number((qty * unitPriceRes.cents).toFixed(6)));
+    const itemTotalRes = parseSaleMoneyToCents(
+      item.total,
+      'total do item',
+      'INVALID_ITEM_TOTAL',
+      { optional: true, defaultCents: expectedItemTotalCents }
+    );
+
+    if (itemTotalRes.provided && Math.abs(itemTotalRes.cents - expectedItemTotalCents) > 1) {
+      throw new StockServiceError(
+        `O total do item "${normalizedDesc}" (R$ ${fromSaleCents(itemTotalRes.cents).toFixed(2)}) diverge do cálculo quantidade × preço unitário (R$ ${fromSaleCents(expectedItemTotalCents).toFixed(2)}).`,
+        'INVALID_ITEM_TOTAL',
+        400,
+        {
+          index: i,
+          description: normalizedDesc,
+          quantity: qty,
+          unitPrice: fromSaleCents(unitPriceRes.cents),
+          receivedItemTotal: fromSaleCents(itemTotalRes.cents),
+          expectedItemTotal: fromSaleCents(expectedItemTotalCents),
+        }
+      );
+    }
+
+    computedSubtotalCents += expectedItemTotalCents;
+    normalizedItems.push({
+      ...item,
+      type: rawType,
+      description: normalizedDesc,
+      quantity: qty,
+      unitPrice: fromSaleCents(unitPriceRes.cents),
+      total: fromSaleCents(expectedItemTotalCents),
+    });
+  }
+
+  const clientSubtotalRes = parseSaleMoneyToCents(
+    body?.subtotal,
+    'subtotal do orçamento',
+    'QUOTE_SUBTOTAL_MISMATCH',
+    { optional: true, defaultCents: computedSubtotalCents }
+  );
+
+  if (clientSubtotalRes.provided && Math.abs(clientSubtotalRes.cents - computedSubtotalCents) > 1) {
+    throw new StockServiceError(
+      `O subtotal informado (R$ ${fromSaleCents(clientSubtotalRes.cents).toFixed(2)}) diverge da soma dos itens (R$ ${fromSaleCents(computedSubtotalCents).toFixed(2)}).`,
+      'QUOTE_SUBTOTAL_MISMATCH',
+      400,
+      {
+        receivedSubtotal: fromSaleCents(clientSubtotalRes.cents),
+        expectedSubtotal: fromSaleCents(computedSubtotalCents),
+      }
+    );
+  }
+
+  const discountRes = parseSaleMoneyToCents(
+    body?.discount,
+    'desconto do orçamento',
+    'INVALID_DISCOUNT',
+    { optional: true, defaultCents: 0 }
+  );
+  const discountCents = discountRes.cents;
+
+  if (discountCents > computedSubtotalCents) {
+    throw new StockServiceError(
+      `O desconto informado (R$ ${fromSaleCents(discountCents).toFixed(2)}) não pode ser superior ao subtotal do orçamento (R$ ${fromSaleCents(computedSubtotalCents).toFixed(2)}).`,
+      'DISCOUNT_EXCEEDS_SUBTOTAL',
+      400,
+      {
+        discount: fromSaleCents(discountCents),
+        subtotal: fromSaleCents(computedSubtotalCents),
+      }
+    );
+  }
+
+  const computedTotalCents = computedSubtotalCents - discountCents;
+  const clientTotalRes = parseSaleMoneyToCents(
+    body?.total,
+    'total do orçamento',
+    'QUOTE_TOTAL_MISMATCH',
+    { optional: true, defaultCents: computedTotalCents }
+  );
+
+  if (clientTotalRes.provided) {
+    if (Math.abs(clientTotalRes.cents - computedTotalCents) > 1) {
+      throw new StockServiceError(
+        `O total do orçamento informado (R$ ${fromSaleCents(clientTotalRes.cents).toFixed(2)}) diverge do valor calculado pelo servidor (R$ ${fromSaleCents(computedTotalCents).toFixed(2)}).`,
+        'QUOTE_TOTAL_MISMATCH',
+        400,
+        {
+          receivedTotal: fromSaleCents(clientTotalRes.cents),
+          expectedTotal: fromSaleCents(computedTotalCents),
+          subtotal: fromSaleCents(computedSubtotalCents),
+          discount: fromSaleCents(discountCents),
+        }
+      );
+    }
+
+    if (
+      clientSubtotalRes.provided &&
+      Math.abs(clientSubtotalRes.cents - discountCents - clientTotalRes.cents) > 1
+    ) {
+      throw new StockServiceError(
+        'Os valores de subtotal, desconto e total do orçamento são inconsistentes.',
+        'QUOTE_TOTAL_MISMATCH',
+        400,
+        {
+          receivedSubtotal: fromSaleCents(clientSubtotalRes.cents),
+          discount: fromSaleCents(discountCents),
+          receivedTotal: fromSaleCents(clientTotalRes.cents),
+        }
+      );
+    }
+  }
+
+  return {
+    items: normalizedItems,
+    subtotalCents: computedSubtotalCents,
+    discountCents,
+    totalCents: computedTotalCents,
+    subtotal: fromSaleCents(computedSubtotalCents),
+    discount: fromSaleCents(discountCents),
+    total: fromSaleCents(computedTotalCents),
+  };
+}
+
+function resolveOptionalItemWarranty(db, item, resolveItemWarranty) {
+  if (typeof resolveItemWarranty === 'function') {
+    const resolved = resolveItemWarranty(db, item, { allowUndefined: true });
+    if (resolved !== undefined && resolved !== null && resolved !== '' && !Number.isNaN(Number(resolved))) {
+      return Math.max(0, Math.round(Number(resolved)));
+    }
+    return undefined;
+  }
+  if (
+    item?.warrantyDays !== undefined &&
+    item?.warrantyDays !== null &&
+    item?.warrantyDays !== '' &&
+    !Number.isNaN(Number(item.warrantyDays))
+  ) {
+    return Math.max(0, Math.round(Number(item.warrantyDays)));
+  }
+  if (item?.serviceId) {
+    const srv = (Array.isArray(db?.services) ? db.services : []).find((s) => s && s.id === item.serviceId);
+    if (srv && srv.defaultWarrantyDays !== undefined && srv.defaultWarrantyDays !== null && srv.defaultWarrantyDays !== '') {
+      return Math.max(0, Math.round(Number(srv.defaultWarrantyDays)));
+    }
+  }
+  if (item?.productId) {
+    const prod = (Array.isArray(db?.products) ? db.products : []).find((p) => p && p.id === item.productId);
+    if (prod && prod.warrantyDays !== undefined && prod.warrantyDays !== null && prod.warrantyDays !== '') {
+      return Math.max(0, Math.round(Number(prod.warrantyDays)));
+    }
+    const srvByProdId = (Array.isArray(db?.services) ? db.services : []).find((s) => s && s.id === item.productId);
+    if (
+      srvByProdId &&
+      srvByProdId.defaultWarrantyDays !== undefined &&
+      srvByProdId.defaultWarrantyDays !== null &&
+      srvByProdId.defaultWarrantyDays !== ''
+    ) {
+      return Math.max(0, Math.round(Number(srvByProdId.defaultWarrantyDays)));
+    }
+  }
+  return undefined;
+}
+
+function computeUniformOptionalWarrantyFromItems(items = []) {
+  if (!Array.isArray(items) || items.length === 0) return null;
+  const resolved = items.map((it) =>
+    it?.warrantyDays !== undefined && it?.warrantyDays !== null && it?.warrantyDays !== '' && !Number.isNaN(Number(it.warrantyDays))
+      ? Math.max(0, Math.round(Number(it.warrantyDays)))
+      : undefined
+  );
+  if (resolved.some((w) => w === undefined)) return null;
+  const distinct = Array.from(new Set(resolved));
+  return distinct.length === 1 ? distinct[0] : null;
+}
+
+function createQuoteTransactional(db, body = {}, helpers = {}) {
+  if (!db || typeof db !== 'object') {
+    throw new StockServiceError('Estrutura de banco de dados inválida.', 'INVALID_DATABASE', 500);
+  }
+  const { resolveItemCost, resolveItemWarranty, clientRequestId, now } = helpers;
+  const createdAt = now instanceof Date ? now.toISOString() : typeof now === 'string' ? now : new Date().toISOString();
+  const parsedCreatedMs = Date.parse(createdAt);
+  const operationNowMs = Number.isFinite(parsedCreatedMs) ? parsedCreatedMs : Date.now();
+
+  const customerName = normalizeUpper(body?.customerName);
+  if (!customerName) {
+    throw new StockServiceError('Informe o nome do cliente para o orçamento.', 'QUOTE_CUSTOMER_REQUIRED', 400);
+  }
+
+  const validDays = validateQuoteValidityDays(body?.validDays, 10);
+  const validUntil = new Date(operationNowMs + validDays * 86400000).toISOString();
+  const financials = validateAndComputeQuoteFinancials(body);
+
+  const normalizedItems = financials.items.map((it) => {
+    const resolvedWarranty = resolveOptionalItemWarranty(db, it, resolveItemWarranty);
+    const cleanItem = {
+      ...it,
+      description: it.description,
+      costPrice: typeof resolveItemCost === 'function' ? resolveItemCost(db, it) : Number(it.costPrice || 0),
+    };
+    if (resolvedWarranty !== undefined) {
+      cleanItem.warrantyDays = resolvedWarranty;
+    } else {
+      delete cleanItem.warrantyDays;
+    }
+    return cleanItem;
+  });
+
+  const customerId = body?.customerId ? String(body.customerId).trim() : '';
+  const customerPhone = body?.customerPhone ? String(body.customerPhone).trim() : '';
+  const equipmentDesc = normalizeUpper(body?.equipmentDesc);
+  const reportedIssue = normalizeUpper(body?.reportedIssue);
+  const notes = normalizeUpper(body?.notes);
+
+  const effectiveRequestId = clientRequestId ?? body?.clientRequestId;
+  const idempotency = checkIdempotencyRecord(db, {
+    clientRequestId: effectiveRequestId,
+    operationType: 'quote_create',
+    targetScope: 'quotes',
+    payload: {
+      customerId,
+      customerName,
+      customerPhone,
+      equipmentDesc,
+      reportedIssue,
+      notes,
+      validDays,
+      items: normalizedItems.map((it) => ({
+        type: it.type,
+        productId: it.productId || null,
+        serviceId: it.serviceId || null,
+        description: it.description,
+        quantity: it.quantity,
+        unitPrice: it.unitPrice,
+        total: it.total,
+        isCustom: Boolean(it.isCustom),
+      })),
+      subtotal: financials.subtotal,
+      discount: financials.discount,
+      total: financials.total,
+    },
+  });
+
+  if (idempotency.existingRecord) {
+    const existingQuote =
+      (Array.isArray(db.quotes) ? db.quotes : []).find(
+        (q) =>
+          q &&
+          (q.id === idempotency.existingRecord.resultRefId || q.createdClientRequestId === idempotency.validKey)
+      ) || null;
+    return {
+      nextDb: db,
+      quote: existingQuote,
+      idempotentReplay: true,
+      operationRecord: idempotency.existingRecord,
+    };
+  }
+
+  const existingQuotes = Array.isArray(db.quotes) ? [...db.quotes] : [];
+  const nextNumber = existingQuotes.reduce((max, q) => Math.max(max, Number(q?.number) || 500), 500) + 1;
+  const newQuoteId = generateUniqueId('orc', existingQuotes);
+
+  const newQuote = {
+    id: newQuoteId,
+    number: nextNumber,
+    customerId,
+    customerName,
+    customerPhone,
+    equipmentDesc,
+    reportedIssue,
+    items: normalizedItems,
+    subtotal: financials.subtotal,
+    discount: financials.discount,
+    total: financials.total,
+    validDays,
+    validUntil,
+    status: 'pendente',
+    notes,
+    createdAt,
+    ...(idempotency.validKey
+      ? {
+          createdClientRequestId: idempotency.validKey,
+          createdPayloadHash: idempotency.payloadHash,
+        }
+      : {}),
+  };
+
+  let nextOperations = Array.isArray(db.stockOperations) ? db.stockOperations : [];
+  let operationRecord = null;
+  if (idempotency.validKey) {
+    operationRecord = {
+      key: idempotency.validKey,
+      operationType: 'quote_create',
+      targetScope: 'quotes',
+      payloadHash: idempotency.payloadHash,
+      statusCode: 201,
+      resultRefId: newQuoteId,
+      movementIds: [],
+      summary: { quoteId: newQuoteId, quoteNumber: nextNumber, total: financials.total },
+      createdAt,
+    };
+    nextOperations = appendStockOperationRecord(nextOperations, operationRecord, operationNowMs);
+  }
+
+  return {
+    nextDb: {
+      ...db,
+      quotes: [newQuote, ...existingQuotes],
+      stockOperations: nextOperations,
+    },
+    quote: newQuote,
+    idempotentReplay: false,
+    operationRecord,
+  };
+}
+
+function updateQuoteTransactional(db, quoteId, body = {}, helpers = {}) {
+  if (!db || typeof db !== 'object') {
+    throw new StockServiceError('Estrutura de banco de dados inválida.', 'INVALID_DATABASE', 500);
+  }
+  const { resolveItemCost, resolveItemWarranty, now } = helpers;
+  const updatedAt = now instanceof Date ? now.toISOString() : typeof now === 'string' ? now : new Date().toISOString();
+
+  const existingQuotes = Array.isArray(db.quotes) ? [...db.quotes] : [];
+  const index = existingQuotes.findIndex((q) => q && q.id === quoteId);
+  if (index === -1) {
+    throw new StockServiceError('Orçamento não encontrado.', 'QUOTE_NOT_FOUND', 404, { quoteId });
+  }
+  const existing = existingQuotes[index];
+
+  const linkedWorkOrder = (Array.isArray(db.workOrders) ? db.workOrders : []).find(
+    (wo) => wo && wo.originQuoteId === existing.id
+  ) || null;
+  if (
+    existing.status === 'convertido_os' ||
+    existing.status === 'convertido_venda' ||
+    existing.convertedWorkOrderId ||
+    linkedWorkOrder
+  ) {
+    throw new StockServiceError(
+      'Orçamentos já convertidos não podem ser editados.',
+      'QUOTE_ALREADY_CONVERTED',
+      409,
+      { quoteId: existing.id, convertedWorkOrderId: existing.convertedWorkOrderId || linkedWorkOrder?.id }
+    );
+  }
+
+  const protectedFieldChecks = [
+    ['id', existing.id],
+    ['number', existing.number],
+    ['createdAt', existing.createdAt],
+    ['convertedWorkOrderId', existing.convertedWorkOrderId],
+    ['convertedAt', existing.convertedAt],
+    ['convertedClientRequestId', existing.convertedClientRequestId],
+    ['convertedPayloadHash', existing.convertedPayloadHash],
+    ['createdClientRequestId', existing.createdClientRequestId],
+    ['createdPayloadHash', existing.createdPayloadHash],
+  ];
+  for (const [field, currentVal] of protectedFieldChecks) {
+    if (body && body[field] !== undefined) {
+      const sameValue =
+        field === 'number'
+          ? Number(body[field]) === Number(currentVal)
+          : body[field] === currentVal;
+      if (!sameValue) {
+        throw new StockServiceError(
+          `O campo "${field}" do orçamento é protegido e não pode ser alterado manualmente.`,
+          'QUOTE_IMMUTABLE_FIELD',
+          400,
+          { quoteId: existing.id, field }
+        );
+      }
+    }
+  }
+
+  let nextStatus = existing.status || 'pendente';
+  if (body && body.status !== undefined) {
+    const requestedStatus = String(body.status || '').trim();
+    if (!QUOTE_EDIT_STATUS_SET.has(requestedStatus)) {
+      throw new StockServiceError(
+        `Status inválido para edição de orçamento (${body.status}).`,
+        'INVALID_QUOTE_STATUS',
+        400,
+        { status: body.status, allowedStatuses: ALLOWED_QUOTE_EDIT_STATUSES }
+      );
+    }
+    nextStatus = requestedStatus;
+  }
+
+  const nextCustomerName =
+    body && body.customerName !== undefined ? normalizeUpper(body.customerName) : existing.customerName;
+  if (!nextCustomerName) {
+    throw new StockServiceError('Informe o nome do cliente para o orçamento.', 'QUOTE_CUSTOMER_REQUIRED', 400);
+  }
+
+  let nextValidDays = existing.validDays !== undefined ? Number(existing.validDays) : 10;
+  let nextValidUntil = existing.validUntil;
+  if (body && body.validDays !== undefined) {
+    nextValidDays = validateQuoteValidityDays(body.validDays, nextValidDays);
+    const baseMs = existing.createdAt && Number.isFinite(Date.parse(existing.createdAt))
+      ? Date.parse(existing.createdAt)
+      : Date.now();
+    nextValidUntil = new Date(baseMs + nextValidDays * 86400000).toISOString();
+  }
+
+  const hasFinancialMutation =
+    body &&
+    (body.items !== undefined ||
+      body.discount !== undefined ||
+      body.subtotal !== undefined ||
+      body.total !== undefined);
+
+  let nextItems = existing.items || [];
+  let nextSubtotal = Number(existing.subtotal || 0);
+  let nextDiscount = Number(existing.discount || 0);
+  let nextTotal = Number(existing.total || 0);
+
+  if (hasFinancialMutation) {
+    const financialInput = {
+      items: body.items !== undefined ? body.items : existing.items || [],
+      discount: body.discount !== undefined ? body.discount : existing.discount || 0,
+      ...(body.subtotal !== undefined ? { subtotal: body.subtotal } : {}),
+      ...(body.total !== undefined ? { total: body.total } : {}),
+    };
+    const financials = validateAndComputeQuoteFinancials(financialInput);
+    nextItems = financials.items.map((it) => {
+      const resolvedWarranty = resolveOptionalItemWarranty(db, it, resolveItemWarranty);
+      const cleanItem = {
+        ...it,
+        description: it.description,
+        costPrice: typeof resolveItemCost === 'function' ? resolveItemCost(db, it) : Number(it.costPrice || 0),
+      };
+      if (resolvedWarranty !== undefined) {
+        cleanItem.warrantyDays = resolvedWarranty;
+      } else {
+        delete cleanItem.warrantyDays;
+      }
+      return cleanItem;
+    });
+    nextSubtotal = financials.subtotal;
+    nextDiscount = financials.discount;
+    nextTotal = financials.total;
+  }
+
+  const updatedQuote = {
+    ...existing,
+    customerId: body?.customerId !== undefined ? String(body.customerId || '').trim() : existing.customerId,
+    customerName: nextCustomerName,
+    customerPhone: body?.customerPhone !== undefined ? String(body.customerPhone || '').trim() : existing.customerPhone,
+    equipmentDesc: body?.equipmentDesc !== undefined ? normalizeUpper(body.equipmentDesc) : existing.equipmentDesc,
+    reportedIssue: body?.reportedIssue !== undefined ? normalizeUpper(body.reportedIssue) : existing.reportedIssue,
+    notes: body?.notes !== undefined ? normalizeUpper(body.notes) : existing.notes,
+    validDays: nextValidDays,
+    validUntil: nextValidUntil,
+    status: nextStatus,
+    items: nextItems,
+    subtotal: nextSubtotal,
+    discount: nextDiscount,
+    total: nextTotal,
+    updatedAt,
+  };
+
+  existingQuotes[index] = updatedQuote;
+
+  return {
+    nextDb: {
+      ...db,
+      quotes: existingQuotes,
+    },
+    quote: updatedQuote,
+  };
+}
+
+function deleteQuoteTransactional(db, quoteId, options = {}) {
+  if (!db || typeof db !== 'object') {
+    throw new StockServiceError('Estrutura de banco de dados inválida.', 'INVALID_DATABASE', 500);
+  }
+  const existingQuotes = Array.isArray(db.quotes) ? db.quotes : [];
+  const target = existingQuotes.find((q) => q && q.id === quoteId);
+  if (!target) {
+    throw new StockServiceError('Orçamento não encontrado.', 'QUOTE_NOT_FOUND', 404, { quoteId });
+  }
+
+  const linkedWorkOrder = (Array.isArray(db.workOrders) ? db.workOrders : []).find(
+    (wo) => wo && (wo.originQuoteId === target.id || wo.quoteId === target.id)
+  ) || null;
+  if (
+    target.status === 'convertido_os' ||
+    target.status === 'convertido_venda' ||
+    target.convertedWorkOrderId ||
+    target.convertedSaleId ||
+    linkedWorkOrder
+  ) {
+    throw new StockServiceError(
+      'Orçamentos já convertidos em OS ou venda não podem ser excluídos.',
+      'QUOTE_ALREADY_CONVERTED',
+      409,
+      { quoteId: target.id, convertedWorkOrderId: target.convertedWorkOrderId || linkedWorkOrder?.id }
+    );
+  }
+
+  const deletedWorkOrderRef = (Array.isArray(db.deletedWorkOrdersHistory) ? db.deletedWorkOrdersHistory : []).find(
+    (entry) =>
+      entry &&
+      (entry.originQuoteId === target.id ||
+        entry.quoteId === target.id ||
+        entry.deletedWorkOrder?.originQuoteId === target.id ||
+        entry.deletedWorkOrder?.quoteId === target.id)
+  ) || null;
+  const linkedSale = (Array.isArray(db.sales) ? db.sales : []).find(
+    (sale) => sale && (sale.originQuoteId === target.id || sale.quoteId === target.id)
+  ) || null;
+  const deletedSaleRef = (Array.isArray(db.deletedSalesHistory) ? db.deletedSalesHistory : []).find(
+    (entry) =>
+      entry &&
+      (entry.originQuoteId === target.id ||
+        entry.quoteId === target.id ||
+        entry.deletedSale?.originQuoteId === target.id ||
+        entry.deletedSale?.quoteId === target.id)
+  ) || null;
+  const linkedCrmOpportunity = (Array.isArray(db.crmOpportunities) ? db.crmOpportunities : []).find(
+    (opp) => opp && opp.quoteId === target.id
+  ) || null;
+
+  if (deletedWorkOrderRef || linkedSale || deletedSaleRef || linkedCrmOpportunity) {
+    throw new StockServiceError(
+      'Este orçamento possui vínculos ou histórico no sistema e não pode ser excluído.',
+      'QUOTE_HAS_REFERENCES',
+      409,
+      {
+        quoteId: target.id,
+        deletedWorkOrderId: deletedWorkOrderRef?.id || null,
+        saleId: linkedSale?.id || null,
+        deletedSaleId: deletedSaleRef?.id || null,
+        crmOpportunityId: linkedCrmOpportunity?.id || null,
+      }
+    );
+  }
+
+  const confirmApproved = options?.confirmApproved === true;
+  if (target.status === 'aprovado' && !confirmApproved) {
+    throw new StockServiceError(
+      'Este orçamento está aprovado. Confirme explicitamente antes de excluir.',
+      'QUOTE_APPROVED_CONFIRMATION_REQUIRED',
+      409,
+      { quoteId: target.id, status: target.status }
+    );
+  }
+
+  return {
+    nextDb: {
+      ...db,
+      quotes: existingQuotes.filter((q) => q && q.id !== quoteId),
+    },
+    deletedQuote: target,
+  };
+}
+
+function findQuoteConversionReferences(db, quote) {
+  const quoteId = quote?.id;
+  const linkedOS =
+    (Array.isArray(db?.workOrders) ? db.workOrders : []).find(
+      (o) => o && (o.id === quote?.convertedWorkOrderId || o.originQuoteId === quoteId || o.quoteId === quoteId)
+    ) || null;
+  const linkedSale =
+    (Array.isArray(db?.sales) ? db.sales : []).find(
+      (s) => s && (s.id === quote?.convertedSaleId || s.originQuoteId === quoteId || s.quoteId === quoteId)
+    ) || null;
+  const deletedOSRef =
+    (Array.isArray(db?.deletedWorkOrdersHistory) ? db.deletedWorkOrdersHistory : []).find(
+      (e) =>
+        e &&
+        (e.originQuoteId === quoteId ||
+          e.quoteId === quoteId ||
+          e.deletedWorkOrder?.originQuoteId === quoteId ||
+          e.deletedWorkOrder?.quoteId === quoteId)
+    ) || null;
+  const deletedSaleRef =
+    (Array.isArray(db?.deletedSalesHistory) ? db.deletedSalesHistory : []).find(
+      (e) =>
+        e &&
+        (e.originQuoteId === quoteId ||
+          e.quoteId === quoteId ||
+          e.deletedSale?.originQuoteId === quoteId ||
+          e.deletedSale?.quoteId === quoteId)
+    ) || null;
+  return { linkedOS, linkedSale, deletedOSRef, deletedSaleRef };
+}
+
+function assertQuoteEligibleForConversion(db, quote, targetType, operationNowMs, confirmExpired) {
+  const targetLabel = targetType === 'sale' ? 'venda' : 'Ordem de Serviço';
+  const refs = findQuoteConversionReferences(db, quote);
+
+  if (
+    quote.status === 'convertido_os' ||
+    quote.convertedWorkOrderId ||
+    refs.linkedOS ||
+    refs.deletedOSRef
+  ) {
+    throw new StockServiceError(
+      'Este orçamento já foi convertido em Ordem de Serviço.',
+      'QUOTE_ALREADY_CONVERTED',
+      409,
+      {
+        quoteId: quote.id,
+        convertedWorkOrderId: quote.convertedWorkOrderId || refs.linkedOS?.id || refs.deletedOSRef?.id,
+      }
+    );
+  }
+  if (
+    quote.status === 'convertido_venda' ||
+    quote.convertedSaleId ||
+    refs.linkedSale ||
+    refs.deletedSaleRef
+  ) {
+    throw new StockServiceError(
+      'Este orçamento já foi convertido em venda.',
+      'QUOTE_ALREADY_CONVERTED',
+      409,
+      {
+        quoteId: quote.id,
+        convertedSaleId: quote.convertedSaleId || refs.linkedSale?.id || refs.deletedSaleRef?.id,
+      }
+    );
+  }
+  if (quote.status === 'rejeitado') {
+    throw new StockServiceError(
+      `Orçamentos rejeitados não podem ser convertidos em ${targetLabel}.`,
+      'QUOTE_REJECTED',
+      409,
+      { quoteId: quote.id, status: quote.status }
+    );
+  }
+  if (quote.status !== 'aprovado') {
+    throw new StockServiceError(
+      `Somente orçamentos com status "aprovado" podem ser convertidos em ${targetLabel}.`,
+      'QUOTE_NOT_APPROVED',
+      409,
+      { quoteId: quote.id, status: quote.status }
+    );
+  }
+
+  const quoteItems = Array.isArray(quote.items) ? quote.items : [];
+  if (quoteItems.length === 0) {
+    throw new StockServiceError(
+      `Este orçamento não possui itens para converter em ${targetLabel}.`,
+      'EMPTY_QUOTE_ITEMS',
+      400,
+      { quoteId: quote.id }
+    );
+  }
+
+  const parsedValidUntilMs = quote.validUntil ? Date.parse(quote.validUntil) : NaN;
+  const isExpired = Number.isFinite(parsedValidUntilMs) && operationNowMs > parsedValidUntilMs;
+  if (isExpired && !confirmExpired) {
+    throw new StockServiceError(
+      `Este orçamento está com a validade expirada. Confirme explicitamente antes de converter em ${targetLabel}.`,
+      'QUOTE_EXPIRED_CONFIRMATION_REQUIRED',
+      409,
+      { quoteId: quote.id, validUntil: quote.validUntil }
+    );
+  }
+
+  return quoteItems;
+}
+
+function buildQuoteCustomerSnapshot(db, quote) {
+  const customer = quote.customerId ? (Array.isArray(db?.customers) ? db.customers : []).find((c) => c && c.id === quote.customerId) : null;
+  const customerAddress = customer
+    ? [
+        customer.street ? `${customer.street}${customer.number ? ', ' + customer.number : ''}` : '',
+        customer.complement ? `(${customer.complement})` : '',
+        customer.neighborhood,
+        customer.city ? `${customer.city}${customer.state ? '/' + customer.state : ''}` : '',
+        customer.cep ? `CEP: ${customer.cep}` : '',
+      ]
+        .filter(Boolean)
+        .join(' - ')
+    : '';
+  return {
+    customer,
+    customerAddress: normalizeUpper(customerAddress),
+    customerCpf: customer ? (customer.document || customer.cpfCnpj || '') : (quote.customerDocument || ''),
+    customerEmail: customer ? (customer.email || '') : '',
+    customerPhone: quote.customerPhone || (customer ? (customer.whatsapp || customer.phone || '') : ''),
+  };
+}
+
 function convertQuoteToWorkOrderTransactional(db, quoteId, body = {}, helpers = {}) {
   if (!db || typeof db !== 'object') {
     throw new StockServiceError('Estrutura de banco de dados inválida.', 'INVALID_DATABASE', 500);
   }
   const {
     generateSecureToken,
-    computeWarrantyFromItems,
+    resolveItemWarranty,
+    computeWorkOrderWarrantyFromItems,
     clientRequestId,
     user,
     now,
@@ -3064,12 +4432,17 @@ function convertQuoteToWorkOrderTransactional(db, quoteId, body = {}, helpers = 
   }
   const quote = quotes[quoteIndex];
 
+  const confirmExpired = body?.confirmExpired === true;
   const effectiveRequestId = clientRequestId ?? body.clientRequestId;
   const idempotency = checkIdempotencyRecord(db, {
     clientRequestId: effectiveRequestId,
     operationType: 'quote_to_os',
     targetScope: quote.id,
-    payload: { quoteId: quote.id },
+    payload: {
+      quoteId: quote.id,
+      ...(confirmExpired ? { confirmExpired: true } : {}),
+      ...(body?.warrantyDays !== undefined ? { warrantyDays: body.warrantyDays } : {}),
+    },
   });
 
   if (idempotency.existingRecord) {
@@ -3089,26 +4462,35 @@ function convertQuoteToWorkOrderTransactional(db, quoteId, body = {}, helpers = 
     };
   }
 
-  const alreadyLinkedOS = (db.workOrders || []).find((o) => o && o.originQuoteId === quote.id) || null;
-  if (quote.status === 'convertido_os' || quote.convertedWorkOrderId || alreadyLinkedOS) {
-    throw new StockServiceError(
-      'Este orçamento já foi convertido em Ordem de Serviço.',
-      'QUOTE_ALREADY_CONVERTED',
-      409,
-      {
-        quoteId: quote.id,
-        convertedWorkOrderId: quote.convertedWorkOrderId || alreadyLinkedOS?.id,
-      }
+  const refs = findQuoteConversionReferences(db, quote);
+  if (
+    idempotency.validKey &&
+    quote.status === 'convertido_os' &&
+    quote.convertedClientRequestId === idempotency.validKey &&
+    refs.linkedOS
+  ) {
+    if (quote.convertedPayloadHash && quote.convertedPayloadHash !== idempotency.payloadHash) {
+      throw new StockServiceError(
+        'A chave de idempotência já foi utilizada em outra conversão com parâmetros divergentes.',
+        'IDEMPOTENCY_KEY_CONFLICT',
+        409,
+        { quoteId: quote.id, clientRequestId: idempotency.validKey }
+      );
+    }
+    const existingMovements = (db.stockMovements || []).filter(
+      (m) => m && m.referenceId === refs.linkedOS.id && m.clientRequestId === idempotency.validKey
     );
+    return {
+      nextDb: db,
+      workOrder: refs.linkedOS,
+      quote,
+      movements: existingMovements,
+      idempotentReplay: true,
+      operationRecord: null,
+    };
   }
-  if (quote.status === 'convertido_venda') {
-    throw new StockServiceError(
-      'Este orçamento já foi convertido em venda.',
-      'QUOTE_ALREADY_CONVERTED',
-      409,
-      { quoteId: quote.id }
-    );
-  }
+
+  const quoteItems = assertQuoteEligibleForConversion(db, quote, 'os', operationNowMs, confirmExpired);
 
   let workingDb = {
     ...db,
@@ -3121,72 +4503,98 @@ function convertQuoteToWorkOrderTransactional(db, quoteId, body = {}, helpers = 
   const nextOSNumber =
     workingDb.workOrders.reduce((max, o) => Math.max(max, Number(o?.number) || 1000), 1000) + 1;
 
-  let partsTotal = 0;
-  let servicesTotal = 0;
-  for (const it of Array.isArray(quote.items) ? quote.items : []) {
-    if (it && it.type === 'peca') partsTotal += Number(it.total || 0);
-    else if (it) servicesTotal += Number(it.total || 0);
+  let partsTotalCents = 0;
+  let servicesTotalCents = 0;
+  for (const it of quoteItems) {
+    if (!it) continue;
+    const itemTotalCents = toSaleCents(it.total || 0);
+    if (it.type === 'peca') partsTotalCents += itemTotalCents;
+    else servicesTotalCents += itemTotalCents;
   }
+  const partsTotal = fromSaleCents(partsTotalCents);
+  const servicesTotal = fromSaleCents(servicesTotalCents);
+  const discountCents = Math.max(0, toSaleCents(quote.discount || 0));
+  const computedTotalCents = Math.max(0, partsTotalCents + servicesTotalCents - discountCents);
 
-  const customer = quote.customerId ? (workingDb.customers || []).find((c) => c && c.id === quote.customerId) : null;
-  const customerAddress = customer
-    ? [
-        customer.street ? `${customer.street}${customer.number ? ', ' + customer.number : ''}` : '',
-        customer.complement ? `(${customer.complement})` : '',
-        customer.neighborhood,
-        customer.city ? `${customer.city}${customer.state ? '/' + customer.state : ''}` : '',
-        customer.cep ? `CEP: ${customer.cep}` : '',
-      ]
-        .filter(Boolean)
-        .join(' - ')
-    : '';
+  const custSnapshot = buildQuoteCustomerSnapshot(workingDb, quote);
 
   const newOsId = generateUniqueId('os', workingDb.workOrders);
   const trackingToken = typeof generateSecureToken === 'function' ? generateSecureToken() : crypto.randomBytes(16).toString('hex');
+
+  const convertedItems = quoteItems.map((it) => {
+    const itemCopy = { ...it };
+    const resolvedWarranty = resolveOptionalItemWarranty(workingDb, it, resolveItemWarranty);
+    if (resolvedWarranty !== undefined) {
+      itemCopy.warrantyDays = resolvedWarranty;
+    } else {
+      delete itemCopy.warrantyDays;
+    }
+    return itemCopy;
+  });
+
+  let resolvedOsWarrantyDays = null;
+  if (body?.warrantyDays === null) {
+    resolvedOsWarrantyDays = null;
+  } else if (
+    body?.warrantyDays !== undefined &&
+    body?.warrantyDays !== '' &&
+    !Number.isNaN(Number(body.warrantyDays))
+  ) {
+    resolvedOsWarrantyDays = Math.max(0, Math.round(Number(body.warrantyDays)));
+  } else if (
+    quote.warrantyDays !== undefined &&
+    quote.warrantyDays !== null &&
+    quote.warrantyDays !== '' &&
+    !Number.isNaN(Number(quote.warrantyDays))
+  ) {
+    resolvedOsWarrantyDays = Math.max(0, Math.round(Number(quote.warrantyDays)));
+  } else if (typeof computeWorkOrderWarrantyFromItems === 'function') {
+    resolvedOsWarrantyDays = computeWorkOrderWarrantyFromItems(workingDb, convertedItems);
+  } else {
+    resolvedOsWarrantyDays = computeUniformOptionalWarrantyFromItems(convertedItems);
+  }
 
   const newOS = {
     id: newOsId,
     number: nextOSNumber,
     trackingToken,
     originQuoteId: quote.id,
+    originQuoteNumber: quote.number,
     customerId: quote.customerId,
     customerName: quote.customerName,
-    customerPhone: quote.customerPhone,
-    customerAddress: normalizeUpper(customerAddress),
-    customerCpf: customer ? (customer.document || '') : '',
-    customerEmail: customer ? (customer.email || '') : '',
+    customerPhone: custSnapshot.customerPhone,
+    customerAddress: custSnapshot.customerAddress,
+    customerCpf: custSnapshot.customerCpf,
+    customerEmail: custSnapshot.customerEmail,
     equipmentType: 'outro',
     brand: '',
-    model: quote.equipmentDesc || 'Equipamento do Orçamento',
+    model: quote.equipmentDesc || '',
     serialNumber: '',
     accessories: '',
-    reportedIssue: quote.reportedIssue || 'Aprovado a partir de Orçamento prévio',
-    technicalReport: `Gerado a partir do Orçamento #${quote.number}`,
+    reportedIssue: quote.reportedIssue || '',
+    technicalReport: '',
     additionalInfo: quote.notes ? normalizeUpper(quote.notes) : '',
     status: 'aprovada',
     checklist: {
-      ligando: true,
+      ligando: false,
       carregadorFonte: false,
       caboForca: false,
       avariasVisiveis: '',
       senhaAparelho: '',
-      testadoNaEntrada: true,
+      testadoNaEntrada: false,
     },
-    items: Array.isArray(quote.items) ? quote.items.map((it) => ({ ...it })) : [],
+    items: convertedItems,
     partsTotal,
     servicesTotal,
-    discount: quote.discount || 0,
-    total: quote.total,
-    warrantyDays:
-      typeof computeWarrantyFromItems === 'function'
-        ? computeWarrantyFromItems(workingDb, quote.items || [], 90)
-        : 90,
+    discount: fromSaleCents(discountCents),
+    total: fromSaleCents(computedTotalCents),
+    warrantyDays: resolvedOsWarrantyDays,
     entryDate: createdAt,
     statusDates: {
       aberta: createdAt,
       aprovada: createdAt,
     },
-    technicianName: 'Técnico Responsável',
+    technicianName: '',
     paymentStatus: 'pendente',
     createdAt,
   };
@@ -3245,6 +4653,7 @@ function convertQuoteToWorkOrderTransactional(db, quoteId, body = {}, helpers = 
       summary: {
         ...stockRes.stockAudit,
         quoteId: quote.id,
+        quoteNumber: quote.number,
         workOrderId: newOS.id,
         workOrderNumber: newOS.number,
       },
@@ -3261,6 +4670,473 @@ function convertQuoteToWorkOrderTransactional(db, quoteId, body = {}, helpers = 
     workOrder: newOS,
     quote: updatedQuote,
     movements: stockRes.movements,
+    idempotentReplay: false,
+    operationRecord,
+  };
+}
+
+function validateQuoteToSalePayment(body = {}, computedTotalCents) {
+  const rawMethod = body?.paymentMethod;
+  if (
+    rawMethod === undefined ||
+    rawMethod === null ||
+    (typeof rawMethod === 'string' && rawMethod.trim() === '')
+  ) {
+    throw new StockServiceError(
+      'Informe a forma de pagamento para converter o orçamento em venda.',
+      'PAYMENT_METHOD_REQUIRED',
+      400
+    );
+  }
+  if (typeof rawMethod === 'boolean' || typeof rawMethod === 'object') {
+    throw new StockServiceError('Forma de pagamento inválida.', 'INVALID_PAYMENT_METHOD', 400, {
+      received: rawMethod,
+    });
+  }
+  const paymentMethod = String(rawMethod).trim().toLowerCase();
+  if (!SALE_PAYMENT_METHOD_SET.has(paymentMethod)) {
+    throw new StockServiceError(
+      `Forma de pagamento inválida: "${String(rawMethod)}".`,
+      'INVALID_PAYMENT_METHOD',
+      400,
+      { received: rawMethod, allowedMethods: ALLOWED_SALE_PAYMENT_METHODS }
+    );
+  }
+
+  let installments = 1;
+  const rawInstallments = body?.installments;
+  const hasInstallments =
+    rawInstallments !== undefined &&
+    rawInstallments !== null &&
+    !(typeof rawInstallments === 'string' && rawInstallments.trim() === '');
+  if (hasInstallments) {
+    if (typeof rawInstallments === 'boolean' || typeof rawInstallments === 'object') {
+      throw new StockServiceError('Número de parcelas inválido.', 'INVALID_INSTALLMENTS', 400);
+    }
+    const parsedInst = Number(rawInstallments);
+    if (!Number.isFinite(parsedInst) || !Number.isInteger(parsedInst) || parsedInst < 1) {
+      throw new StockServiceError('O número de parcelas deve ser um inteiro maior ou igual a 1.', 'INVALID_INSTALLMENTS', 400);
+    }
+    if (paymentMethod === 'credito') {
+      if (parsedInst > 12) {
+        throw new StockServiceError('O parcelamento no cartão de crédito aceita no máximo 12 parcelas.', 'INVALID_INSTALLMENTS', 400);
+      }
+      installments = parsedInst;
+    }
+  }
+
+  const receivedRes = parseSaleMoneyToCents(
+    body?.receivedAmount,
+    'valor recebido',
+    'INVALID_RECEIVED_AMOUNT',
+    { optional: true, defaultCents: 0 }
+  );
+  const changeRes = parseSaleMoneyToCents(
+    body?.changeAmount,
+    'troco',
+    'INVALID_CHANGE_AMOUNT',
+    { optional: true, defaultCents: 0 }
+  );
+
+  let receivedCents = 0;
+  let changeCents = 0;
+  let paymentStatus = 'pendente';
+
+  if (paymentMethod === 'dinheiro') {
+    if (!receivedRes.provided) {
+      throw new StockServiceError(
+        'Informe o valor recebido em dinheiro para concluir a venda.',
+        'RECEIVED_AMOUNT_REQUIRED',
+        400
+      );
+    }
+    receivedCents = receivedRes.cents;
+    if (receivedCents < computedTotalCents) {
+      throw new StockServiceError(
+        `O valor recebido em dinheiro (R$ ${fromSaleCents(receivedCents).toFixed(2)}) é inferior ao total da venda (R$ ${fromSaleCents(computedTotalCents).toFixed(2)}).`,
+        'INSUFFICIENT_RECEIVED_AMOUNT',
+        400,
+        { receivedAmount: fromSaleCents(receivedCents), total: fromSaleCents(computedTotalCents) }
+      );
+    }
+    const expectedChangeCents = receivedCents - computedTotalCents;
+    if (changeRes.provided && Math.abs(changeRes.cents - expectedChangeCents) > 1) {
+      throw new StockServiceError(
+        `O troco informado (R$ ${fromSaleCents(changeRes.cents).toFixed(2)}) diverge do esperado (R$ ${fromSaleCents(expectedChangeCents).toFixed(2)}).`,
+        'INVALID_CHANGE_AMOUNT',
+        400
+      );
+    }
+    changeCents = expectedChangeCents;
+    paymentStatus = 'pago';
+  } else {
+    if (changeRes.provided && changeRes.cents > 0) {
+      throw new StockServiceError(
+        `Pagamentos via "${paymentMethod}" não permitem troco.`,
+        'INVALID_CHANGE_AMOUNT',
+        400
+      );
+    }
+    if (receivedRes.provided) {
+      if (receivedRes.cents > computedTotalCents) {
+        throw new StockServiceError(
+          `Pagamentos via "${paymentMethod}" não aceitam valor recebido maior que o total da venda.`,
+          'INVALID_CHANGE_AMOUNT',
+          400
+        );
+      }
+      receivedCents = receivedRes.cents;
+      paymentStatus = receivedCents >= computedTotalCents ? 'pago' : 'pendente';
+    } else {
+      receivedCents = 0;
+      paymentStatus = computedTotalCents === 0 && paymentMethod !== 'faturado' ? 'pago' : 'pendente';
+    }
+  }
+
+  let fiscalStatus = 'nao_emitida';
+  if (
+    body?.fiscalStatus !== undefined &&
+    body?.fiscalStatus !== null &&
+    !(typeof body.fiscalStatus === 'string' && body.fiscalStatus.trim() === '')
+  ) {
+    const normFiscal = String(body.fiscalStatus).trim().toLowerCase();
+    if (normFiscal !== 'nao_emitida' && normFiscal !== 'solicitada') {
+      throw new StockServiceError(
+        'Status fiscal inválido na conversão. Apenas "nao_emitida" ou "solicitada" são aceitos.',
+        'INVALID_FISCAL_STATUS',
+        400
+      );
+    }
+    fiscalStatus = normFiscal;
+  }
+
+  return {
+    paymentMethod,
+    installments,
+    receivedAmount: fromSaleCents(receivedCents),
+    changeAmount: fromSaleCents(changeCents),
+    paymentStatus,
+    fiscalStatus,
+  };
+}
+
+function convertQuoteToSaleTransactional(db, quoteId, body = {}, helpers = {}) {
+  if (!db || typeof db !== 'object') {
+    throw new StockServiceError('Estrutura de banco de dados inválida.', 'INVALID_DATABASE', 500);
+  }
+  const {
+    findOrCreateCustomer,
+    generateSecureToken,
+    resolveItemCost,
+    resolveItemWarranty,
+    computeWarrantyFromItems,
+    resolveSellerInfo,
+    clientRequestId,
+    user,
+    now,
+  } = helpers;
+
+  const createdAt = now instanceof Date ? now.toISOString() : typeof now === 'string' ? now : new Date().toISOString();
+  const parsedCreatedMs = Date.parse(createdAt);
+  const operationNowMs = Number.isFinite(parsedCreatedMs) ? parsedCreatedMs : Date.now();
+
+  const quotes = Array.isArray(db.quotes) ? db.quotes : [];
+  const quoteIndex = quotes.findIndex((q) => q && q.id === quoteId);
+  if (quoteIndex === -1) {
+    throw new StockServiceError('Orçamento não encontrado', 'QUOTE_NOT_FOUND', 404, { quoteId });
+  }
+  const quote = quotes[quoteIndex];
+
+  const quoteItemsRaw = Array.isArray(quote.items) ? quote.items : [];
+  const confirmExpired = body?.confirmExpired === true;
+  const effectiveNotes = body?.notes !== undefined ? normalizeUpper(body.notes) : normalizeUpper(quote.notes);
+  const sellerId = body?.sellerId ? String(body.sellerId).trim() : null;
+  const sellerName = body?.sellerName ? normalizeUpper(body.sellerName) : '';
+  const effectiveRequestId = clientRequestId ?? body?.clientRequestId;
+
+  const rawPaymentMethod =
+    body?.paymentMethod !== undefined && body?.paymentMethod !== null
+      ? String(body.paymentMethod).trim().toLowerCase()
+      : '';
+  const rawInstallments =
+    body?.installments !== undefined && body?.installments !== null && String(body.installments).trim() !== ''
+      ? Number(body.installments)
+      : 1;
+  const rawReceivedAmount =
+    body?.receivedAmount !== undefined && body?.receivedAmount !== null && String(body.receivedAmount).trim() !== ''
+      ? Number(body.receivedAmount)
+      : null;
+  const rawChangeAmount =
+    body?.changeAmount !== undefined && body?.changeAmount !== null && String(body.changeAmount).trim() !== ''
+      ? Number(body.changeAmount)
+      : 0;
+  const rawFiscal =
+    body?.fiscalStatus !== undefined && body?.fiscalStatus !== null && String(body.fiscalStatus).trim() !== ''
+      ? String(body.fiscalStatus).trim().toLowerCase()
+      : 'nao_emitida';
+
+  const idempotencyPayload = {
+    quoteId: quote.id,
+    paymentMethod: rawPaymentMethod,
+    installments: rawPaymentMethod === 'credito' ? rawInstallments : 1,
+    receivedAmount: rawReceivedAmount,
+    changeAmount: rawChangeAmount,
+    fiscalStatus: rawFiscal,
+    sellerId,
+    sellerName,
+    notes: effectiveNotes,
+    ...(confirmExpired ? { confirmExpired: true } : {}),
+  };
+
+  const idempotency = checkIdempotencyRecord(db, {
+    clientRequestId: effectiveRequestId,
+    operationType: 'quote_to_sale',
+    targetScope: quote.id,
+    payload: idempotencyPayload,
+  });
+
+  if (idempotency.existingRecord) {
+    const existingSale =
+      (Array.isArray(db.sales) ? db.sales : []).find(
+        (s) => s && (s.id === idempotency.existingRecord.resultRefId || s.originQuoteId === quote.id)
+      ) || null;
+    const movIds = new Set(idempotency.existingRecord.movementIds || []);
+    const existingMovements = (Array.isArray(db.stockMovements) ? db.stockMovements : []).filter(
+      (m) => m && movIds.has(m.id)
+    );
+    return {
+      nextDb: db,
+      sale: existingSale,
+      quote,
+      movements: existingMovements,
+      idempotentReplay: true,
+      operationRecord: idempotency.existingRecord,
+    };
+  }
+
+  const refs = findQuoteConversionReferences(db, quote);
+  if (
+    idempotency.validKey &&
+    quote.status === 'convertido_venda' &&
+    quote.convertedClientRequestId === idempotency.validKey &&
+    refs.linkedSale
+  ) {
+    if (quote.convertedPayloadHash && quote.convertedPayloadHash !== idempotency.payloadHash) {
+      throw new StockServiceError(
+        'A chave de idempotência já foi utilizada em outra conversão com parâmetros divergentes.',
+        'IDEMPOTENCY_KEY_CONFLICT',
+        409,
+        { quoteId: quote.id, clientRequestId: idempotency.validKey }
+      );
+    }
+    const existingMovements = (Array.isArray(db.stockMovements) ? db.stockMovements : []).filter(
+      (m) => m && m.referenceId === refs.linkedSale.id && m.clientRequestId === idempotency.validKey
+    );
+    return {
+      nextDb: db,
+      sale: refs.linkedSale,
+      quote,
+      movements: existingMovements,
+      idempotentReplay: true,
+      operationRecord: null,
+    };
+  }
+
+  assertQuoteEligibleForConversion(db, quote, 'sale', operationNowMs, confirmExpired);
+
+  const quoteFinancials = validateAndComputeQuoteFinancials({
+    items: quoteItemsRaw,
+    discount: quote.discount || 0,
+  });
+  const computedTotalCents = toSaleCents(quoteFinancials.total || 0);
+  const payment = validateQuoteToSalePayment(body, computedTotalCents);
+
+  let workingDb = {
+    ...db,
+    quotes: [...quotes],
+    customers: cloneCustomersArray(db.customers),
+    products: Array.isArray(db.products) ? db.products.map((p) => (p ? { ...p } : p)) : [],
+    sales: Array.isArray(db.sales) ? [...db.sales] : [],
+    stockMovements: Array.isArray(db.stockMovements) ? [...db.stockMovements] : [],
+    stockOperations: Array.isArray(db.stockOperations) ? [...db.stockOperations] : [],
+  };
+
+  const nextSaleNumber =
+    workingDb.sales.reduce((max, s) => Math.max(max, Number(s?.number) || 100), 100) + 1;
+  const newSaleId = generateUniqueId('sale', workingDb.sales);
+
+  const productsById = new Map(workingDb.products.filter((p) => p && p.id).map((p) => [p.id, p]));
+  const servicesById = new Map((Array.isArray(workingDb.services) ? workingDb.services : []).filter((s) => s && s.id).map((s) => [s.id, s]));
+
+  const formattedItems = quoteFinancials.items.map((it) => {
+    const prod = it.productId ? productsById.get(String(it.productId).trim()) : null;
+    const srv = it.serviceId ? servicesById.get(String(it.serviceId).trim()) : null;
+    const fallbackCode = prod?.code || srv?.code || (it.type === 'peca' ? 'ORC-PEC' : 'ORC-SRV');
+    const mappedItem = {
+      id: it.id || generateUniqueId('sit', []),
+      productId: it.productId ? String(it.productId).trim() : '',
+      ...(it.serviceId ? { serviceId: String(it.serviceId).trim() } : {}),
+      productName: normalizeUpper(it.description || it.productName),
+      code: fallbackCode,
+      quantity: it.quantity,
+      unitPrice: it.unitPrice,
+      costPrice: resolveSaleItemHistoricalCost(workingDb, it, resolveItemCost, user),
+      total: it.total,
+      warrantyDays:
+        typeof resolveItemWarranty === 'function'
+          ? resolveItemWarranty(workingDb, it)
+          : Number(it?.warrantyDays ?? 90),
+      ...(it.isCustom ? { isCustom: true } : {}),
+      ...(it.type ? { type: it.type } : {}),
+    };
+    return mappedItem;
+  });
+
+  const agg = aggregateSaleProductQuantities(workingDb, formattedItems);
+  const movements = [];
+  const label = `VENDA #${nextSaleNumber}`;
+
+  for (const [productId, quantity] of Object.entries(agg.quantities)) {
+    const product = agg.productsById.get(productId);
+    const movRes = applyStockMovement(workingDb, {
+      productId,
+      type: 'saida_venda',
+      quantity,
+      referenceType: 'sale',
+      referenceId: newSaleId,
+      referenceLabel: label,
+      reason: `Saída automática por ${label} (Orçamento #${quote.number})`,
+      unitCost: product?.costPrice,
+      movementClientRequestId: idempotency.validKey,
+      skipIdempotencyRecord: true,
+      allowInactive: false,
+      allowNegative: false,
+      user,
+      now: createdAt,
+    });
+    workingDb = movRes.nextDb;
+    if (movRes.movement) {
+      movements.push(movRes.movement);
+    }
+  }
+
+  const custSnapshot = buildQuoteCustomerSnapshot(workingDb, quote);
+  const associatedCust =
+    typeof findOrCreateCustomer === 'function'
+      ? findOrCreateCustomer(
+          workingDb,
+          {
+            customerName: quote.customerName,
+            customerCpf: custSnapshot.customerCpf,
+            customerPhone: custSnapshot.customerPhone,
+            customerAddress: custSnapshot.customerAddress,
+            customerId: quote.customerId || undefined,
+          },
+          `Venda #${nextSaleNumber} (Orçamento #${quote.number})`
+        )
+      : null;
+
+  const finalCustomerId = associatedCust ? associatedCust.id : quote.customerId || undefined;
+  const sellerInfo =
+    typeof resolveSellerInfo === 'function'
+      ? resolveSellerInfo(workingDb, sellerId, sellerName)
+      : {};
+
+  const newSale = {
+    id: newSaleId,
+    number: nextSaleNumber,
+    receiptToken:
+      typeof generateSecureToken === 'function'
+        ? generateSecureToken()
+        : crypto.randomBytes(16).toString('hex'),
+    originQuoteId: quote.id,
+    originQuoteNumber: quote.number,
+    customerId: finalCustomerId,
+    customerName: quote.customerName,
+    customerCpf: custSnapshot.customerCpf || undefined,
+    customerAddress: custSnapshot.customerAddress || undefined,
+    customerPhone: custSnapshot.customerPhone || undefined,
+    ...sellerInfo,
+    notes: effectiveNotes,
+    items: formattedItems,
+    subtotal: quoteFinancials.subtotal,
+    discount: quoteFinancials.discount,
+    total: quoteFinancials.total,
+    warrantyDays:
+      typeof computeWarrantyFromItems === 'function'
+        ? computeWarrantyFromItems(workingDb, formattedItems, 90)
+        : 90,
+    paymentMethod: payment.paymentMethod,
+    installments: payment.installments,
+    receivedAmount: payment.receivedAmount,
+    changeAmount: payment.changeAmount,
+    paymentStatus: payment.paymentStatus,
+    createdAt,
+    status: 'concluida',
+    fiscalStatus: payment.fiscalStatus,
+    stockTrackingVersion: 1,
+    ...(idempotency.validKey
+      ? {
+          createdClientRequestId: idempotency.validKey,
+          createdPayloadHash: idempotency.payloadHash,
+        }
+      : {}),
+  };
+
+  const updatedQuote = {
+    ...quote,
+    status: 'convertido_venda',
+    convertedSaleId: newSale.id,
+    convertedAt: createdAt,
+    ...(idempotency.validKey
+      ? {
+          convertedClientRequestId: idempotency.validKey,
+          convertedPayloadHash: idempotency.payloadHash,
+        }
+      : {}),
+  };
+
+  const nextQuotes = [...workingDb.quotes];
+  nextQuotes[quoteIndex] = updatedQuote;
+
+  workingDb = {
+    ...workingDb,
+    quotes: nextQuotes,
+    sales: [newSale, ...workingDb.sales],
+  };
+
+  let operationRecord = null;
+  if (idempotency.validKey) {
+    operationRecord = {
+      key: idempotency.validKey,
+      operationType: 'quote_to_sale',
+      targetScope: quote.id,
+      payloadHash: idempotency.payloadHash,
+      statusCode: 201,
+      resultRefId: newSale.id,
+      movementIds: movements.map((m) => m.id),
+      summary: {
+        quoteId: quote.id,
+        quoteNumber: quote.number,
+        saleId: newSale.id,
+        saleNumber: newSale.number,
+        trackedProductsCount: Object.keys(agg.quantities).length,
+        skippedNonPhysicalItems: agg.skippedCustomOrService.length,
+        movementsCount: movements.length,
+      },
+      createdAt,
+    };
+    workingDb = {
+      ...workingDb,
+      stockOperations: appendStockOperationRecord(workingDb.stockOperations, operationRecord, operationNowMs),
+    };
+  }
+
+  return {
+    nextDb: workingDb,
+    sale: newSale,
+    quote: updatedQuote,
+    movements,
     idempotentReplay: false,
     operationRecord,
   };
@@ -4598,11 +6474,20 @@ module.exports = {
   updateProductTransactional,
   inactivateProductTransactional,
   deleteProductTransactional,
+  serviceHasReferences,
+  createServiceTransactional,
+  updateServiceTransactional,
+  deleteServiceTransactional,
   createWorkOrderTransactional,
   updateWorkOrderTransactional,
   addWorkOrderItemsTransactional,
   deleteWorkOrderTransactional,
+  validateAndComputeQuoteFinancials,
+  createQuoteTransactional,
+  updateQuoteTransactional,
+  deleteQuoteTransactional,
   convertQuoteToWorkOrderTransactional,
+  convertQuoteToSaleTransactional,
   getSaleProvenNetQuantities,
   validateAndComputeSaleFinancials,
   resolveSaleItemHistoricalCost,

@@ -607,6 +607,7 @@ async function main() {
     const opQuotePut = await apiRequest(port, 'PUT', `/api/quotes/${opQuoteCreate.json.id}`, {
       token: opToken,
       body: {
+        status: 'aprovado',
         notes: 'OBS ATUALIZADA',
         items: [
           {
@@ -722,7 +723,6 @@ async function main() {
     for (const [label, ep] of [
       ['GET /api/products', '/api/products'],
       ['GET /api/work-orders', '/api/work-orders'],
-      ['GET /api/quotes', '/api/quotes'],
       ['GET /api/services', '/api/services'],
       ['GET /api/sellers', '/api/sellers'],
       ['GET /api/dashboard', '/api/dashboard'],
@@ -734,6 +734,8 @@ async function main() {
     }
     const expForbiddenSales = await apiRequest(port, 'GET', '/api/sales', { token: expToken });
     assert.strictEqual(expForbiddenSales.status, 403, 'expenses=true sem pos/reports/workOrders/customers recebe 403 em /api/sales');
+    const expForbiddenQuotes = await apiRequest(port, 'GET', '/api/quotes', { token: expToken });
+    assert.strictEqual(expForbiddenQuotes.status, 403, 'expenses=true sem quotes/reports/workOrders/customers recebe 403 em /api/quotes');
     console.log('[PASS] 5. Usuário com expenses=true e reports=false acessa Despesas sem vazar custos ou vendas');
 
     // 6. PDV (venda por operador sem reports) continua funcional e sanitizado

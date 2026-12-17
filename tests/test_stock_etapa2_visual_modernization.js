@@ -279,27 +279,27 @@ async function main() {
     passed++;
     console.log('[PASS] 4. ProductActionsMenu respeita status ativo/inativo e permissão inventory');
 
-    // 5. Renderização completa de InventoryView (Header, 9 categorias, Tabela Desktop, Cards Mobile) + hideRevenue / !canViewFinancial
+    // 5. Renderização completa de InventoryView (Header, atalho Mão de Obra, 9 categorias, Tabela Desktop, Cards Mobile) + hideRevenue / !canViewFinancial
     const viewAuthorized = ReactDOMServer.renderToStaticMarkup(
       React.createElement(InventoryView, {
         products: SAMPLE_PRODUCTS,
-        services: SAMPLE_SERVICES,
+        servicesCount: SAMPLE_SERVICES.length,
         hideRevenue: false,
         canViewFinancial: true,
         canManageInventory: true,
-        canManageServices: true,
+        canAccessServices: true,
         onSaveProduct: async () => {},
         onInactivateProduct: async () => {},
         onReactivateProduct: async () => {},
         onCreateStockMovement: async () => {},
         onDeleteProduct: async () => {},
-        onSaveService: async () => {},
-        onDeleteService: async () => {},
+        onOpenServicesModule: () => {},
       })
     );
     assert.ok(viewAuthorized.includes('Estoque &amp; Produtos') || viewAuthorized.includes('Estoque & Produtos'));
-    assert.ok(viewAuthorized.includes('Serviços (NFS-e)'), 'Deve incluir rótulo curto mobile Serviços (NFS-e)');
-    assert.ok(viewAuthorized.includes('Serviços &amp; Mão de Obra (NFS-e)') || viewAuthorized.includes('Serviços & Mão de Obra (NFS-e)'));
+    assert.ok(viewAuthorized.includes('Mão de Obra'), 'Deve incluir atalho curto mobile Mão de Obra');
+    assert.ok(viewAuthorized.includes('Mão de Obra (Módulo Oficial)'));
+    assert.ok(viewAuthorized.includes('Centralizado'));
     assert.ok(viewAuthorized.includes('sm:flex-wrap'), 'Filtros de categoria devem quebrar linha em telas médias/desktop');
     assert.ok(viewAuthorized.includes('5 produtos cadastrados'));
     assert.ok(viewAuthorized.includes('Histórico Geral'));
@@ -314,20 +314,19 @@ async function main() {
     const viewNoFinancial = ReactDOMServer.renderToStaticMarkup(
       React.createElement(InventoryView, {
         products: SAMPLE_PRODUCTS,
-        services: SAMPLE_SERVICES,
+        servicesCount: SAMPLE_SERVICES.length,
         hideRevenue: false,
         canViewFinancial: false,
         canManageInventory: true,
-        canManageServices: true,
+        canAccessServices: false,
         onSaveProduct: async () => {},
         onDeleteProduct: async () => {},
-        onSaveService: async () => {},
-        onDeleteService: async () => {},
       })
     );
     assert.ok(!viewNoFinancial.includes('350,00') && !viewNoFinancial.includes('3.800,00'));
     assert.ok(!viewNoFinancial.includes('Valor em estoque'));
     assert.ok(!viewNoFinancial.includes('R$ •••••'));
+    assert.ok(!viewNoFinancial.includes('Mão de Obra (Módulo Oficial)'), 'Sem canAccessServices não exibe atalho de Mão de Obra');
 
     const modalHtmlHidden = ReactDOMServer.renderToStaticMarkup(
       React.createElement(ProductFormModal, {

@@ -541,9 +541,9 @@ async function main() {
         onDeleteService: async () => {},
       })
     );
-    assert.strictEqual(servViewHide.includes('R$ •••••'), true, 'ServicesView continua ocultando preços quando hideRevenue=true');
-    assert.strictEqual(servViewHide.includes('135.00'), false);
-    assert.strictEqual(servViewHide.includes('44.44'), false);
+    assert.strictEqual(servViewHide.includes('R$ •••••'), true, 'ServicesView continua mascarando custo quando hideRevenue=true e canViewReports=true');
+    assert.strictEqual(servViewHide.includes('135.00'), true, 'ServicesView mantém preço individual de venda visível na tabela quando hideRevenue=true');
+    assert.strictEqual(servViewHide.includes('44.44'), false, 'ServicesView continua ocultando costPrice quando hideRevenue=true');
 
     // 8. Fluxo real de preservação de custo em updatePendingItemField e fluxo completo no AddItemsToOSModal (cenários 1-10)
     const adminLoginRes = await apiRequest(port, 'POST', '/api/auth/login', {

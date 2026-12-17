@@ -397,7 +397,17 @@ async function main() {
       // Quotes CRUD em transação OCC
       const qCreate = await apiRequest(port, 'POST', '/api/quotes', {
         token: adminToken,
-        body: { customerId: 'cust-1', customerName: 'CLIENTE TESTE', equipmentDesc: 'NOTEBOOK', reportedIssue: 'LENTO', items: [], total: 150 },
+        body: {
+          customerId: 'cust-1',
+          customerName: 'CLIENTE TESTE',
+          equipmentDesc: 'NOTEBOOK',
+          reportedIssue: 'LENTO',
+          items: [{ id: 'qi-f13', type: 'servico', description: 'DIAGNOSTICO INICIAL', quantity: 1, unitPrice: 150, total: 150 }],
+          subtotal: 150,
+          discount: 0,
+          total: 150,
+          clientRequestId: 'f13-quote-occ-1',
+        },
       });
       assert.strictEqual(qCreate.status, 201);
       const qId = qCreate.json.id;

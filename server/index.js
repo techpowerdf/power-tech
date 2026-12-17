@@ -63,11 +63,18 @@ const {
   updateProductTransactional,
   inactivateProductTransactional,
   deleteProductTransactional,
+  createServiceTransactional,
+  updateServiceTransactional,
+  deleteServiceTransactional,
+  createQuoteTransactional,
+  updateQuoteTransactional,
+  deleteQuoteTransactional,
   createWorkOrderTransactional,
   updateWorkOrderTransactional,
   addWorkOrderItemsTransactional,
   deleteWorkOrderTransactional,
   convertQuoteToWorkOrderTransactional,
+  convertQuoteToSaleTransactional,
   createSaleTransactional,
   updateSaleSellerTransactional,
   cancelSaleTransactional,
@@ -219,44 +226,102 @@ function resolveItemCost(db, item) {
   return 0;
 }
 
-function resolveItemWarranty(db, item) {
+function resolveItemWarranty(db, item, options = {}) {
+  const allowUndefined = Boolean(options && options.allowUndefined);
   if (item.warrantyDays !== undefined && item.warrantyDays !== null && item.warrantyDays !== '') {
-    return Math.max(0, Math.round(Number(item.warrantyDays) || 0));
+    const parsed = Number(item.warrantyDays);
+    if (!Number.isNaN(parsed)) {
+      return Math.max(0, Math.round(parsed));
+    }
   }
   if (item.serviceId) {
     const srv = (db.services || []).find(s => s.id === item.serviceId);
-    if (srv && srv.defaultWarrantyDays !== undefined && srv.defaultWarrantyDays !== null) {
+    if (srv && srv.defaultWarrantyDays !== undefined && srv.defaultWarrantyDays !== null && srv.defaultWarrantyDays !== '') {
       return Math.max(0, Math.round(Number(srv.defaultWarrantyDays)));
     }
   }
   if (item.productId) {
     const prod = (db.products || []).find(p => p.id === item.productId);
-    if (prod && prod.warrantyDays !== undefined && prod.warrantyDays !== null) {
+    if (prod && prod.warrantyDays !== undefined && prod.warrantyDays !== null && prod.warrantyDays !== '') {
       return Math.max(0, Math.round(Number(prod.warrantyDays)));
     }
     const srvByProdId = (db.services || []).find(s => s.id === item.productId);
-    if (srvByProdId && srvByProdId.defaultWarrantyDays !== undefined && srvByProdId.defaultWarrantyDays !== null) {
+    if (srvByProdId && srvByProdId.defaultWarrantyDays !== undefined && srvByProdId.defaultWarrantyDays !== null && srvByProdId.defaultWarrantyDays !== '') {
       return Math.max(0, Math.round(Number(srvByProdId.defaultWarrantyDays)));
     }
   }
   const itemName = toUpper(item.productName || item.description);
   if (itemName) {
     const prodByName = (db.products || []).find(p => toUpper(p.name) === itemName);
-    if (prodByName && prodByName.warrantyDays !== undefined && prodByName.warrantyDays !== null) {
+    if (prodByName && prodByName.warrantyDays !== undefined && prodByName.warrantyDays !== null && prodByName.warrantyDays !== '') {
       return Math.max(0, Math.round(Number(prodByName.warrantyDays)));
     }
     const srvByName = (db.services || []).find(s => toUpper(s.name) === itemName);
-    if (srvByName && srvByName.defaultWarrantyDays !== undefined && srvByName.defaultWarrantyDays !== null) {
+    if (srvByName && srvByName.defaultWarrantyDays !== undefined && srvByName.defaultWarrantyDays !== null && srvByName.defaultWarrantyDays !== '') {
       return Math.max(0, Math.round(Number(srvByName.defaultWarrantyDays)));
     }
   }
-  return 90;
+  return allowUndefined ? undefined : 90;
 }
 
 function computeWarrantyFromItems(db, items = [], fallback = 90) {
   if (!Array.isArray(items) || items.length === 0) return fallback;
   const resolved = items.map(it => resolveItemWarranty(db, it));
   return Math.max(0, ...resolved);
+}
+
+function computeWorkOrderWarrantyFromItems(db, items = []) {
+  if (!Array.isArray(items) || items.length === 0) return null;
+  const resolved = items.map(it => resolveItemWarranty(db, it, { allowUndefined: true }));
+  const defined = resolved.filter(v => v !== undefined);
+  if (defined.length !== resolved.length || defined.length === 0) {
+    return null;
+  }
+  const distinct = Array.from(new Set(defined));
+  return distinct.length === 1 ? distinct[0] : null;
+}
+
+function formatBackendWorkOrderWarrantySummary(os, db) {
+  if (os && os.warrantyDays !== undefined && os.warrantyDays !== null && !Number.isNaN(Number(os.warrantyDays))) {
+    const days = Math.max(0, Math.round(Number(os.warrantyDays)));
+    return days === 0 ? 'SEM GARANTIA' : `${days} ${days === 1 ? 'DIA' : 'DIAS'}`;
+  }
+  const items = Array.isArray(os?.items) ? os.items : [];
+  if (items.length === 0) return 'NÃO INFORMADA';
+  const resolved = items.map(it => resolveItemWarranty(db || {}, it, { allowUndefined: true }));
+  const defined = resolved.filter(v => v !== undefined);
+  if (defined.length === 0) return 'NÃO INFORMADA';
+  const distinct = Array.from(new Set(defined));
+  if (distinct.length === 1 && defined.length === resolved.length) {
+    return distinct[0] === 0 ? 'SEM GARANTIA' : `${distinct[0]} ${distinct[0] === 1 ? 'DIA' : 'DIAS'}`;
+  }
+  return 'PRAZOS DISTINTOS POR ITEM';
+}
+
+function formatBackendWorkOrderWarrantyTerms(os, storeWarrantyTerms, db) {
+  if (os && os.warrantyDays !== undefined && os.warrantyDays !== null && !Number.isNaN(Number(os.warrantyDays))) {
+    return formatBackendWarrantyTerms(os.warrantyDays, storeWarrantyTerms, 'os');
+  }
+  const items = Array.isArray(os?.items) ? os.items : [];
+  if (items.length === 0) {
+    return 'Garantia não especificada para os itens desta Ordem de Serviço (consulte as condições gerais da loja ou discriminação técnica).';
+  }
+  const entries = items.map(it => ({
+    desc: String(it?.description || it?.productName || 'Item'),
+    days: resolveItemWarranty(db || {}, it, { allowUndefined: true }),
+  }));
+  const defined = entries.map(e => e.days).filter(v => v !== undefined);
+  if (defined.length === 0) {
+    return 'Garantia não especificada para os itens desta Ordem de Serviço (consulte as condições gerais da loja ou discriminação técnica).';
+  }
+  const distinct = Array.from(new Set(defined));
+  if (distinct.length === 1 && defined.length === entries.length) {
+    return formatBackendWarrantyTerms(distinct[0], storeWarrantyTerms, 'os');
+  }
+  const lines = entries.map(e =>
+    `• ${e.desc}: ${e.days === undefined ? 'Garantia não informada' : e.days === 0 ? 'Sem garantia' : `${e.days} ${e.days === 1 ? 'dia' : 'dias'}`}`
+  );
+  return `Prazos de garantia individuais por item/serviço nesta OS:\n${lines.join('\n')}\nA garantia cobre exclusivamente os itens e serviços nos respectivos prazos indicados acima.`;
 }
 
 function formatBackendWarrantyTerms(warrantyDays, storeWarrantyTerms, mode = 'os') {
@@ -765,9 +830,14 @@ app.get('/api/public/work-orders/:token/imprimir', (req, res) => {
 
   const itemsHtml = (os.items && os.items.length > 0)
     ? os.items.map(it => {
-      const itWarr = it.warrantyDays !== undefined && it.warrantyDays !== null
-        ? `<div style="font-size: 8.5px; color: #475569; margin-top: 2px;">Garantia: ${Number(it.warrantyDays) === 0 ? 'Sem garantia' : `${Number(it.warrantyDays)} dias`}</div>`
-        : '';
+      const resolvedWarr = resolveItemWarranty(db, it, { allowUndefined: true });
+      const itWarr = `<div style="font-size: 8.5px; color: #475569; margin-top: 2px;">Garantia: ${
+        resolvedWarr === undefined
+          ? 'Não informada'
+          : resolvedWarr === 0
+          ? 'Sem garantia'
+          : `${resolvedWarr} ${resolvedWarr === 1 ? 'dia' : 'dias'}`
+      }</div>`;
       return `
       <tr>
         <td style="padding: 4px 6px; border: 1px solid #cbd5e1; font-weight: bold; text-transform: uppercase; font-size: 9.5px; white-space: nowrap;">${it.type === 'peca' ? 'Peça' : 'Serviço'}</td>
@@ -897,7 +967,8 @@ app.get('/api/public/work-orders/:token/imprimir', (req, res) => {
           <div>Ligando: <strong>${os.checklist?.ligando ? 'SIM' : 'NÃO'}</strong></div>
           <div>Carregador/Fonte: <strong>${os.checklist?.carregadorFonte ? 'SIM' : 'NÃO'}</strong></div>
           <div>Cabo de Força: <strong>${os.checklist?.caboForca ? 'SIM' : 'NÃO'}</strong></div>
-          <div>Senha: <strong>${os.checklist?.senhaAparelho || 'Nenhuma'}</strong></div>
+          <div>Testado na Entrada: <strong>${os.checklist?.testadoNaEntrada ? 'SIM' : 'NÃO'}</strong></div>
+          <div style="grid-column: span 2;">Senha: <strong>${os.checklist?.senhaAparelho || 'Nenhuma'}</strong></div>
         </div>
         <div style="margin-top: 4px; font-size: 9px; color: #475569;">
           <strong>Avarias Visíveis:</strong> ${os.checklist?.avariasVisiveis || 'Nenhuma avaria notada na entrada'}
@@ -935,7 +1006,7 @@ app.get('/api/public/work-orders/:token/imprimir', (req, res) => {
           <td colspan="3" style="padding: 5px 6px; border: 1px solid #cbd5e1;">
             ${os.discount ? `DESCONTO: -R$ ${Number(os.discount).toFixed(2)} | ` : ''}
             STATUS: ${statusName}
-            | GARANTIA: ${os.warrantyDays === 0 ? 'SEM GARANTIA' : `${os.warrantyDays !== undefined ? os.warrantyDays : 90} DIAS`}
+            | GARANTIA: ${formatBackendWorkOrderWarrantySummary(os, db)}
             ${os.paymentMethod ? ` | PAGTO: ${os.paymentMethod.toUpperCase()}${os.paymentStatus === 'pago' ? ' (PAGO)' : ''}` : ''}
           </td>
           <td style="padding: 5px 6px; border: 1px solid #cbd5e1; text-align: right;">TOTAL:</td>
@@ -946,7 +1017,7 @@ app.get('/api/public/work-orders/:token/imprimir', (req, res) => {
 
     <div class="warranty">
       <strong>TERMO DE GARANTIA E CONDIÇÕES LEGAIS (CDC):</strong><br>
-      ${formatBackendWarrantyTerms(os.warrantyDays, store.warrantyTerms, 'os').replace(/\n/g, '<br>')}
+      ${formatBackendWorkOrderWarrantyTerms(os, store.warrantyTerms, db).replace(/\n/g, '<br>')}
     </div>
 
     <div class="signatures">
@@ -966,7 +1037,23 @@ app.get('/api/public/work-orders/:token/imprimir', (req, res) => {
   </div>
   <script>
     if (new URLSearchParams(window.location.search).get('pdf') === '1' || new URLSearchParams(window.location.search).get('print') === '1') {
-      window.onload = function() { setTimeout(function() { window.print(); }, 400); };
+      window.addEventListener('load', function() {
+        var waitFonts = (document.fonts && document.fonts.ready) ? document.fonts.ready.catch(function(){}) : Promise.resolve();
+        var imgs = Array.from(document.images || []).map(function(img) {
+          if (img.complete) return typeof img.decode === 'function' ? img.decode().catch(function(){}) : Promise.resolve();
+          return new Promise(function(res) {
+            img.addEventListener('load', res, { once: true });
+            img.addEventListener('error', res, { once: true });
+          });
+        });
+        Promise.all([waitFonts].concat(imgs)).then(function() {
+          requestAnimationFrame(function() {
+            requestAnimationFrame(function() {
+              window.print();
+            });
+          });
+        });
+      });
     }
   </script>
 </body>
@@ -1157,7 +1244,23 @@ app.get('/api/public/sales/receipt/:token/imprimir', (req, res) => {
   </div>
   <script>
     if (new URLSearchParams(window.location.search).get('pdf') === '1' || new URLSearchParams(window.location.search).get('print') === '1') {
-      window.onload = function() { setTimeout(function() { window.print(); }, 400); };
+      window.addEventListener('load', function() {
+        var waitFonts = (document.fonts && document.fonts.ready) ? document.fonts.ready.catch(function(){}) : Promise.resolve();
+        var imgs = Array.from(document.images || []).map(function(img) {
+          if (img.complete) return typeof img.decode === 'function' ? img.decode().catch(function(){}) : Promise.resolve();
+          return new Promise(function(res) {
+            img.addEventListener('load', res, { once: true });
+            img.addEventListener('error', res, { once: true });
+          });
+        });
+        Promise.all([waitFonts].concat(imgs)).then(function() {
+          requestAnimationFrame(function() {
+            requestAnimationFrame(function() {
+              window.print();
+            });
+          });
+        });
+      });
     }
   </script>
 </body>
@@ -1235,6 +1338,17 @@ function canReadSalesForUser(user) {
     user.permissions.reports !== false ||
     user.permissions.workOrders !== false ||
     user.permissions.customers !== false
+  );
+}
+
+function canReadQuotesForUser(user) {
+  if (!user) return false;
+  if (user.role === 'admin' || !user.permissions) return true;
+  return (
+    user.permissions.quotes !== false ||
+    user.permissions.customers !== false ||
+    user.permissions.workOrders !== false ||
+    user.permissions.reports !== false
   );
 }
 
@@ -2576,124 +2690,133 @@ app.delete('/api/sales/:id', requireAuth, requirePosPermission, requireAdminPass
 // ==========================================
 // ORÇAMENTOS
 // ==========================================
-app.get('/api/quotes', requireAuth, (req, res) => {
+function requireQuotesReadPermission(req, res, next) {
+  const effectiveUser = resolveEffectiveUser(req);
+  if (!canReadQuotesForUser(effectiveUser)) {
+    return res.status(403).json({
+      error: 'Você não possui permissão para consultar orçamentos.',
+      code: 'FORBIDDEN_QUOTES_PERMISSION'
+    });
+  }
+  next();
+}
+
+function requireQuotesPermission(req, res, next) {
+  const effectiveUser = resolveEffectiveUser(req);
+  if (
+    effectiveUser &&
+    effectiveUser.role !== 'admin' &&
+    effectiveUser.permissions &&
+    effectiveUser.permissions.quotes === false
+  ) {
+    return res.status(403).json({
+      error: 'Você não possui permissão para cadastrar, editar ou excluir orçamentos.',
+      code: 'FORBIDDEN_QUOTES_PERMISSION'
+    });
+  }
+  next();
+}
+
+app.get('/api/quotes', requireAuth, requireQuotesReadPermission, (req, res) => {
   const db = getDatabase();
   const effectiveUser = resolveEffectiveUser(req);
   res.json((db.quotes || []).map((q) => sanitizeQuoteFinancialForUser(q, effectiveUser)));
 });
 
-app.post('/api/quotes', requireAuth, async (req, res) => {
+app.post('/api/quotes', requireAuth, requireQuotesPermission, async (req, res) => {
   return runDatabaseTransaction(async ({ getDatabase: txGetDb, getCurrentDbVersion: txGetVersion, saveDatabase: txSaveDb }) => {
     const db = txGetDb();
     const expectedVersion = txGetVersion();
     const effectiveUser = resolveEffectiveUser(req);
+    const clientRequestId = extractClientRequestId(req);
     const scopedResolveCost = createScopedItemCostResolver(effectiveUser);
-    const existingQuotes = Array.isArray(db.quotes) ? [...db.quotes] : [];
-    const nextNumber = (existingQuotes.reduce((max, q) => Math.max(max, q.number || 500), 500)) + 1;
-    const validDays = Number(req.body.validDays || 10);
-    const validUntil = new Date(Date.now() + validDays * 86400000).toISOString();
 
-    const newQuote = {
-      id: `orc-${Date.now()}`,
-      number: nextNumber,
-      customerId: req.body.customerId,
-      customerName: toUpper(req.body.customerName),
-      customerPhone: req.body.customerPhone,
-      equipmentDesc: toUpper(req.body.equipmentDesc),
-      reportedIssue: toUpper(req.body.reportedIssue),
-      items: (req.body.items || []).map((it) => ({
-        ...it,
-        description: toUpper(it.description),
-        costPrice: scopedResolveCost(db, it),
-        warrantyDays: resolveItemWarranty(db, it)
-      })),
-      subtotal: Number(req.body.subtotal || 0),
-      discount: Number(req.body.discount || 0),
-      total: Number(req.body.total || 0),
-      validDays,
-      validUntil,
-      status: 'pendente',
-      notes: toUpper(req.body.notes),
-      createdAt: new Date().toISOString()
-    };
+    let result;
+    try {
+      result = createQuoteTransactional(db, req.body || {}, {
+        resolveItemCost: scopedResolveCost,
+        resolveItemWarranty,
+        clientRequestId,
+        user: req.user
+      });
+    } catch (err) {
+      if (err instanceof StockServiceError || (err && err.name === 'StockServiceError')) {
+        return sendStockErrorResponse(res, err);
+      }
+      throw err;
+    }
 
-    const nextDb = {
-      ...db,
-      quotes: [newQuote, ...existingQuotes]
-    };
+    if (!result.idempotentReplay) {
+      const committed = await commitTransactionalDb(
+        txSaveDb,
+        result.nextDb,
+        expectedVersion,
+        res,
+        'Conflito de concorrência ao cadastrar orçamento. Recarregue e tente novamente.'
+      );
+      if (!committed) return;
+    }
 
-    const committed = await commitTransactionalDb(
-      txSaveDb,
-      nextDb,
-      expectedVersion,
-      res,
-      'Conflito de concorrência ao cadastrar orçamento. Recarregue e tente novamente.'
+    res.status(result.idempotentReplay ? 200 : 201).json(
+      sanitizeQuoteFinancialForUser(result.quote, effectiveUser)
     );
-    if (!committed) return;
-
-    res.status(201).json(sanitizeQuoteFinancialForUser(newQuote, effectiveUser));
   });
 });
 
-app.put('/api/quotes/:id', requireAuth, async (req, res) => {
+app.put('/api/quotes/:id', requireAuth, requireQuotesPermission, async (req, res) => {
   return runDatabaseTransaction(async ({ getDatabase: txGetDb, getCurrentDbVersion: txGetVersion, saveDatabase: txSaveDb }) => {
     const db = txGetDb();
     const expectedVersion = txGetVersion();
     const effectiveUser = resolveEffectiveUser(req);
-    const existingQuotes = Array.isArray(db.quotes) ? [...db.quotes] : [];
-    const index = existingQuotes.findIndex((q) => q.id === req.params.id);
-    if (index === -1) {
-      return res.status(404).json({ error: 'Orçamento não encontrado' });
-    }
+    const existing = (Array.isArray(db?.quotes) ? db.quotes : []).find((q) => q && q.id === req.params.id) || null;
+    const scopedResolveCost = createScopedItemCostResolver(effectiveUser, existing?.items || []);
 
-    const body = req.body || {};
-    const existing = existingQuotes[index];
-    const scopedResolveCost = createScopedItemCostResolver(effectiveUser, existing.items || []);
-    const nextItems = Array.isArray(body.items)
-      ? body.items.map((it) => ({
-          ...it,
-          costPrice: scopedResolveCost(db, it),
-        }))
-      : existing.items;
-    const updated = {
-      ...existing,
-      ...body,
-      ...(nextItems !== undefined ? { items: nextItems } : {}),
-      customerName: body.customerName !== undefined ? toUpper(body.customerName) : existing.customerName,
-      equipmentDesc: body.equipmentDesc !== undefined ? toUpper(body.equipmentDesc) : existing.equipmentDesc,
-      reportedIssue: body.reportedIssue !== undefined ? toUpper(body.reportedIssue) : existing.reportedIssue,
-      notes: body.notes !== undefined ? toUpper(body.notes) : existing.notes
-    };
-    existingQuotes[index] = updated;
-    const nextDb = { ...db, quotes: existingQuotes };
+    let result;
+    try {
+      result = updateQuoteTransactional(db, req.params.id, req.body || {}, {
+        resolveItemCost: scopedResolveCost,
+        resolveItemWarranty,
+        user: req.user
+      });
+    } catch (err) {
+      if (err instanceof StockServiceError || (err && err.name === 'StockServiceError')) {
+        return sendStockErrorResponse(res, err);
+      }
+      throw err;
+    }
 
     const committed = await commitTransactionalDb(
       txSaveDb,
-      nextDb,
+      result.nextDb,
       expectedVersion,
       res,
       'Conflito de concorrência ao atualizar orçamento. Recarregue e tente novamente.'
     );
     if (!committed) return;
 
-    res.json(sanitizeQuoteFinancialForUser(updated, effectiveUser));
+    res.json(sanitizeQuoteFinancialForUser(result.quote, effectiveUser));
   });
 });
 
-app.delete('/api/quotes/:id', requireAuth, requireAdminPassword, async (req, res) => {
+app.delete('/api/quotes/:id', requireAuth, requireQuotesPermission, requireAdminPassword, async (req, res) => {
   return runDatabaseTransaction(async ({ getDatabase: txGetDb, getCurrentDbVersion: txGetVersion, saveDatabase: txSaveDb }) => {
     const db = txGetDb();
     const expectedVersion = txGetVersion();
-    const existingQuotes = Array.isArray(db.quotes) ? db.quotes : [];
-    const nextQuotes = existingQuotes.filter((q) => q.id !== req.params.id);
-    if (nextQuotes.length === existingQuotes.length) {
-      return res.status(404).json({ error: 'Orçamento não encontrado' });
+    const confirmApproved = req.body?.confirmApproved === true || req.query?.confirmApproved === 'true';
+
+    let result;
+    try {
+      result = deleteQuoteTransactional(db, req.params.id, { confirmApproved });
+    } catch (err) {
+      if (err instanceof StockServiceError || (err && err.name === 'StockServiceError')) {
+        return sendStockErrorResponse(res, err);
+      }
+      throw err;
     }
 
-    const nextDb = { ...db, quotes: nextQuotes };
     const committed = await commitTransactionalDb(
       txSaveDb,
-      nextDb,
+      result.nextDb,
       expectedVersion,
       res,
       'Conflito de concorrência ao excluir orçamento. Recarregue e tente novamente.'
@@ -2701,6 +2824,73 @@ app.delete('/api/quotes/:id', requireAuth, requireAdminPassword, async (req, res
     if (!committed) return;
 
     res.json({ success: true, message: 'Orçamento removido com sucesso' });
+  });
+});
+
+function requireQuoteConvertToSalePermission(req, res, next) {
+  const effectiveUser = resolveEffectiveUser(req);
+  if (effectiveUser && effectiveUser.role !== 'admin' && effectiveUser.permissions) {
+    if (effectiveUser.permissions.quotes === false) {
+      return res.status(403).json({
+        error: 'Você não possui permissão para converter Orçamentos em venda.',
+        code: 'FORBIDDEN_QUOTES_PERMISSION'
+      });
+    }
+    if (effectiveUser.permissions.pos === false) {
+      return res.status(403).json({
+        error: 'Você não possui permissão para registrar vendas no PDV a partir de Orçamentos.',
+        code: 'FORBIDDEN_POS_PERMISSION'
+      });
+    }
+  }
+  next();
+}
+
+// Converter Orçamento em Venda no PDV
+app.post('/api/quotes/:id/convert-to-sale', requireAuth, requireQuoteConvertToSalePermission, async (req, res) => {
+  return runDatabaseTransaction(async ({ getDatabase: txGetDb, getCurrentDbVersion: txGetVersion, saveDatabase: txSaveDb }) => {
+    const db = txGetDb();
+    const expectedVersion = txGetVersion();
+    const clientRequestId = extractClientRequestId(req);
+    const effectiveUser = resolveEffectiveUser(req);
+
+    let result;
+    try {
+      result = convertQuoteToSaleTransactional(db, req.params.id, req.body || {}, {
+        findOrCreateCustomer,
+        generateSecureToken,
+        resolveItemCost: createScopedItemCostResolver(effectiveUser),
+        resolveItemWarranty,
+        computeWarrantyFromItems,
+        resolveSellerInfo,
+        clientRequestId,
+        user: effectiveUser
+      });
+    } catch (err) {
+      if (err instanceof StockServiceError || (err && err.name === 'StockServiceError')) {
+        return sendStockErrorResponse(res, err);
+      }
+      throw err;
+    }
+
+    if (!result.idempotentReplay) {
+      const committed = await commitTransactionalDb(
+        txSaveDb,
+        result.nextDb,
+        expectedVersion,
+        res,
+        'Conflito de concorrência ao converter orçamento em venda. Recarregue e tente novamente.'
+      );
+      if (!committed) return;
+    }
+
+    res.status(result.idempotentReplay ? 200 : 201).json({
+      message: `Orçamento convertido na Venda #${result.sale?.number || ''} com sucesso!`,
+      sale: sanitizeSaleFinancialForUser(result.sale, effectiveUser),
+      quote: sanitizeQuoteFinancialForUser(result.quote, effectiveUser),
+      movements: (result.movements || []).map((m) => sanitizeStockMovementFinancialForUser(m, effectiveUser)),
+      ...(result.idempotentReplay ? { idempotentReplay: true } : {})
+    });
   });
 });
 
@@ -2715,7 +2905,8 @@ app.post('/api/quotes/:id/convert-to-os', requireAuth, requireQuoteConvertPermis
     try {
       result = convertQuoteToWorkOrderTransactional(db, req.params.id, req.body || {}, {
         generateSecureToken,
-        computeWarrantyFromItems,
+        resolveItemWarranty,
+        computeWorkOrderWarrantyFromItems,
         clientRequestId,
         user: req.user
       });
@@ -2739,9 +2930,10 @@ app.post('/api/quotes/:id/convert-to-os', requireAuth, requireQuoteConvertPermis
 
     const effectiveUser = resolveEffectiveUser(req);
     res.status(result.idempotentReplay ? 200 : 201).json({
-      message: 'Orçamento convertido em OS com sucesso!',
+      message: `Orçamento convertido na OS #${result.workOrder?.number || ''} com sucesso!`,
       workOrder: sanitizeWorkOrderFinancialForUser(result.workOrder, effectiveUser),
       quote: sanitizeQuoteFinancialForUser(result.quote, effectiveUser),
+      movements: (result.movements || []).map((m) => sanitizeStockMovementFinancialForUser(m, effectiveUser)),
       ...(result.idempotentReplay ? { idempotentReplay: true } : {})
     });
   });
@@ -3059,74 +3251,113 @@ app.get('/api/services', requireAuth, (req, res) => {
 });
 
 app.post('/api/services', requireAuth, requireServicesPermission, async (req, res) => {
-  const db = getDatabase();
-  const effectiveUser = resolveEffectiveUser(req);
-  const canViewCost = canViewFinancialCostsForUser(effectiveUser);
-  const newService = {
-    id: `serv-${Date.now()}`,
-    code: toUpper(req.body.code, `SRV${Date.now().toString().slice(-4)}`),
-    name: toUpper(req.body.name),
-    category: req.body.category || 'outro',
-    costPrice: canViewCost ? Number(req.body.costPrice || 0) : 0,
-    price: Number(req.body.price || 0),
-    estimatedHours: Number(req.body.estimatedHours || 1),
-    defaultWarrantyDays: req.body.defaultWarrantyDays !== undefined && req.body.defaultWarrantyDays !== '' ? Math.max(0, Number(req.body.defaultWarrantyDays)) : 90,
-    description: toUpper(req.body.description || req.body.name),
-    serviceCode: toUpper(req.body.serviceCode, '14.01'),
-    cnae: toUpper(req.body.cnae, '9511-8/00'),
-    issRate: Number(req.body.issRate !== undefined ? req.body.issRate : 3.5),
-    issRetention: Boolean(req.body.issRetention || false),
-    municipalTaxCode: toUpper(req.body.municipalTaxCode)
-  };
+  return runDatabaseTransaction(async ({ getDatabase: txGetDb, getCurrentDbVersion: txGetVersion, saveDatabase: txSaveDb }) => {
+    const db = txGetDb();
+    const expectedVersion = txGetVersion();
+    const clientRequestId = extractClientRequestId(req);
+    const effectiveUser = resolveEffectiveUser(req);
+    const canViewCost = canViewFinancialCostsForUser(effectiveUser);
+    const safeBody = canViewCost
+      ? (req.body || {})
+      : omitFields(req.body || {}, FINANCIAL_ITEM_PROTECTED_FIELDS);
 
-  if (!db.services) db.services = [];
-  db.services.push(newService);
-  await saveDatabase(db);
+    let result;
+    try {
+      result = createServiceTransactional(db, safeBody, {
+        clientRequestId,
+        canEditCost: canViewCost,
+        user: req.user
+      });
+    } catch (err) {
+      if (err instanceof StockServiceError || (err && err.name === 'StockServiceError')) {
+        return sendStockErrorResponse(res, err);
+      }
+      throw err;
+    }
 
-  res.status(201).json(sanitizeServiceFinancialForUser(newService, effectiveUser));
+    if (!result.idempotentReplay) {
+      const committed = await commitTransactionalDb(
+        txSaveDb,
+        result.nextDb,
+        expectedVersion,
+        res,
+        'Conflito de concorrência ao cadastrar serviço. Recarregue e tente novamente.'
+      );
+      if (!committed) return;
+    }
+
+    res.status(result.idempotentReplay ? 200 : 201).json(
+      sanitizeServiceFinancialForUser(result.service, effectiveUser)
+    );
+  });
 });
 
 app.put('/api/services/:id', requireAuth, requireServicesPermission, async (req, res) => {
-  const db = getDatabase();
-  const effectiveUser = resolveEffectiveUser(req);
-  const index = (db.services || []).findIndex(s => s.id === req.params.id);
-  if (index === -1) {
-    return res.status(404).json({ error: 'Serviço não encontrado' });
-  }
+  return runDatabaseTransaction(async ({ getDatabase: txGetDb, getCurrentDbVersion: txGetVersion, saveDatabase: txSaveDb }) => {
+    const db = txGetDb();
+    const expectedVersion = txGetVersion();
+    const clientRequestId = extractClientRequestId(req);
+    const effectiveUser = resolveEffectiveUser(req);
+    const canViewCost = canViewFinancialCostsForUser(effectiveUser);
+    const safeBody = canViewCost
+      ? (req.body || {})
+      : omitFields(req.body || {}, FINANCIAL_ITEM_PROTECTED_FIELDS);
 
-  const body = req.body || {};
-  const canUpdateCost = canViewFinancialCostsForUser(effectiveUser) && !body.hideRevenue;
-  const { hideRevenue: _ignoredHideRev, ...cleanBody } = body;
-  const updated = {
-    ...db.services[index],
-    ...cleanBody,
-    code: body.code !== undefined ? toUpper(body.code) : db.services[index].code,
-    name: body.name !== undefined ? toUpper(body.name) : db.services[index].name,
-    description: body.description !== undefined ? toUpper(body.description) : db.services[index].description,
-    serviceCode: body.serviceCode !== undefined ? toUpper(body.serviceCode) : db.services[index].serviceCode,
-    cnae: body.cnae !== undefined ? toUpper(body.cnae) : db.services[index].cnae,
-    municipalTaxCode: body.municipalTaxCode !== undefined ? toUpper(body.municipalTaxCode) : db.services[index].municipalTaxCode,
-    costPrice: Number(
-      canUpdateCost && body.costPrice !== undefined
-        ? body.costPrice
-        : (db.services[index].costPrice || 0)
-    ),
-    price: Number(body.price !== undefined ? body.price : db.services[index].price),
-    defaultWarrantyDays: body.defaultWarrantyDays !== undefined && body.defaultWarrantyDays !== ''
-      ? Math.max(0, Number(body.defaultWarrantyDays))
-      : (db.services[index].defaultWarrantyDays !== undefined ? Number(db.services[index].defaultWarrantyDays) : 90)
-  };
+    let result;
+    try {
+      result = updateServiceTransactional(db, req.params.id, safeBody, {
+        clientRequestId,
+        canEditCost: canViewCost,
+        user: req.user
+      });
+    } catch (err) {
+      if (err instanceof StockServiceError || (err && err.name === 'StockServiceError')) {
+        return sendStockErrorResponse(res, err);
+      }
+      throw err;
+    }
 
-  db.services[index] = updated;
-  await saveDatabase(db);
-  res.json(sanitizeServiceFinancialForUser(updated, effectiveUser));
+    if (!result.idempotentReplay) {
+      const committed = await commitTransactionalDb(
+        txSaveDb,
+        result.nextDb,
+        expectedVersion,
+        res,
+        'Conflito de concorrência ao atualizar serviço. Recarregue e tente novamente.'
+      );
+      if (!committed) return;
+    }
+
+    res.json(sanitizeServiceFinancialForUser(result.service, effectiveUser));
+  });
 });
 
 app.delete('/api/services/:id', requireAuth, requireServicesPermission, requireAdminPassword, async (req, res) => {
-  const db = getDatabase();
-  db.services = (db.services || []).filter(s => s.id !== req.params.id);
-  await saveDatabase(db);
-  res.json({ success: true });
+  return runDatabaseTransaction(async ({ getDatabase: txGetDb, getCurrentDbVersion: txGetVersion, saveDatabase: txSaveDb }) => {
+    const db = txGetDb();
+    const expectedVersion = txGetVersion();
+
+    let result;
+    try {
+      result = deleteServiceTransactional(db, req.params.id);
+    } catch (err) {
+      if (err instanceof StockServiceError || (err && err.name === 'StockServiceError')) {
+        return sendStockErrorResponse(res, err);
+      }
+      throw err;
+    }
+
+    const committed = await commitTransactionalDb(
+      txSaveDb,
+      result.nextDb,
+      expectedVersion,
+      res,
+      'Conflito de concorrência ao excluir serviço. Recarregue e tente novamente.'
+    );
+    if (!committed) return;
+
+    res.json({ success: true });
+  });
 });
 
 // ==========================================
@@ -3376,9 +3607,9 @@ app.get('/api/customers/:id/history', requireAuth, (req, res) => {
   const safeSales = canReadSalesForUser(effectiveUser)
     ? (history.sales || []).map((s) => sanitizeSaleFinancialForUser(s, effectiveUser))
     : [];
-  const safeQuotes = (history.quotes || []).map((q) =>
-    sanitizeQuoteFinancialForUser(q, effectiveUser)
-  );
+  const safeQuotes = canReadQuotesForUser(effectiveUser)
+    ? (history.quotes || []).map((q) => sanitizeQuoteFinancialForUser(q, effectiveUser))
+    : [];
   res.json({
     ...history,
     workOrders: safeWorkOrders,

@@ -18,14 +18,24 @@ export const PRODUCT_CATEGORIES: readonly ProductCategoryOption[] = [
   { id: 'mao_de_obra', label: 'Mão de obra', formLabel: 'Mão de Obra' }
 ];
 
-export const SERVICE_CATEGORY_LABELS: Record<string, string> = {
-  formatacao: 'Formatação & Software',
-  limpeza: 'Limpeza Térmica',
-  hardware: 'Placa-Mãe & Hardware',
-  tela_teclado: 'Telas & Teclados',
-  impressora: 'Impressoras',
-  outro: 'Outro Serviço'
-};
+export interface ServiceCategoryOption {
+  id: ServiceItem['category'];
+  label: string;
+  formLabel: string;
+}
+
+export const SERVICE_CATEGORIES: readonly ServiceCategoryOption[] = [
+  { id: 'formatacao', label: 'Formatação & Software', formLabel: 'Formatação & Instalação de Sistema' },
+  { id: 'limpeza', label: 'Limpeza Térmica', formLabel: 'Limpeza Preventiva & Pasta Térmica' },
+  { id: 'hardware', label: 'Placa-Mãe & Hardware', formLabel: 'Hardware & Reparo Eletrônico' },
+  { id: 'tela_teclado', label: 'Telas & Teclados', formLabel: 'Troca de Tela / Teclado / Carcaça' },
+  { id: 'impressora', label: 'Impressoras', formLabel: 'Manutenção de Impressoras' },
+  { id: 'outro', label: 'Outro Serviço', formLabel: 'Outro Serviço Técnico' }
+];
+
+export const SERVICE_CATEGORY_LABELS: Record<string, string> = Object.fromEntries(
+  SERVICE_CATEGORIES.map((cat) => [cat.id, cat.label])
+);
 
 export function formatProductCategoryLabel(category?: string | null): string {
   const found = PRODUCT_CATEGORIES.find((c) => c.id === category);
@@ -59,15 +69,15 @@ export interface ServiceFormDraft {
   name: string;
   description?: string;
   category: ServiceItem['category'];
-  costPrice: number;
+  costPrice?: number;
   price: number;
   estimatedHours: number;
   defaultWarrantyDays: number;
-  serviceCode: string;
-  cnae: string;
-  issRate: number;
-  issRetention: boolean;
-  municipalTaxCode: string;
+  serviceCode?: string;
+  cnae?: string;
+  issRate?: number | string;
+  issRetention?: boolean;
+  municipalTaxCode?: string;
 }
 
 export function buildProductSavePayload(params: {
@@ -108,30 +118,67 @@ export function buildProductSavePayload(params: {
 export function buildServiceSavePayload(params: {
   editingService: ServiceItem | null;
   hideRevenue: boolean;
+  canViewCost?: boolean;
   draft: ServiceFormDraft;
-}): Partial<ServiceItem> {
-  const { editingService, hideRevenue, draft } = params;
+  clientRequestId?: string;
+}): Partial<ServiceItem> & { clientRequestId?: string } {
+  const { editingService, hideRevenue, canViewCost = !hideRevenue, draft, clientRequestId } = params;
   const trimmedName = draft.name.trim().toUpperCase();
-  const trimmedDescription = (draft.description || draft.name).trim().toUpperCase();
+  const hasDescription = draft.description !== undefined && draft.description !== null;
+  const normalizedDescription = hasDescription ? String(draft.description).trim().toUpperCase() : undefined;
+  const includeCost = Boolean(canViewCost) && !hideRevenue;
+  const hasValidPrice =
+    draft.price !== undefined &&
+    draft.price !== null &&
+    Number.isFinite(Number(draft.price));
+
+  const normalizedServiceCode =
+    draft.serviceCode !== undefined && draft.serviceCode !== null
+      ? String(draft.serviceCode).trim().toUpperCase()
+      : undefined;
+  const normalizedCnae =
+    draft.cnae !== undefined && draft.cnae !== null
+      ? String(draft.cnae).trim().toUpperCase()
+      : undefined;
+  const hasIssRate =
+    draft.issRate !== undefined &&
+    draft.issRate !== null &&
+    String(draft.issRate).trim() !== '' &&
+    Number.isFinite(Number(draft.issRate));
+  const normalizedMunicipalTaxCode =
+    draft.municipalTaxCode !== undefined && draft.municipalTaxCode !== null
+      ? String(draft.municipalTaxCode).trim().toUpperCase()
+      : undefined;
 
   return {
     ...(editingService ? { id: editingService.id } : {}),
     code: (draft.code || '').trim().toUpperCase(),
     name: trimmedName,
-    description: trimmedDescription,
+    ...(normalizedDescription !== undefined
+      ? normalizedDescription
+        ? { description: normalizedDescription }
+        : editingService?.description
+        ? { description: String(editingService.description).trim().toUpperCase() }
+        : {}
+      : {}),
     category: draft.category,
-    ...(hideRevenue
-      ? {}
-      : {
-          costPrice: Number(draft.costPrice || 0),
-          price: Number(draft.price)
-        }),
+    ...(includeCost && draft.costPrice !== undefined && draft.costPrice !== null && Number.isFinite(Number(draft.costPrice))
+      ? { costPrice: Number(draft.costPrice) }
+      : {}),
+    ...(hasValidPrice ? { price: Number(draft.price) } : {}),
     estimatedHours: Number(draft.estimatedHours),
     defaultWarrantyDays: Number(draft.defaultWarrantyDays),
-    serviceCode: (draft.serviceCode || '14.01').trim().toUpperCase(),
-    cnae: (draft.cnae || '9511-8/00').trim().toUpperCase(),
-    issRate: Number(draft.issRate),
-    issRetention: Boolean(draft.issRetention),
-    municipalTaxCode: (draft.municipalTaxCode || '').trim().toUpperCase()
+    ...(normalizedServiceCode !== undefined && normalizedServiceCode !== ''
+      ? { serviceCode: normalizedServiceCode }
+      : {}),
+    ...(normalizedCnae !== undefined && normalizedCnae !== ''
+      ? { cnae: normalizedCnae }
+      : {}),
+    ...(hasIssRate ? { issRate: Number(draft.issRate) } : {}),
+    ...(draft.issRetention !== undefined ? { issRetention: Boolean(draft.issRetention) } : {}),
+    ...(normalizedMunicipalTaxCode !== undefined
+      ? { municipalTaxCode: normalizedMunicipalTaxCode }
+      : {}),
+    ...(clientRequestId ? { clientRequestId } : {})
   };
 }
