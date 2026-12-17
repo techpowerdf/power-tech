@@ -406,7 +406,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
     setBrand('');
     setModel('');
     setSerialNumber('');
-    setAccessories('CARREGADOR ORIGINAL');
+    setAccessories('');
     setConfiguration('');
     setReportedIssue('');
     setTechnicalReport('');

@@ -712,7 +712,16 @@ function apiRequest(port, method, reqPath, { token, body } = {}) {
       const warrantySelect = collectNodes(tree, (n) => n.type === 'select' && n.props?.id === 'os-warranty-days')[0];
       assert.strictEqual(warrantySelect.props.value, '__empty__', 'Nova OS não deve exibir garantia automática de 90 dias');
 
-      // Backend fallback também mantém checklist desmarcado quando omitido
+      // Campo Acessórios Deixados deve iniciar completamente em branco em Nova OS
+      const accInput = collectNodes(tree, (n) => n.type === 'input' && n.props?.id === 'os-equipment-accessories')[0];
+      assert.ok(accInput, 'Campo os-equipment-accessories deve existir');
+      assert.strictEqual(accInput.props.value, '', 'Acessórios deixados deve iniciar vazio em nova OS');
+      accInput.props.onChange({ target: { value: 'Bolsa e fonte' } });
+      tree = harness.render(props);
+      const accTyped = collectNodes(tree, (n) => n.type === 'input' && n.props?.id === 'os-equipment-accessories')[0];
+      assert.strictEqual(accTyped.props.value, 'Bolsa e fonte', 'Usuário deve poder digitar acessórios livremente');
+
+      // Backend fallback também mantém checklist desmarcado e accessories vazio quando omitido
       const createChkRes = await apiRequest(port, 'POST', '/api/work-orders', {
         token: adminToken,
         body: {
@@ -726,6 +735,7 @@ function apiRequest(port, method, reqPath, { token, body } = {}) {
       });
       assert.strictEqual(createChkRes.status, 201);
       const createdChkOs = createChkRes.json.workOrder || createChkRes.json;
+      assert.strictEqual(createdChkOs.accessories, '', 'Backend não deve preencher acessórios automaticamente');
       assert.deepStrictEqual(createdChkOs.checklist, {
         ligando: false,
         carregadorFonte: false,
