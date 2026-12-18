@@ -387,92 +387,133 @@ export const FinancialDashboardView: React.FC<FinancialDashboardViewProps> = ({
             </div>
           </div>
 
-          {/* Gráfico SVG de Barras Nativas */}
-          <div className="h-56 w-full pt-4">
-            <svg className="w-full h-full overflow-visible" viewBox="0 0 500 200" preserveAspectRatio="none">
-              {/* Linhas de Grade Horizontais */}
-              <line x1="0" y1="20" x2="500" y2="20" stroke="currentColor" className="text-slate-800" strokeDasharray="3 3" />
-              <line x1="0" y1="70" x2="500" y2="70" stroke="currentColor" className="text-slate-800" strokeDasharray="3 3" />
-              <line x1="0" y1="120" x2="500" y2="120" stroke="currentColor" className="text-slate-800" strokeDasharray="3 3" />
-              <line x1="0" y1="170" x2="500" y2="170" stroke="currentColor" className="text-slate-700" />
+          {/* Gráfico de Barras Nativas sem distorção de texto */}
+          <div className="pt-4 select-none">
+            <div className="relative h-48 w-full">
+              {/* Linhas de Grade Horizontais (apenas linhas vetoriais com stroke uniforme) */}
+              <svg
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 w-full h-full"
+                viewBox="0 0 100 170"
+                preserveAspectRatio="none"
+              >
+                <line x1="0" y1="20" x2="100" y2="20" className="app-chart-gridline" vectorEffect="non-scaling-stroke" strokeDasharray="3 3" strokeWidth="1" />
+                <line x1="0" y1="70" x2="100" y2="70" className="app-chart-gridline" vectorEffect="non-scaling-stroke" strokeDasharray="3 3" strokeWidth="1" />
+                <line x1="0" y1="120" x2="100" y2="120" className="app-chart-gridline" vectorEffect="non-scaling-stroke" strokeDasharray="3 3" strokeWidth="1" />
+                <line x1="0" y1="170" x2="100" y2="170" className="app-chart-baseline" vectorEffect="non-scaling-stroke" strokeWidth="1" />
+              </svg>
 
-              {monthlyEvolution.list.map((m, idx) => {
-                const totalBars = monthlyEvolution.list.length;
-                const slotWidth = 500 / totalBars;
-                const barWidth = Math.min(slotWidth * 0.5, 28);
-                const x = idx * slotWidth + (slotWidth - barWidth) / 2;
+              {/* Barras proporcionais + tooltip HTML nítido */}
+              <div
+                className={`relative z-10 grid h-full items-end px-1 sm:px-2 ${
+                  selectedPeriodMonths === 12 ? 'grid-cols-12 gap-1 sm:gap-2' : 'grid-cols-6 gap-2 sm:gap-4'
+                }`}
+              >
+                {monthlyEvolution.list.map((m) => {
+                  const max = monthlyEvolution.maxVal;
+                  const totalPct = max > 0 ? Math.min(88.2, Math.max(0, (m.total / max) * 88.2)) : 0;
 
-                const max = monthlyEvolution.maxVal;
-                const totalHeight = (m.total / max) * 150;
-                const paidHeight = (m.paid / max) * 150;
-                const pendingHeight = (m.pending / max) * 150;
-
-                const yBase = 170;
-                const yPaid = yBase - paidHeight;
-                const yPending = yPaid - pendingHeight;
-
-                return (
-                  <g key={m.key} className="group">
-                    {/* Barra de Pendente (Topo âmbar) */}
-                    {pendingHeight > 0 && (
-                      <rect
-                        x={x}
-                        y={yPending}
-                        width={barWidth}
-                        height={pendingHeight}
-                        rx="3"
-                        className="fill-amber-400 transition-all hover:opacity-80"
-                      />
-                    )}
-
-                    {/* Barra de Pago (Base azul/emerald) */}
-                    {paidHeight > 0 && (
-                      <rect
-                        x={x}
-                        y={yPaid}
-                        width={barWidth}
-                        height={paidHeight}
-                        rx={pendingHeight > 0 ? '0' : '3'}
-                        className="fill-blue-600 transition-all hover:opacity-80"
-                      />
-                    )}
-
-                    {/* Rótulo do Eixo X */}
-                    <text
-                      x={x + barWidth / 2}
-                      y={188}
-                      textAnchor="middle"
-                      className="text-[10px] font-medium fill-slate-400"
+                  return (
+                    <div
+                      key={m.key}
+                      className="group relative flex h-full flex-col items-center justify-end"
                     >
-                      {m.label}
-                    </text>
+                      {/* Tooltip de valor acima da barra (HTML sem escala SVG) */}
+                      {m.total > 0 && (
+                        <div
+                          className="app-chart-tooltip pointer-events-none absolute left-1/2 -translate-x-1/2 -translate-y-1.5 z-20 whitespace-nowrap rounded-md border px-1.5 py-0.5 text-[11px] font-bold shadow-md opacity-0 group-hover:opacity-100 transition-opacity app-chart-value"
+                          style={{ bottom: `${Math.max(totalPct, 4)}%` }}
+                        >
+                          {hideValues
+                            ? '••••'
+                            : `R$ ${m.total.toLocaleString('pt-BR', { maximumFractionDigits: 0 })}`}
+                        </div>
+                      )}
 
-                    {/* Valor acima da barra em hover/estático */}
-                    {m.total > 0 && (
-                      <text
-                        x={x + barWidth / 2}
-                        y={yBase - totalHeight - 5}
-                        textAnchor="middle"
-                        className="text-[9px] font-bold fill-slate-200 opacity-0 group-hover:opacity-100 transition-opacity"
+                      {/* Barra SVG nativa por coluna (sem texto no SVG) */}
+                      <svg
+                        aria-hidden="true"
+                        viewBox="0 0 32 170"
+                        preserveAspectRatio="none"
+                        className={`h-full transition-all ${
+                          selectedPeriodMonths === 12 ? 'w-4 sm:w-6 md:w-7' : 'w-6 sm:w-8'
+                        }`}
                       >
-                        {hideValues ? '••' : `R$ ${m.total.toFixed(0)}`}
-                      </text>
+                        {(() => {
+                          const totalHeight = max > 0 ? Math.min(150, (m.total / max) * 150) : 0;
+                          const paidHeight = max > 0 ? Math.min(150, (m.paid / max) * 150) : 0;
+                          const pendingHeight = Math.max(0, totalHeight - paidHeight);
+                          const yBase = 170;
+                          const yPaid = yBase - paidHeight;
+                          const yPending = yPaid - pendingHeight;
+                          return (
+                            <>
+                              {pendingHeight > 0 && (
+                                <rect
+                                  x="0"
+                                  y={yPending}
+                                  width="32"
+                                  height={pendingHeight}
+                                  rx="3"
+                                  className="fill-amber-400 transition-opacity group-hover:opacity-85"
+                                />
+                              )}
+                              {paidHeight > 0 && (
+                                <rect
+                                  x="0"
+                                  y={yPaid}
+                                  width="32"
+                                  height={paidHeight}
+                                  rx={pendingHeight > 0 ? '0' : '3'}
+                                  className="fill-blue-600 transition-opacity group-hover:opacity-85"
+                                />
+                              )}
+                            </>
+                          );
+                        })()}
+                      </svg>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Rótulos do Eixo X em HTML 1:1 (nunca achatados) */}
+            <div
+              className={`grid pt-2.5 px-1 sm:px-2 ${
+                selectedPeriodMonths === 12 ? 'grid-cols-12 gap-1 sm:gap-2' : 'grid-cols-6 gap-2 sm:gap-4'
+              }`}
+            >
+              {monthlyEvolution.list.map((m) => {
+                const [monthPart, yearPart] = m.label.split('/');
+                return (
+                  <div key={`${m.key}-label`} className="text-center min-w-0">
+                    {selectedPeriodMonths === 12 ? (
+                      <span className="app-chart-axis-label block text-[11px] sm:text-xs text-slate-400">
+                        <span className="hidden sm:inline">{m.label}</span>
+                        <span className="sm:hidden block leading-tight">{monthPart}</span>
+                        <span className="sm:hidden block text-[10px] opacity-80 leading-tight">/{yearPart}</span>
+                      </span>
+                    ) : (
+                      <span className="app-chart-axis-label block text-[11px] sm:text-xs text-slate-400 truncate">
+                        {m.label}
+                      </span>
                     )}
-                  </g>
+                  </div>
                 );
               })}
-            </svg>
+            </div>
           </div>
 
           {/* Legenda do Gráfico */}
-          <div className="flex items-center justify-center gap-6 pt-3 border-t border-slate-800 text-xs">
+          <div className="flex items-center justify-center gap-6 pt-3 mt-1 border-t border-slate-800 text-xs">
             <div className="flex items-center gap-2">
-              <span className="w-3 h-3 rounded-full bg-blue-600" />
-              <span className="text-slate-400 font-medium">Pago / Liquidado</span>
+              <span className="w-3 h-3 rounded-full bg-blue-600 shrink-0" />
+              <span className="text-slate-300 font-semibold">Pago / Liquidado</span>
             </div>
             <div className="flex items-center gap-2">
-              <span className="w-3 h-3 rounded-full bg-amber-400" />
-              <span className="text-slate-400 font-medium">Pendente / Agendado</span>
+              <span className="w-3 h-3 rounded-full bg-amber-400 shrink-0" />
+              <span className="text-slate-300 font-semibold">Pendente / Agendado</span>
             </div>
           </div>
         </div>
@@ -491,17 +532,17 @@ export const FinancialDashboardView: React.FC<FinancialDashboardViewProps> = ({
 
           {/* Donut Chart SVG */}
           <div className="py-4 flex flex-col items-center justify-center relative">
-            <svg width="160" height="160" viewBox="0 0 160 160" className="transform -rotate-90">
+            <svg width="160" height="160" viewBox="0 0 160 160" shapeRendering="geometricPrecision" className="transform -rotate-90">
               <circle
                 cx="80"
                 cy="80"
                 r="60"
-                className="stroke-slate-800"
+                className="app-chart-donut-track"
                 strokeWidth="20"
                 fill="transparent"
               />
               {categoryData.items.reduce<{ elements: React.ReactNode[]; accumulatedPercent: number }>(
-                (acc, cat, idx) => {
+                (acc, cat) => {
                   const circumference = 2 * Math.PI * 60; // ~376.99
                   const strokeLength = (cat.percent / 100) * circumference;
                   const strokeOffset = (acc.accumulatedPercent / 100) * circumference;
@@ -529,33 +570,37 @@ export const FinancialDashboardView: React.FC<FinancialDashboardViewProps> = ({
 
             {/* Centro do Donut */}
             <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-              <span className="text-[10px] uppercase font-bold text-slate-400">Total</span>
-              <span className="text-sm font-black text-white">
+              <span className="text-[11px] uppercase font-bold tracking-wider text-slate-400">Total</span>
+              <span className="text-base font-extrabold text-white app-chart-value">
                 {hideValues ? '••••••' : `R$ ${categoryData.totalAll.toFixed(0)}`}
               </span>
             </div>
           </div>
 
           {/* Lista das 4 principais categorias */}
-          <div className="space-y-1.5 text-xs pt-2 border-t border-slate-800">
-            {categoryData.items.slice(0, 4).map((c) => (
-              <div key={c.catId} className="flex items-center justify-between py-0.5">
-                <div className="flex items-center gap-2 overflow-hidden">
-                  <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: c.color }} />
-                  <span className="text-slate-300 font-medium truncate max-w-[130px]">
-                    {c.label}
-                  </span>
+          <div className="space-y-2 text-xs pt-2.5 border-t border-slate-800">
+            {categoryData.items.length === 0 ? (
+              <p className="text-xs text-slate-400 text-center py-1">Sem despesas lançadas neste mês</p>
+            ) : (
+              categoryData.items.slice(0, 4).map((c) => (
+                <div key={c.catId} className="flex items-center justify-between gap-2 py-0.5">
+                  <div className="flex items-center gap-2 overflow-hidden">
+                    <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: c.color }} />
+                    <span className="text-slate-300 font-semibold truncate max-w-[140px] sm:max-w-[165px]">
+                      {c.label}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 text-right shrink-0 app-chart-value">
+                    <span className="font-bold text-white">
+                      {c.percent.toFixed(0)}%
+                    </span>
+                    <span className="text-xs font-medium text-slate-400">
+                      ({hideValues ? '••' : `R$ ${c.amount.toFixed(0)}`})
+                    </span>
+                  </div>
                 </div>
-                <div className="flex items-center gap-2 text-right">
-                  <span className="font-bold text-white">
-                    {c.percent.toFixed(0)}%
-                  </span>
-                  <span className="text-[11px] text-slate-400">
-                    ({hideValues ? '••' : `R$ ${c.amount.toFixed(0)}`})
-                  </span>
-                </div>
-              </div>
-            ))}
+              ))
+            )}
           </div>
         </div>
       </div>
@@ -576,7 +621,7 @@ export const FinancialDashboardView: React.FC<FinancialDashboardViewProps> = ({
 
           {/* Barra Horizontal Colorida Proporcional */}
           <div className="my-5">
-            <div className="h-4 rounded-full overflow-hidden flex bg-slate-950 border border-slate-800">
+            <div className="h-3.5 rounded-full overflow-hidden flex bg-slate-950 border border-slate-800">
               {paymentMethodsData.map((pm) => (
                 <div
                   key={pm.method}
@@ -591,14 +636,14 @@ export const FinancialDashboardView: React.FC<FinancialDashboardViewProps> = ({
           {/* Lista com porcentagens e valores */}
           <div className="grid grid-cols-2 gap-2 text-xs">
             {paymentMethodsData.slice(0, 6).map((pm) => (
-              <div key={pm.method} className="flex items-center justify-between p-2 rounded-xl bg-slate-950/80 border border-slate-800">
+              <div key={pm.method} className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-slate-950/80 border border-slate-800">
                 <div className="flex items-center gap-1.5 overflow-hidden">
                   <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: pm.color }} />
-                  <span className="font-semibold text-slate-300 truncate text-[11px]">
+                  <span className="font-semibold text-slate-300 truncate text-xs">
                     {pm.method}
                   </span>
                 </div>
-                <span className="font-bold text-white text-[11px]">
+                <span className="font-bold text-white text-xs shrink-0 app-chart-value">
                   {pm.percent.toFixed(0)}%
                 </span>
               </div>
@@ -618,7 +663,7 @@ export const FinancialDashboardView: React.FC<FinancialDashboardViewProps> = ({
                 Previsão de saída de caixa para as próximas contas a vencer
               </p>
             </div>
-            <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-purple-500/15 text-purple-300 border border-purple-500/20 shrink-0">
+            <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-purple-500/15 text-purple-300 border border-purple-500/20 shrink-0 app-chart-value">
               Total: {hideValues ? '••••••' : `R$ ${futureCommitments.totalFuture.toFixed(2)}`}
             </span>
           </div>
@@ -627,40 +672,40 @@ export const FinancialDashboardView: React.FC<FinancialDashboardViewProps> = ({
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 my-4">
             {/* Próximos 30 dias */}
             <div className="p-3 rounded-xl bg-purple-500/10 border border-purple-500/20 text-center">
-              <span className="text-[10px] font-bold text-purple-400 uppercase tracking-wider block">
+              <span className="text-[10.5px] xl:text-[11px] font-bold text-purple-400 uppercase tracking-tight whitespace-nowrap block">
                 Até 30 dias
               </span>
-              <p className="text-base font-black text-white mt-1">
+              <p className="text-base font-extrabold text-white mt-1 app-chart-value">
                 {hideValues ? '••••••' : `R$ ${futureCommitments.next30.toFixed(0)}`}
               </p>
             </div>
 
             {/* 31 a 60 dias */}
             <div className="p-3 rounded-xl bg-blue-500/10 border border-blue-500/20 text-center">
-              <span className="text-[10px] font-bold text-blue-400 uppercase tracking-wider block">
+              <span className="text-[10.5px] xl:text-[11px] font-bold text-blue-400 uppercase tracking-tight whitespace-nowrap block">
                 31 a 60 dias
               </span>
-              <p className="text-base font-black text-white mt-1">
+              <p className="text-base font-extrabold text-white mt-1 app-chart-value">
                 {hideValues ? '••••••' : `R$ ${futureCommitments.next60.toFixed(0)}`}
               </p>
             </div>
 
             {/* 61 a 90 dias */}
             <div className="p-3 rounded-xl bg-indigo-500/10 border border-indigo-500/20 text-center">
-              <span className="text-[10px] font-bold text-indigo-400 uppercase tracking-wider block">
+              <span className="text-[10.5px] xl:text-[11px] font-bold text-indigo-400 uppercase tracking-tight whitespace-nowrap block">
                 61 a 90 dias
               </span>
-              <p className="text-base font-black text-white mt-1">
+              <p className="text-base font-extrabold text-white mt-1 app-chart-value">
                 {hideValues ? '••••••' : `R$ ${futureCommitments.next90.toFixed(0)}`}
               </p>
             </div>
 
             {/* Acima de 90 dias */}
             <div className="p-3 rounded-xl bg-slate-950/80 border border-slate-800 text-center">
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+              <span className="text-[10.5px] xl:text-[11px] font-bold text-slate-400 uppercase tracking-tight whitespace-nowrap block">
                 Acima de 90 d
               </span>
-              <p className="text-base font-black text-white mt-1">
+              <p className="text-base font-extrabold text-white mt-1 app-chart-value">
                 {hideValues ? '••••••' : `R$ ${futureCommitments.over90.toFixed(0)}`}
               </p>
             </div>

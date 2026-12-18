@@ -3089,12 +3089,12 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                             {data.label} ({data.count} {data.count === 1 ? 'aparelho' : 'aparelhos'})
                           </span>
                         </div>
-                        <div className="text-right">
+                        <div className="text-right shrink-0 app-chart-value">
                           <span className="font-bold text-white">
                             {hideRevenue ? 'R$ •••••' : `R$ ${data.total.toFixed(2)}`}
                           </span>
                           {!hideRevenue && (
-                            <span className="text-[10px] text-slate-400 ml-1.5 font-mono">
+                            <span className="text-[11px] font-semibold text-slate-400 ml-1.5">
                               ({percent.toFixed(1)}%)
                             </span>
                           )}
@@ -3127,7 +3127,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                       🛠️ Serviços & Mão de Obra Técnica
                     </span>
                     <div className="text-right">
-                      <span className="font-bold text-white">
+                      <span className="font-bold text-white app-chart-value">
                         {hideRevenue ? (
                           'R$ •••••'
                         ) : (
@@ -3135,7 +3135,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                         )}
                       </span>
                       {!hideRevenue && (
-                        <span className="text-[10px] text-rose-400 ml-2 font-mono">
+                        <span className="text-[11px] font-semibold text-rose-400 ml-2 app-chart-value">
                           (Custo: R$ {reportOSMetrics.totalServicesCost.toFixed(2)})
                         </span>
                       )}
@@ -3163,7 +3163,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                       📦 Peças & Componentes Substituídos
                     </span>
                     <div className="text-right">
-                      <span className="font-bold text-white">
+                      <span className="font-bold text-white app-chart-value">
                         {hideRevenue ? (
                           'R$ •••••'
                         ) : (
@@ -3171,7 +3171,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
                         )}
                       </span>
                       {!hideRevenue && (
-                        <span className="text-[10px] text-rose-400 ml-2 font-mono">
+                        <span className="text-[11px] font-semibold text-rose-400 ml-2 app-chart-value">
                           (Custo: R$ {reportOSMetrics.totalPartsCost.toFixed(2)})
                         </span>
                       )}

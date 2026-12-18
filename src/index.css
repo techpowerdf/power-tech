@@ -883,6 +883,9 @@ aside nav button,
 [data-theme="claro"] .bg-blue-600 {
   background-color: #1769C2 !important;
 }
+[data-theme="claro"] .fill-blue-600 {
+  fill: #1769C2 !important;
+}
 [data-theme="claro"] .bg-blue-600:hover,
 [data-theme="claro"] .hover\:bg-blue-500:hover {
   background-color: #1459A6 !important;
@@ -1936,4 +1939,80 @@ main table:not(.border-black):not(.print-document-table) tbody tr > td:last-chil
 [data-theme="misto"] main .app-dark-banner button.bg-emerald-600,
 [data-theme="misto"] main .app-dark-banner button.bg-emerald-600 * {
   color: #ffffff !important;
+}
+
+/* ============================================================
+   TIPOGRAFIA E RENDERIZAÇÃO DE GRÁFICOS
+   ============================================================ */
+.app-chart-value {
+  font-family: var(--app-font-family, 'Plus Jakarta Sans', system-ui, sans-serif) !important;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+  letter-spacing: -0.01em;
+}
+
+.app-chart-axis-label {
+  font-family: var(--app-font-family, 'Plus Jakarta Sans', system-ui, sans-serif) !important;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+
+svg:not([class*="lucide"]) text {
+  font-family: var(--app-font-family, 'Plus Jakarta Sans', system-ui, sans-serif) !important;
+  text-rendering: geometricPrecision;
+}
+
+[data-theme="escuro"] .app-chart-gridline {
+  stroke: rgba(71, 85, 105, 0.42);
+}
+
+[data-theme="escuro"] .app-chart-baseline {
+  stroke: rgba(100, 116, 139, 0.68);
+}
+
+[data-theme="escuro"] .app-chart-donut-track {
+  stroke: #1e293b;
+}
+
+[data-theme="escuro"] .app-chart-tooltip {
+  background-color: rgba(15, 23, 42, 0.96);
+  color: #f8fafc;
+  border-color: rgba(71, 85, 105, 0.75);
+}
+
+[data-theme="claro"] .app-chart-gridline {
+  stroke: rgba(38, 49, 63, 0.11);
+}
+
+[data-theme="claro"] .app-chart-baseline {
+  stroke: rgba(38, 49, 63, 0.24);
+}
+
+[data-theme="claro"] .app-chart-donut-track {
+  stroke: #EAE8E1;
+}
+
+[data-theme="claro"] .app-chart-tooltip {
+  background-color: #26313F;
+  color: #ffffff;
+  border-color: rgba(38, 49, 63, 0.9);
+}
+
+[data-theme="misto"] .app-chart-gridline {
+  stroke: rgba(148, 163, 184, 0.28);
+}
+
+[data-theme="misto"] .app-chart-baseline {
+  stroke: rgba(100, 116, 139, 0.45);
+}
+
+[data-theme="misto"] .app-chart-donut-track {
+  stroke: #e2e8f0;
+}
+
+[data-theme="misto"] .app-chart-tooltip {
+  background-color: #0f172a;
+  color: #ffffff;
+  border-color: rgba(30, 41, 59, 0.9);
 }

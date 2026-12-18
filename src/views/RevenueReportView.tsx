@@ -1128,7 +1128,7 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
                               style={{ width: `${Math.min(100, Math.max(0, share))}%` }}
                             />
                           </div>
-                          <span className="text-[11px] font-mono text-slate-300 w-11 text-right">
+                          <span className="text-[11px] font-semibold app-chart-value text-slate-300 w-11 text-right shrink-0">
                             {share.toFixed(1)}%
                           </span>
                         </div>
@@ -1216,9 +1216,9 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
                     <span className="font-semibold text-slate-300">
                       {stat.label} ({stat.count} {stat.count === 1 ? 'lançamento' : 'lançamentos'})
                     </span>
-                    <div className="text-right">
+                    <div className="text-right shrink-0 app-chart-value">
                       <span className="font-bold text-white">{maskVal(stat.total)}</span>
-                      <span className="text-[10px] text-slate-400 ml-1.5 font-mono">
+                      <span className="text-[11px] font-semibold text-slate-400 ml-1.5">
                         ({percent.toFixed(1)}%)
                       </span>
                     </div>
@@ -1262,14 +1262,14 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
                       <Icon className="w-3.5 h-3.5" />
                       {item.label}
                     </span>
-                    <div className="text-right">
+                    <div className="text-right shrink-0 app-chart-value">
                       <span className={`font-bold ${item.val < 0 ? 'text-rose-400' : 'text-white'}`}>
                         {maskVal(item.val)}
                       </span>
-                      <span className="text-[10px] text-rose-400 ml-2 font-mono">
+                      <span className="text-[11px] font-semibold text-rose-400 ml-2">
                         (Custo: {maskVal(item.cost)})
                       </span>
-                      <span className="text-[10px] text-slate-400 ml-1.5 font-mono">
+                      <span className="text-[11px] font-semibold text-slate-400 ml-1.5">
                         ({pct.toFixed(1)}%)
                       </span>
                     </div>

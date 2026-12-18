@@ -2638,11 +2638,11 @@ export const PosView: React.FC<PosViewProps> = ({
                         <span className="font-semibold text-slate-300">
                           {item.label} ({stat.count} {stat.count === 1 ? 'venda' : 'vendas'})
                         </span>
-                        <div className="text-right">
+                        <div className="text-right shrink-0 app-chart-value">
                           <span className="font-bold text-white">
                             {hideRevenue ? 'R$ •••••' : `R$ ${stat.total.toFixed(2)}`}
                           </span>
-                          <span className="text-[10px] text-slate-400 ml-1.5 font-mono">
+                          <span className="text-[11px] font-semibold text-slate-400 ml-1.5">
                             ({percent.toFixed(1)}%)
                           </span>
                         </div>

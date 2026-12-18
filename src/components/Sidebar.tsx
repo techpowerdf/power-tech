@@ -13,7 +13,7 @@ import {
   PlusCircle,
   HardDrive,
   BarChart3,
-  TrendingDown,
+  TrendingUp,
   Building2,
   X,
   PanelLeftClose,
@@ -112,7 +112,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'servicos' as NavTab, label: 'Mão de Obra', icon: Cpu },
     { id: 'clientes' as NavTab, label: 'Clientes', icon: Users },
     { id: 'empresas' as NavTab, label: 'Empresas', icon: Building2 },
-    { id: 'despesas' as NavTab, label: 'Financeiro', icon: TrendingDown },
+    { id: 'despesas' as NavTab, label: 'Financeiro', icon: TrendingUp },
     { id: 'relatorios' as NavTab, label: 'Faturamento Geral', icon: BarChart3 },
     { id: 'fiscal' as NavTab, label: 'Notas Fiscais', icon: Receipt },
     {
