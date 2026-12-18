@@ -51,9 +51,11 @@ function setCachedPdf(key, filePath) {
 /**
  * Gera arquivo PDF real com o mesmo modelo de impressão da loja
  */
-function generateReceiptPdf(token, port = 4567) {
+function generateReceiptPdf(token, port = 4567, layout = '') {
   return new Promise((resolve, reject) => {
-    const cached = getCachedPdf('sale_' + token);
+    const cleanLayout = String(layout || '').trim();
+    const cacheKey = `sale_${token}_${cleanLayout || 'default'}`;
+    const cached = getCachedPdf(cacheKey);
     if (cached) {
       return resolve(cached);
     }
@@ -63,9 +65,9 @@ function generateReceiptPdf(token, port = 4567) {
       return reject(new Error('Navegador para renderização de PDF não encontrado no sistema.'));
     }
 
-    const tempFileName = `recibo_venda_${token}_${Date.now()}.pdf`;
+    const tempFileName = `recibo_venda_${token}_${cleanLayout || 'default'}_${Date.now()}.pdf`;
     const outputPath = path.join(os.tmpdir(), tempFileName);
-    const targetUrl = `http://127.0.0.1:${port}/api/public/sales/receipt/${encodeURIComponent(token)}/imprimir?pdf=0`;
+    const targetUrl = `http://127.0.0.1:${port}/api/public/sales/receipt/${encodeURIComponent(token)}/imprimir?pdf=0${cleanLayout ? `&layout=${encodeURIComponent(cleanLayout)}` : ''}`;
 
     const args = [
       '--headless',
@@ -84,7 +86,7 @@ function generateReceiptPdf(token, port = 4567) {
         return reject(new Error('Falha ao gerar arquivo PDF do recibo.'));
       }
 
-      setCachedPdf('sale_' + token, outputPath);
+      setCachedPdf(cacheKey, outputPath);
       resolve(outputPath);
     });
   });

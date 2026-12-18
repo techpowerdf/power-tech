@@ -11,21 +11,30 @@ import {
   CheckCircle2,
   Clock,
   AlertTriangle,
-  ArrowUpDown
+  ArrowUpDown,
+  CreditCard
 } from 'lucide-react';
-import { Expense, StoreSettings } from '../../types';
+import { Expense, InfinitePayImportedTransaction, Sale, StoreSettings } from '../../types';
 import { findExpenseCategoryDef, resolveExpenseCategories } from '../../views/ExpensesView';
 import { COST_CENTERS } from './ExpenseModal';
 import { getTodayIsoDateLocal } from '../../utils/receivableHelpers';
+import {
+  buildClientInfinitePayIntegratedSnapshot,
+  buildInfinitePayExecutiveCsvContent
+} from '../../utils/infinitePayDreHelpers';
 
 interface FinancialReportsViewProps {
   expenses: Expense[];
+  sales?: Sale[];
+  infinitePayTransactions?: InfinitePayImportedTransaction[];
   storeSettings?: StoreSettings;
   hideValues?: boolean;
 }
 
 export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
   expenses = [],
+  sales = [],
+  infinitePayTransactions = [],
   storeSettings,
   hideValues = false
 }) => {
@@ -44,6 +53,8 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
   const [statusFilter, setStatusFilter] = useState<string>('todas');
   const [costCenterFilter, setCostCenterFilter] = useState<string>('todos');
   const [searchTerm, setSearchTerm] = useState<string>('');
+  const [ipMethodFilter, setIpMethodFilter] = useState<string>('todas');
+  const [ipReconciliationFilter, setIpReconciliationFilter] = useState<string>('todos');
 
   // Filtered expenses
   const filteredExpenses = useMemo(() => {
@@ -123,6 +134,68 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
 
     return { totalGeneral, totalPaid, totalPending, count: filteredExpenses.length };
   }, [filteredExpenses]);
+
+  const ipReportSnapshot = useMemo(() => {
+    const resolvedStart =
+      periodType === 'mes'
+        ? `${selectedMonth}-01`
+        : periodType === 'ano'
+        ? `${selectedYear}-01-01`
+        : startDate;
+    const resolvedEnd =
+      periodType === 'mes'
+        ? `${selectedMonth}-31`
+        : periodType === 'ano'
+        ? `${selectedYear}-12-31`
+        : endDate;
+    return buildClientInfinitePayIntegratedSnapshot({
+      sales,
+      transactions: infinitePayTransactions,
+      startDate: resolvedStart,
+      endDate: resolvedEnd,
+      methodFilter: ipMethodFilter,
+      statusFilter: ipReconciliationFilter
+    });
+  }, [
+    sales,
+    infinitePayTransactions,
+    periodType,
+    selectedMonth,
+    selectedYear,
+    startDate,
+    endDate,
+    ipMethodFilter,
+    ipReconciliationFilter
+  ]);
+
+  const handleExportInfinitePayCSV = () => {
+    if (hideValues) return;
+    const periodDesc =
+      periodType === 'mes'
+        ? selectedMonth
+        : periodType === 'ano'
+        ? selectedYear
+        : `${startDate || 'Inicio'}_a_${endDate || 'Fim'}`;
+    const csvContent = buildInfinitePayExecutiveCsvContent(ipReportSnapshot, periodDesc);
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.setAttribute('href', url);
+    link.setAttribute('download', `relatorio_infinitepay_${periodType}_${Date.now()}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const maskMoney = (v: number | null | undefined, forceSigned = false) => {
+    if (hideValues) return '••••••';
+    const n = Number(v || 0);
+    const formatted = Math.abs(n).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    if (n < 0) return `- R$ ${formatted}`;
+    if (forceSigned && n > 0) return `+ R$ ${formatted}`;
+    return `R$ ${formatted}`;
+  };
 
   // CSV Export for Excel (Semicolon + UTF-8 BOM)
   const handleExportCSV = () => {
@@ -465,6 +538,147 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
                 ))}
               </tbody>
             </table>
+          </div>
+        )}
+      </div>
+
+      {/* Relatório Integrado InfinitePay (Bruto x Taxas Reais x Líquido Recebido x Pendentes x Divergências) */}
+      <div className="bg-slate-900 rounded-2xl border border-slate-800 p-5 space-y-4 shadow-xl" data-testid="financial-reports-infinitepay-section">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
+          <div>
+            <h4 className="text-sm font-bold text-white flex items-center gap-2">
+              <CreditCard className="w-4 h-4 text-emerald-400" />
+              Relatório Consolidado InfinitePay (Recebimentos, Taxas &amp; Divergências)
+            </h4>
+            <p className="text-xs text-slate-400">
+              Utiliza o período selecionado acima e permite filtrar modalidade e situação da conciliação InfinitePay.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-xs print:hidden">
+            <select
+              value={ipMethodFilter}
+              onChange={(e) => setIpMethodFilter(e.target.value)}
+              className="h-9 px-2.5 rounded-xl border border-slate-800 bg-slate-950 text-white font-semibold"
+              aria-label="Modalidade Relatório InfinitePay"
+            >
+              <option value="todas">Todas Modalidades</option>
+              <option value="credit">Crédito</option>
+              <option value="debit">Débito</option>
+              <option value="pix">PIX</option>
+              <option value="money">Dinheiro</option>
+            </select>
+            <select
+              value={ipReconciliationFilter}
+              onChange={(e) => setIpReconciliationFilter(e.target.value)}
+              className="h-9 px-2.5 rounded-xl border border-slate-800 bg-slate-950 text-white font-semibold"
+              aria-label="Situação Relatório InfinitePay"
+            >
+              <option value="todos">Todas Situações</option>
+              <option value="conciliado_auto">Conciliado (Auto)</option>
+              <option value="conciliado_manual">Conciliado (Manual)</option>
+              <option value="pendente">Pendente</option>
+              <option value="divergente">Divergente</option>
+            </select>
+            <button
+              type="button"
+              onClick={handleExportInfinitePayCSV}
+              disabled={hideValues}
+              className="h-9 px-3.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 disabled:opacity-50"
+              title={hideValues ? 'Desative Ocultar Valores para exportar CSV' : 'Exportar Relatório InfinitePay para CSV/Excel'}
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Exportar InfinitePay (CSV)</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800">
+            <span className="text-[10px] font-bold uppercase text-blue-300 block">Faturamento Bruto (PDV)</span>
+            <p className="text-base font-black text-white mt-0.5">{maskMoney(ipReportSnapshot.pdv.validGrossTotal)}</p>
+            <span className="text-[10px] text-slate-400">
+              {ipReportSnapshot.pdv.validSalesCount} venda(s) • Est. PDV: {maskMoney(ipReportSnapshot.pdv.estimatedFeeTotal)}
+            </span>
+          </div>
+          <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800">
+            <span className="text-[10px] font-bold uppercase text-amber-300 block">Taxas Reais (CSV)</span>
+            <p className="text-base font-black text-amber-300 mt-0.5">{maskMoney(ipReportSnapshot.imported.effectiveFees)}</p>
+            <span className="text-[10px] text-slate-400">
+              Bruto CSV: {maskMoney(ipReportSnapshot.imported.grossProcessed)} • Dif. real-est: {maskMoney(ipReportSnapshot.reconciliation.feeComparison.feeDiffTotal, true)}
+            </span>
+          </div>
+          <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800">
+            <span className="text-[10px] font-bold uppercase text-emerald-300 block">Líquido Recebido (Conciliado)</span>
+            <p className="text-base font-black text-emerald-400 mt-0.5">{maskMoney(ipReportSnapshot.reconciliation.reconciled.netTotal)}</p>
+            <span className="text-[10px] text-slate-400">{ipReportSnapshot.reconciliation.reconciled.count} movimentação(ões)</span>
+          </div>
+          <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800">
+            <span className="text-[10px] font-bold uppercase text-rose-300 block">Pendentes &amp; Divergências</span>
+            <p className="text-base font-black text-rose-300 mt-0.5">{maskMoney(ipReportSnapshot.reconciliation.pending.grossTotal)}</p>
+            <span className="text-[10px] text-slate-400">
+              {ipReportSnapshot.pendingTransactions.length} pendente(s) • {ipReportSnapshot.divergentTransactions.length} divergente(s)
+            </span>
+          </div>
+        </div>
+
+        {(ipReportSnapshot.divergentTransactions.length > 0 || ipReportSnapshot.pendingTransactions.length > 0) && (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+            <div className="rounded-xl border border-rose-500/25 bg-slate-950/50 overflow-hidden">
+              <div className="px-3 py-2 border-b border-slate-800 font-bold text-rose-300 text-[11px]">
+                Divergências de Conciliação ({ipReportSnapshot.divergentTransactions.length})
+              </div>
+              <div className="max-h-44 overflow-y-auto divide-y divide-slate-800/70">
+                {ipReportSnapshot.divergentTransactions.length === 0 ? (
+                  <div className="p-3 text-slate-500 text-center">Nenhuma divergência no período.</div>
+                ) : (
+                  ipReportSnapshot.divergentTransactions.map((t) => (
+                    <div key={t.id} className="p-2.5 flex items-start justify-between gap-2">
+                      <div>
+                        <div className="font-semibold text-white">
+                          {t.localDate} • {t.method.toUpperCase()} • {t.matchedSaleNumber ? `Venda #${t.matchedSaleNumber}` : t.nsu || 'Sem NSU'}
+                        </div>
+                        <div className="text-[10px] text-rose-300">
+                          {(t.matchedSaleComparison?.divergenceReasons || []).join(' • ') || 'Divergência de conciliação'}
+                        </div>
+                      </div>
+                      <div className="text-right whitespace-nowrap">
+                        <div className="font-bold text-white">{maskMoney(t.grossAmount)}</div>
+                        <div className="text-[10px] text-amber-300">Taxa: {maskMoney(t.feeAmount)}</div>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-amber-500/25 bg-slate-950/50 overflow-hidden">
+              <div className="px-3 py-2 border-b border-slate-800 font-bold text-amber-300 text-[11px]">
+                Movimentações Pendentes Não Confirmadas ({ipReportSnapshot.pendingTransactions.length})
+              </div>
+              <div className="max-h-44 overflow-y-auto divide-y divide-slate-800/70">
+                {ipReportSnapshot.pendingTransactions.length === 0 ? (
+                  <div className="p-3 text-slate-500 text-center">Nenhuma pendência no período.</div>
+                ) : (
+                  ipReportSnapshot.pendingTransactions.slice(0, 25).map((t) => (
+                    <div key={t.id} className="p-2.5 flex items-start justify-between gap-2">
+                      <div>
+                        <div className="font-semibold text-white">
+                          {t.localDate} • {t.origem.toUpperCase()} • {t.method.toUpperCase()} ({t.installments}x)
+                        </div>
+                        <div className="text-[10px] text-slate-400">
+                          {t.nsu ? `NSU: ${t.nsu}` : `ID: ${t.fingerprint.slice(0, 12)}`}
+                        </div>
+                      </div>
+                      <div className="text-right whitespace-nowrap">
+                        <div className="font-bold text-white">{maskMoney(t.grossAmount)}</div>
+                        <div className="text-[10px] text-emerald-400">Líq.: {maskMoney(t.netAmount)}</div>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
           </div>
         )}
       </div>

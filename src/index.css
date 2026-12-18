@@ -474,8 +474,13 @@ aside nav button,
   color: #ffffff !important;
 }
 
-[data-theme="escuro"] thead th {
+[data-theme="escuro"] main thead th,
+[data-theme="escuro"] .fixed.inset-0:not(.print-modal-overlay):not(.app-mobile-sidebar-overlay) thead th {
   color: #e2e8f0;
+}
+
+#printable-document thead th {
+  color: #0f172a;
 }
 
 [data-theme="escuro"] input:disabled,

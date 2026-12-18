@@ -409,6 +409,54 @@ export interface DeletedWorkOrderHistoryRecord {
   movementIds?: string[];
 }
 
+export type SalePaymentMethod = 'dinheiro' | 'pix' | 'debito' | 'credito' | 'faturado';
+
+export type InfinitePaySingleModalityKey = 'dinheiro' | 'pix' | 'debito' | 'credito_avista';
+
+export interface InfinitePayFeeRule {
+  enabled: boolean;
+  ratePercent: number;
+}
+
+export interface InfinitePayFeeConfig {
+  modalities?: Partial<Record<InfinitePaySingleModalityKey, InfinitePayFeeRule>>;
+  creditInstallments?: Record<string, InfinitePayFeeRule>;
+  updatedAt?: string;
+}
+
+export interface SalePaymentSplit {
+  id?: string;
+  method: SalePaymentMethod;
+  amount: number;
+  installments?: number;
+}
+
+export interface SalePaymentFeeItemSnapshot {
+  paymentMethod: SalePaymentMethod;
+  installments: number;
+  modalityKey: string;
+  modalityLabel: string;
+  grossAmount: number;
+  feeStatus: 'applied' | 'unavailable';
+  feePercent: number | null;
+  feeAmount: number | null;
+  netAmount: number | null;
+  unavailableReason?: string;
+}
+
+export interface SalePaymentFeeSummary {
+  provider: 'infinitepay';
+  snapshotAt: string;
+  grossTotal: number;
+  calculationStatus: 'complete' | 'partial' | 'unavailable';
+  estimatedFeeTotal: number | null;
+  estimatedNetTotal: number | null;
+  appliedFeeTotal: number;
+  coveredGrossAmount: number;
+  uncoveredGrossAmount: number;
+  splits: SalePaymentFeeItemSnapshot[];
+}
+
 export interface Sale {
   id: string;
   number: number;
@@ -428,8 +476,10 @@ export interface Sale {
   discount: number;
   total: number;
   warrantyDays?: number;
-  paymentMethod: 'dinheiro' | 'pix' | 'debito' | 'credito' | 'faturado';
+  paymentMethod: SalePaymentMethod;
   installments?: number;
+  paymentSplits?: SalePaymentSplit[];
+  paymentFeeSummary?: SalePaymentFeeSummary;
   receivedAmount?: number;
   changeAmount?: number;
   paymentStatus?: 'pago' | 'pendente';
@@ -590,11 +640,13 @@ export interface StoreSettings {
   printerType: 'termica_80mm' | 'termica_58mm' | 'a4';
   autoPrintAfterSave: boolean;
   defaultSaleCopies?: 1 | 2;
+  defaultSaleA4Layout?: 'meia_folha' | 'folha_inteira';
   defaultOsCopiesMode?: 'inteira' | 'ambas' | 'cliente';
   defaultTechnicianName?: string;
   quoteDefaultValidDays?: number;
   quoteDefaultNotes?: string;
   documentFooterNote?: string;
+  infinitePayFees?: InfinitePayFeeConfig;
   themeMode?: ThemeMode;
   fontFamily?: FontFamily;
   fontSizeText?: FontSizeText;
@@ -1403,4 +1455,336 @@ export interface DreContractReceivablesResponse {
   dateBasis: 'effectiveDate';
   summary: DreContractReceivablesSummary;
   events: DreContractFinancialEvent[];
+}
+
+export type InfinitePayCsvMethod = 'pix' | 'credit' | 'debit' | 'money';
+export type InfinitePayCsvOrigin = 'banking' | 'pdv';
+export type InfinitePayReconciliationStatus =
+  | 'pendente'
+  | 'conciliado_auto'
+  | 'conciliado_manual'
+  | 'divergente'
+  | 'ignorado';
+
+export interface InfinitePaySaleComparisonSnapshot {
+  saleId: string;
+  saleNumber: number;
+  splitIndex: number | null;
+  saleCreatedAt: string;
+  saleCustomerName: string;
+  salePaymentMethod: SalePaymentMethod;
+  saleInstallments: number;
+  saleGrossAmount: number;
+  csvGrossAmount: number;
+  grossDiffAmount: number;
+  hasEstimatedFee: boolean;
+  estimatedFeePercent: number | null;
+  estimatedFeeAmount: number | null;
+  estimatedNetAmount: number | null;
+  actualFeePercent: number;
+  actualFeeAmount: number;
+  actualNetAmount: number;
+  feeAmountDiff: number | null;
+  netAmountDiff: number | null;
+  feePercentDiff: number | null;
+  hasDivergence: boolean;
+  divergenceReasons: string[];
+}
+
+export interface InfinitePayTransactionAuditEntry {
+  action: 'import' | 'import_and_auto_reconcile' | 'manual_reconcile' | 'unreconcile' | 'status_change';
+  status: InfinitePayReconciliationStatus;
+  previousStatus?: InfinitePayReconciliationStatus;
+  saleId?: string | null;
+  saleNumber?: number | null;
+  previousSaleId?: string | null;
+  previousSaleNumber?: number | null;
+  userId?: string | null;
+  userName: string;
+  at: string;
+  notes: string;
+}
+
+export interface InfinitePayImportedTransaction {
+  id: string;
+  importId: string;
+  fileName: string;
+  rowNumber: number;
+  occurredAt: string;
+  occurredAtRaw: string;
+  localDate: string;
+  method: InfinitePayCsvMethod;
+  pdvMethod: SalePaymentMethod;
+  customer: string;
+  grossAmount: number;
+  netAmount: number;
+  feeAmount: number;
+  feePercent: number;
+  installments: number;
+  nsu: string | null;
+  origem: InfinitePayCsvOrigin;
+  fingerprint: string;
+  dedupeKey: string;
+  identityType: 'nsu' | 'fingerprint';
+  reconciliationStatus: InfinitePayReconciliationStatus;
+  matchedSaleId: string | null;
+  matchedSaleNumber: number | null;
+  matchedSplitIndex: number | null;
+  matchStrategy: string | null;
+  matchedSaleComparison: InfinitePaySaleComparisonSnapshot | null;
+  createdAt: string;
+  updatedAt: string;
+  auditTrail: InfinitePayTransactionAuditEntry[];
+}
+
+export interface InfinitePayMetricsSlice {
+  count: number;
+  grossTotal: number;
+  netTotal: number;
+  feeTotal: number;
+  weightedEffectiveFeePercent: number;
+}
+
+export interface InfinitePayImportBatch {
+  id: string;
+  fileName: string;
+  byteSize: number;
+  csvContentHash: string;
+  importedAt: string;
+  importedByUserId: string | null;
+  importedByUserName: string;
+  totalRows: number;
+  importedCount: number;
+  duplicateCount: number;
+  invalidCount: number;
+  autoReconciledCount: number;
+  divergentCount: number;
+  summary: InfinitePayMetricsSlice;
+  byOrigin: {
+    banking: InfinitePayMetricsSlice;
+    pdv: InfinitePayMetricsSlice;
+  };
+  duplicateDetails?: Array<{
+    rowNumber: number;
+    nsu: string | null;
+    origem: InfinitePayCsvOrigin;
+    method: InfinitePayCsvMethod;
+    grossAmount: number;
+    duplicateReason: string;
+    duplicateMessage: string;
+  }>;
+  invalidDetails?: Array<{
+    rowNumber: number;
+    rawLine?: string;
+    rawValues?: Record<string, string>;
+    errors: string[];
+  }>;
+  clientRequestId?: string;
+}
+
+export interface InfinitePayPreviewRow {
+  rowNumber: number;
+  occurredAt: string;
+  localDate: string;
+  method: InfinitePayCsvMethod;
+  customer: string;
+  grossAmount: number;
+  netAmount: number;
+  feeAmount: number;
+  feePercent: number;
+  installments: number;
+  nsu: string | null;
+  origem: InfinitePayCsvOrigin;
+  duplicateReason?: string;
+  duplicateMessage?: string;
+}
+
+export interface InfinitePayPreviewResponse {
+  fileName: string;
+  byteSize: number;
+  totalDataRows: number;
+  validCount: number;
+  duplicateCount: number;
+  invalidCount: number;
+  autoMatchPreviewCount: number;
+  summary: InfinitePayMetricsSlice;
+  byOrigin: {
+    banking: InfinitePayMetricsSlice;
+    pdv: InfinitePayMetricsSlice;
+  };
+  validRowsSample: InfinitePayPreviewRow[];
+  duplicateRows: InfinitePayPreviewRow[];
+  invalidRows: Array<{
+    rowNumber: number;
+    rawLine?: string;
+    rawValues?: Record<string, string>;
+    errors: string[];
+  }>;
+}
+
+export interface InfinitePayConsolidatedReport {
+  totalTransactions: number;
+  overall: InfinitePayMetricsSlice;
+  effectiveWithoutIgnored: InfinitePayMetricsSlice;
+  byOrigin: {
+    banking: InfinitePayMetricsSlice;
+    pdv: InfinitePayMetricsSlice;
+  };
+  byMethod: Record<InfinitePayCsvMethod, InfinitePayMetricsSlice>;
+  byPeriod: Array<InfinitePayMetricsSlice & { period: string }>;
+  statusCounts: Record<InfinitePayReconciliationStatus, number>;
+  feeComparison: {
+    comparedTransactionsCount: number;
+    estimatedFeeTotal: number;
+    actualFeeTotal: number;
+    feeDiffTotal: number;
+    estimatedNetTotal: number;
+    actualNetTotal: number;
+    netDiffTotal: number;
+  };
+  importsCount: number;
+}
+
+export interface InfinitePayCandidateSale {
+  id: string;
+  number: number;
+  customerName: string;
+  total: number;
+  paymentMethod: SalePaymentMethod;
+  installments: number;
+  paymentSplits?: SalePaymentSplit[];
+  paymentFeeSummary?: SalePaymentFeeSummary;
+  createdAt: string;
+  status: 'concluida' | 'cancelada';
+}
+
+export interface InfinitePayDreFeeOverlapWarning {
+  expenseId: string;
+  description: string;
+  amount: number;
+  date: string;
+}
+
+export interface InfinitePayDreSummary {
+  grossRevenueBeforeCancellations: number;
+  cancellationsAndReversals: number;
+  cancelledSalesCount: number;
+  cancelledSalesTotal: number;
+  cancelledWorkOrdersCount: number;
+  cancelledWorkOrdersTotal: number;
+  netRevenueAfterCancellations: number;
+  hasEffectiveInfinitePayData: boolean;
+  effectiveInfinitePayFees: number;
+  reconciledCount: number;
+  reconciledGrossTotal: number;
+  reconciledNetReceivedTotal: number;
+  netRevenueAfterInfinitePayFees: number;
+  cmvCost: number;
+  operatingExpenses: number;
+  grossProfitBeforeExpenses: number;
+  operatingResult: number;
+  pdvEstimatedFeesTotal: number;
+  pdvEstimatedSalesCount: number;
+  pdvWithoutFeeHistoryCount: number;
+  comparedCount: number;
+  comparedEstimatedFeesTotal: number;
+  comparedActualFeesTotal: number;
+  estimatedVsActualFeeDiff: number;
+  pendingCount: number;
+  pendingGrossTotal: number;
+  pendingFeeTotal: number;
+  pendingNetTotal: number;
+  divergentCount: number;
+  divergentGrossTotal: number;
+  divergentFeeTotal: number;
+  divergentNetTotal: number;
+  cancelledLinkedAlertCount: number;
+  suspectedFeeOverlapExpenses: InfinitePayDreFeeOverlapWarning[];
+  reconciledTransactionIds: string[];
+}
+
+export interface InfinitePayMethodComparisonRow {
+  method: InfinitePayCsvMethod;
+  label: string;
+  pdvSalesCount: number;
+  pdvGrossTotal: number;
+  pdvEstimatedFeeTotal: number;
+  csvCount: number;
+  csvGrossTotal: number;
+  csvFeeTotal: number;
+  csvNetTotal: number;
+  weightedEffectiveFeePercent: number;
+  reconciledCount: number;
+  pendingCount: number;
+  divergentCount: number;
+  feeDiffActualMinusEstimated: number | null;
+}
+
+export interface InfinitePayIntegratedPeriodRow {
+  period: string;
+  pdvSalesCount: number;
+  pdvGrossTotal: number;
+  csvCount: number;
+  csvGrossTotal: number;
+  csvFeeTotal: number;
+  csvNetTotal: number;
+  reconciledCount: number;
+  reconciledGrossTotal: number;
+  reconciledFeeTotal: number;
+  reconciledNetTotal: number;
+  pendingCount: number;
+  pendingGrossTotal: number;
+  divergentCount: number;
+}
+
+export interface InfinitePayIntegratedReportResponse {
+  generatedAt: string;
+  canViewDre: boolean;
+  filters: {
+    startDate: string | null;
+    endDate: string | null;
+    method: string;
+    origin: string;
+    status: string;
+  };
+  pdv: {
+    validSalesCount: number;
+    validGrossTotal: number;
+    cancelledSalesCount: number;
+    cancelledSalesTotal: number;
+    estimatedFeeSalesCount: number;
+    estimatedFeeTotal: number;
+    salesWithoutFeeHistoryCount: number;
+  };
+  imported: {
+    totalCount: number;
+    grossProcessed: number;
+    effectiveFees: number;
+    netInformed: number;
+    weightedEffectiveFeePercent: number;
+    byOrigin: {
+      banking: InfinitePayMetricsSlice;
+      pdv: InfinitePayMetricsSlice;
+    };
+  };
+  reconciliation: {
+    reconciled: InfinitePayMetricsSlice;
+    pending: InfinitePayMetricsSlice;
+    divergent: InfinitePayMetricsSlice;
+    ignoredCount: number;
+    feeComparison: {
+      comparedCount: number;
+      estimatedFeeTotal: number;
+      actualFeeTotal: number;
+      feeDiffTotal: number;
+      estimatedNetTotal: number;
+      actualNetTotal: number;
+      netDiffTotal: number;
+    };
+  };
+  byMethodComparison: InfinitePayMethodComparisonRow[];
+  byPeriodHistory: InfinitePayIntegratedPeriodRow[];
+  pendingTransactions: InfinitePayImportedTransaction[];
+  divergentTransactions: InfinitePayImportedTransaction[];
+  dre: InfinitePayDreSummary | null;
 }

@@ -36,9 +36,10 @@ import {
 import {
   formatPixSummary,
   resolveDefaultOsCopiesMode,
-  resolveDefaultSaleCopies,
+  resolveDefaultSaleCopiesMode,
   resolveInitialPrintFormat,
-  resolveThermalPaperWidth
+  resolveThermalPaperWidth,
+  SaleCopiesMode
 } from '../utils/storeDocumentHelpers';
 
 const WhatsAppIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
@@ -53,6 +54,7 @@ interface PrintModalProps {
   storeSettings?: StoreSettings;
   customers?: Customer[];
   initialOSCopiesMode?: 'inteira' | 'ambas' | 'cliente';
+  initialSaleCopiesMode?: SaleCopiesMode;
   onClose: () => void;
 }
 
@@ -62,6 +64,7 @@ export const PrintModal: React.FC<PrintModalProps> = ({
   storeSettings,
   customers,
   initialOSCopiesMode,
+  initialSaleCopiesMode,
   onClose
 }) => {
   const [printFormat, setPrintFormat] = useState<'a4' | 'termica'>(() =>
@@ -70,7 +73,9 @@ export const PrintModal: React.FC<PrintModalProps> = ({
   const [thermalPaperWidth, setThermalPaperWidth] = useState<'58mm' | '80mm'>(() =>
     resolveThermalPaperWidth(storeSettings)
   );
-  const [saleCopies, setSaleCopies] = useState<1 | 2>(() => resolveDefaultSaleCopies(storeSettings));
+  const [saleCopiesMode, setSaleCopiesMode] = useState<SaleCopiesMode>(() =>
+    resolveDefaultSaleCopiesMode(storeSettings, initialSaleCopiesMode)
+  );
   const [osCopiesMode, setOsCopiesMode] = useState<'inteira' | 'ambas' | 'cliente'>(() =>
     resolveDefaultOsCopiesMode(initialOSCopiesMode, storeSettings)
   );
@@ -98,7 +103,7 @@ export const PrintModal: React.FC<PrintModalProps> = ({
     updateHeight();
     const timer = setTimeout(updateHeight, 120);
     return () => clearTimeout(timer);
-  }, [osCopiesMode, printFormat, data, saleCopies, viewportWidth]);
+  }, [osCopiesMode, printFormat, data, saleCopiesMode, viewportWidth]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -135,7 +140,15 @@ export const PrintModal: React.FC<PrintModalProps> = ({
       const sale = data as Sale;
       const id = sale.id?.slice(-6) || 'Recibo';
       const client = sanitize(sale.customerName || 'Consumidor');
-      return `Recibo_Venda_${id}_${client}`;
+      const suffix =
+        printFormat === 'termica'
+          ? `_Termica_${thermalPaperWidth}`
+          : saleCopiesMode === 'inteira'
+          ? '_Folha_A4'
+          : saleCopiesMode === 'duas_vias'
+          ? '_2Vias'
+          : '_Meia_Folha';
+      return `Recibo_Venda_${id}_${client}${suffix}`;
     } else {
       const quote = data as Quote;
       const num = (quote as any).number || quote.id?.slice(-4) || 'Orcamento';
@@ -203,8 +216,15 @@ export const PrintModal: React.FC<PrintModalProps> = ({
       filename = `${os.number || '0'} - ${cleanClient}${suffix}.pdf`;
     } else if (type === 'sale') {
       const sale = data as Sale;
-      const thermalSuffix = printFormat === 'termica' ? `_Termica_${thermalPaperWidth}` : '';
-      filename = `Recibo ${sale.number || '0'} - ${cleanClient}${thermalSuffix}.pdf`;
+      const suffix =
+        printFormat === 'termica'
+          ? `_Termica_${thermalPaperWidth}`
+          : saleCopiesMode === 'inteira'
+          ? '_Folha_A4'
+          : saleCopiesMode === 'duas_vias'
+          ? '_2Vias'
+          : '';
+      filename = `Recibo ${sale.number || '0'} - ${cleanClient}${suffix}.pdf`;
     } else {
       const quote = data as Quote;
       filename = `Orcamento_${quote.number || quote.id?.slice(-4) || '0'}_${cleanClient}.pdf`;
@@ -273,7 +293,9 @@ export const PrintModal: React.FC<PrintModalProps> = ({
           ? customers.find((c) => c.id === sale.customerId)
           : undefined;
       const phone = sale.customerPhone || customerObj?.whatsapp || customerObj?.phone;
-      sendSaleReceiptViaWhatsApp(sale, phone, defaultStore, customerObj);
+      const effectiveLayout =
+        printFormat === 'a4' ? saleCopiesMode : resolveDefaultSaleCopiesMode(defaultStore);
+      sendSaleReceiptViaWhatsApp(sale, phone, defaultStore, customerObj, 'auto', null, true, effectiveLayout);
     } else if (type === 'quote') {
       const quote = data as Quote;
       const customerObj =
@@ -708,8 +730,8 @@ export const PrintModal: React.FC<PrintModalProps> = ({
     );
   };
 
-  // Renderiza Comprovante / Recibo de Venda Reduzido (Máximo Metade da Folha A4)
-  const renderSaleReceipt = (viaLabel: string, sale: Sale) => {
+  // Renderiza Comprovante / Recibo de Venda (Meia Folha ou Folha Inteira A4)
+  const renderSaleReceipt = (viaLabel: string, sale: Sale, variant: 'compact' | 'full_a4' = 'compact') => {
     const customerObj =
       customers && sale.customerId
         ? customers.find((c) => c.id === sale.customerId)
@@ -721,6 +743,7 @@ export const PrintModal: React.FC<PrintModalProps> = ({
         storeSettings={defaultStore}
         customer={customerObj}
         viaLabel={viaLabel}
+        variant={variant}
       />
     );
   };
@@ -756,7 +779,17 @@ export const PrintModal: React.FC<PrintModalProps> = ({
                       ? 'Via do Cliente'
                       : '2 Vias na Folha'
                   })` : ''}
-                  {type === 'sale' ? `Recibo #${(data as Sale).number} (Formato Reduzido)` : ''}
+                  {type === 'sale'
+                    ? `Recibo #${(data as Sale).number} (${
+                        printFormat === 'termica'
+                          ? `Térmica ${thermalPaperWidth}`
+                          : saleCopiesMode === 'inteira'
+                          ? 'Folha Inteira A4'
+                          : saleCopiesMode === 'duas_vias'
+                          ? '2 Vias na Folha'
+                          : '1 Via • Meia Folha'
+                      })`
+                    : ''}
                   {type === 'quote' ? `Orçamento #${(data as Quote).number}` : ''}
                 </p>
               </div>
@@ -764,24 +797,36 @@ export const PrintModal: React.FC<PrintModalProps> = ({
 
             {/* Ações e Controles em Desktop (ocultos em telas móveis) */}
             <div className="hidden sm:flex items-center gap-2 shrink-0">
-              {/* Opções de Venda: 1 Via (Meia Folha) ou 2 Vias na Folha */}
+              {/* Opções de Venda: Folha Inteira A4, 1 Via (Meia Folha) ou 2 Vias na Folha */}
               {type === 'sale' && printFormat === 'a4' && (
                 <div className="bg-slate-800 p-0.5 rounded-lg flex text-xs">
                   <button
                     type="button"
-                    onClick={() => setSaleCopies(1)}
+                    onClick={() => setSaleCopiesMode('inteira')}
                     className={`px-2.5 py-1 rounded-md font-medium transition ${
-                      saleCopies === 1 ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'
+                      saleCopiesMode === 'inteira' ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'
                     }`}
+                    title="Imprimir 1 via completa ocupando a folha A4 inteira"
+                  >
+                    Folha Inteira
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSaleCopiesMode('meia')}
+                    className={`px-2.5 py-1 rounded-md font-medium transition ${
+                      saleCopiesMode === 'meia' ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'
+                    }`}
+                    title="Imprimir 1 via compacta (meia folha A4)"
                   >
                     1 Via (Meia)
                   </button>
                   <button
                     type="button"
-                    onClick={() => setSaleCopies(2)}
+                    onClick={() => setSaleCopiesMode('duas_vias')}
                     className={`px-2.5 py-1 rounded-md font-medium transition ${
-                      saleCopies === 2 ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'
+                      saleCopiesMode === 'duas_vias' ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'
                     }`}
+                    title="Imprimir 2 vias compactas na mesma folha A4"
                   >
                     2 Vias
                   </button>
@@ -1002,21 +1047,30 @@ export const PrintModal: React.FC<PrintModalProps> = ({
 
               {/* Vias Venda em Mobile */}
               {type === 'sale' && printFormat === 'a4' && (
-                <div className="bg-slate-900 border border-slate-800 p-0.5 rounded-lg flex text-[11px] flex-1">
+                <div className="bg-slate-900 border border-slate-800 p-0.5 rounded-lg flex text-[10.5px] flex-1 min-w-[190px]">
                   <button
                     type="button"
-                    onClick={() => setSaleCopies(1)}
-                    className={`flex-1 py-1.5 rounded-md font-bold transition text-center ${
-                      saleCopies === 1 ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-400'
+                    onClick={() => setSaleCopiesMode('inteira')}
+                    className={`flex-1 py-1.5 px-1.5 rounded-md font-bold transition text-center whitespace-nowrap ${
+                      saleCopiesMode === 'inteira' ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-400'
+                    }`}
+                  >
+                    Folha Inteira
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSaleCopiesMode('meia')}
+                    className={`flex-1 py-1.5 px-1.5 rounded-md font-bold transition text-center whitespace-nowrap ${
+                      saleCopiesMode === 'meia' ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-400'
                     }`}
                   >
                     1 Via (Meia)
                   </button>
                   <button
                     type="button"
-                    onClick={() => setSaleCopies(2)}
-                    className={`flex-1 py-1.5 rounded-md font-bold transition text-center ${
-                      saleCopies === 2 ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-400'
+                    onClick={() => setSaleCopiesMode('duas_vias')}
+                    className={`flex-1 py-1.5 px-1.5 rounded-md font-bold transition text-center whitespace-nowrap ${
+                      saleCopiesMode === 'duas_vias' ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-400'
                     }`}
                   >
                     2 Vias
@@ -1207,16 +1261,28 @@ export const PrintModal: React.FC<PrintModalProps> = ({
               })()}
 
               {/* ========================================================================= */}
-              {/* RECIBO DE VENDA: FORMATO REDUZIDO NO MÁXIMO METADE DA FOLHA A4             */}
+              {/* RECIBO DE VENDA: FOLHA INTEIRA A4, 1 VIA (MEIA FOLHA) OU 2 VIAS NA FOLHA   */}
               {/* ========================================================================= */}
               {type === 'sale' && (() => {
                 const sale = data as Sale;
+                if (saleCopiesMode === 'inteira') {
+                  return (
+                    <div className="w-full" style={{ width: '100%' }}>
+                      {renderSaleReceipt('RECIBO DE VENDA', sale, 'full_a4')}
+                    </div>
+                  );
+                }
+
                 return (
                   <div className="space-y-2">
                     {/* 1ª VIA DO RECIBO (Ocupa no máximo a metade superior da folha A4) */}
-                    {renderSaleReceipt(saleCopies === 2 ? '1ª VIA - CLIENTE' : 'RECIBO DE VENDA', sale)}
+                    {renderSaleReceipt(
+                      saleCopiesMode === 'duas_vias' ? '1ª VIA - CLIENTE' : 'RECIBO DE VENDA',
+                      sale,
+                      'compact'
+                    )}
 
-                    {saleCopies === 2 ? (
+                    {saleCopiesMode === 'duas_vias' ? (
                       <>
                         {/* Linha de Destaque / Corte para a 2ª Via */}
                         <div className="py-1 my-0.5 border-t-2 border-dashed border-slate-400 text-center select-none flex items-center justify-center gap-2">
@@ -1227,7 +1293,7 @@ export const PrintModal: React.FC<PrintModalProps> = ({
                         </div>
 
                         {/* 2ª VIA DO RECIBO NA MESMA FOLHA */}
-                        {renderSaleReceipt('2ª VIA - LOJA / CONTROLE', sale)}
+                        {renderSaleReceipt('2ª VIA - LOJA / CONTROLE', sale, 'compact')}
                       </>
                     ) : (
                       /* Linha indicativa de corte / limite de meia folha A4 */

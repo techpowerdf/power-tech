@@ -14,9 +14,10 @@ import {
   CreditCard,
   Layers
 } from 'lucide-react';
-import { Expense, StoreSettings } from '../../types';
+import { Expense, InfinitePayImportedTransaction, Sale, StoreSettings } from '../../types';
 import { findExpenseCategoryDef, resolveCategoryHexColor } from '../../views/ExpensesView';
 import { getTodayIsoDateLocal } from '../../utils/receivableHelpers';
+import { buildClientInfinitePayIntegratedSnapshot } from '../../utils/infinitePayDreHelpers';
 
 function shiftYearMonthKey(yearMonthKey: string, deltaMonths: number): { key: string; year: number; month1Based: number } {
   const [y, m] = yearMonthKey.split('-').map(Number);
@@ -32,18 +33,29 @@ function shiftYearMonthKey(yearMonthKey: string, deltaMonths: number): { key: st
 
 interface FinancialDashboardViewProps {
   expenses: Expense[];
+  sales?: Sale[];
+  infinitePayTransactions?: InfinitePayImportedTransaction[];
   storeSettings?: StoreSettings;
   hideValues?: boolean;
-  onNavigateToTab?: (tab: 'despesas' | 'contas_pagar' | 'recorrentes' | 'relatorios') => void;
+  canViewReports?: boolean;
+  onNavigateToTab?: (tab: 'despesas' | 'contas_pagar' | 'recorrentes' | 'relatorios' | 'conciliacao_infinitepay') => void;
+  onOpenGeneralReport?: () => void;
 }
 
 export const FinancialDashboardView: React.FC<FinancialDashboardViewProps> = ({
   expenses = [],
+  sales = [],
+  infinitePayTransactions = [],
   storeSettings,
   hideValues = false,
-  onNavigateToTab
+  canViewReports = true,
+  onNavigateToTab,
+  onOpenGeneralReport
 }) => {
   const [selectedPeriodMonths, setSelectedPeriodMonths] = useState<6 | 12>(6);
+  const [ipPeriodScope, setIpPeriodScope] = useState<'mes' | 'todos'>('todos');
+  const [ipMethodFilter, setIpMethodFilter] = useState<string>('todas');
+  const [ipStatusFilter, setIpStatusFilter] = useState<string>('todos');
   const now = useMemo(() => new Date(), []);
   const todayStr = useMemo(() => getTodayIsoDateLocal(now), [now]);
   const currentMonthKey = useMemo(() => todayStr.substring(0, 7), [todayStr]);
@@ -254,6 +266,28 @@ export const FinancialDashboardView: React.FC<FinancialDashboardViewProps> = ({
     return { next30, next60, next90, over90, totalFuture };
   }, [expenses, todayStr]);
 
+  const ipIntegrated = useMemo(() => {
+    const monthStart = ipPeriodScope === 'mes' ? `${currentMonthKey}-01` : '';
+    const monthEnd = ipPeriodScope === 'mes' ? `${currentMonthKey}-31` : '';
+    return buildClientInfinitePayIntegratedSnapshot({
+      sales,
+      transactions: infinitePayTransactions,
+      startDate: monthStart,
+      endDate: monthEnd,
+      methodFilter: ipMethodFilter,
+      statusFilter: ipStatusFilter
+    });
+  }, [sales, infinitePayTransactions, ipPeriodScope, currentMonthKey, ipMethodFilter, ipStatusFilter]);
+
+  const fmtMoney = (val: number | null | undefined, forceSigned = false) => {
+    if (hideValues) return '••••••';
+    const num = Number(val || 0);
+    const formatted = Math.abs(num).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    if (num < 0) return `- R$ ${formatted}`;
+    if (forceSigned && num > 0) return `+ R$ ${formatted}`;
+    return `R$ ${formatted}`;
+  };
+
   return (
     <div className="space-y-6 animate-in fade-in duration-200">
       {/* 1. 6 Indicadores / Cards Executivos */}
@@ -345,6 +379,182 @@ export const FinancialDashboardView: React.FC<FinancialDashboardViewProps> = ({
           <span className="text-[10px] text-slate-400 mt-1 block">
             {kpis.percentChange <= 0 ? 'Economia / Redução' : 'Aumento em relação a ant.'}
           </span>
+        </div>
+      </div>
+
+      {/* 1B. Painel Integrado InfinitePay (Bruto x Taxas x Líquido Recebido) */}
+      <div className="bg-slate-900 rounded-2xl border border-slate-800 p-5 space-y-4 shadow-xl" data-testid="financial-dashboard-infinitepay-panel">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
+          <div>
+            <h4 className="text-sm font-bold text-white flex items-center gap-2">
+              <CreditCard className="w-4 h-4 text-emerald-400" />
+              Painel Integrado InfinitePay — Bruto, Taxas &amp; Líquido Recebido
+            </h4>
+            <p className="text-xs text-slate-400">
+              Separação entre Vendas (PDV), extratos CSV importados, recebimentos conciliados confirmados e movimentações pendentes/divergentes.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <select
+              value={ipPeriodScope}
+              onChange={(e) => setIpPeriodScope(e.target.value as any)}
+              className="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-white font-semibold"
+              aria-label="Período Painel InfinitePay"
+            >
+              <option value="todos">Todo o Histórico</option>
+              <option value="mes">Mês Atual ({currentMonthKey})</option>
+            </select>
+            <select
+              value={ipMethodFilter}
+              onChange={(e) => setIpMethodFilter(e.target.value)}
+              className="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-white font-semibold"
+              aria-label="Modalidade Painel InfinitePay"
+            >
+              <option value="todas">Todas Modalidades</option>
+              <option value="credit">Crédito</option>
+              <option value="debit">Débito</option>
+              <option value="pix">PIX</option>
+              <option value="money">Dinheiro</option>
+            </select>
+            <select
+              value={ipStatusFilter}
+              onChange={(e) => setIpStatusFilter(e.target.value)}
+              className="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-white font-semibold"
+              aria-label="Situação Painel InfinitePay"
+            >
+              <option value="todos">Todas Situações</option>
+              <option value="conciliado_auto">Conciliado (Auto)</option>
+              <option value="conciliado_manual">Conciliado (Manual)</option>
+              <option value="pendente">Pendente</option>
+              <option value="divergente">Divergente</option>
+            </select>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800">
+            <span className="text-[10px] font-bold uppercase text-blue-300 block">Vendas PDV (Bruto Original)</span>
+            <strong className="text-base font-black text-white mt-1 block">{fmtMoney(ipIntegrated.pdv.validGrossTotal)}</strong>
+            <span className="text-[10px] text-slate-400">
+              {ipIntegrated.pdv.validSalesCount} venda(s) • Est. taxas PDV: {fmtMoney(ipIntegrated.pdv.estimatedFeeTotal)}
+            </span>
+          </div>
+          <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800">
+            <span className="text-[10px] font-bold uppercase text-slate-300 block">Bruto Processado (CSV)</span>
+            <strong className="text-base font-black text-white mt-1 block">{fmtMoney(ipIntegrated.imported.grossProcessed)}</strong>
+            <span className="text-[10px] text-slate-400">
+              {ipIntegrated.imported.totalCount} mov. (Banking: {ipIntegrated.imported.byOrigin.banking.count} | PDV: {ipIntegrated.imported.byOrigin.pdv.count})
+            </span>
+          </div>
+          <div className="p-3.5 rounded-xl bg-slate-950/70 border border-amber-500/25">
+            <span className="text-[10px] font-bold uppercase text-amber-300 block">Taxas Efetivas (CSV)</span>
+            <strong className="text-base font-black text-amber-300 mt-1 block">{fmtMoney(ipIntegrated.imported.effectiveFees)}</strong>
+            <span className="text-[10px] text-slate-400">
+              Taxa média: {ipIntegrated.imported.weightedEffectiveFeePercent.toFixed(2)}% • Dif. est×real: {fmtMoney(ipIntegrated.reconciliation.feeComparison.feeDiffTotal, true)}
+            </span>
+          </div>
+          <div className="p-3.5 rounded-xl bg-slate-950/70 border border-emerald-500/25">
+            <span className="text-[10px] font-bold uppercase text-emerald-300 block">Líquido Recebido (Conciliado)</span>
+            <strong className="text-base font-black text-emerald-400 mt-1 block">{fmtMoney(ipIntegrated.reconciliation.reconciled.netTotal)}</strong>
+            <span className="text-[10px] text-slate-400">
+              {ipIntegrated.reconciliation.reconciled.count} conciliada(s) confirmada(s)
+            </span>
+          </div>
+          <div className="p-3.5 rounded-xl bg-slate-950/70 border border-rose-500/25">
+            <span className="text-[10px] font-bold uppercase text-rose-300 block">Pendentes &amp; Divergentes</span>
+            <strong className="text-base font-black text-amber-300 mt-1 block">{fmtMoney(ipIntegrated.reconciliation.pending.grossTotal)}</strong>
+            <span className="text-[10px] text-slate-400">
+              {ipIntegrated.reconciliation.pending.count} pend. (não confirm.) • {ipIntegrated.reconciliation.divergent.count} div.
+            </span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+          <div className="rounded-xl border border-slate-800 bg-slate-950/50 overflow-hidden">
+            <div className="px-3 py-2 border-b border-slate-800 font-bold text-slate-300 text-[11px]">
+              Comparativo por Modalidade (PDV × CSV)
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-[11px] text-left">
+                <thead className="bg-slate-950 text-slate-400">
+                  <tr>
+                    <th className="py-1.5 px-2.5">Modalidade</th>
+                    <th className="py-1.5 px-2.5 text-right">PDV Bruto</th>
+                    <th className="py-1.5 px-2.5 text-right">CSV Bruto</th>
+                    <th className="py-1.5 px-2.5 text-right">Taxa Real</th>
+                    <th className="py-1.5 px-2.5 text-right">CSV Líquido</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/70">
+                  {ipIntegrated.byMethodComparison.map((row) => (
+                    <tr key={row.method}>
+                      <td className="py-1.5 px-2.5 font-semibold text-white whitespace-nowrap">{row.label}</td>
+                      <td className="py-1.5 px-2.5 text-right text-slate-300 whitespace-nowrap">{fmtMoney(row.pdvGrossTotal)}</td>
+                      <td className="py-1.5 px-2.5 text-right text-slate-200 whitespace-nowrap">{fmtMoney(row.csvGrossTotal)}</td>
+                      <td className="py-1.5 px-2.5 text-right text-amber-300 whitespace-nowrap">{fmtMoney(row.csvFeeTotal)}</td>
+                      <td className="py-1.5 px-2.5 text-right text-emerald-400 font-bold whitespace-nowrap">{fmtMoney(row.csvNetTotal)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-800 bg-slate-950/50 overflow-hidden flex flex-col justify-between">
+            <div>
+              <div className="px-3 py-2 border-b border-slate-800 font-bold text-slate-300 text-[11px]">
+                Histórico Mensal (Conciliados × Pendentes)
+              </div>
+              <div className="overflow-x-auto max-h-40 overflow-y-auto">
+                <table className="w-full text-[11px] text-left">
+                  <thead className="bg-slate-950 text-slate-400">
+                    <tr>
+                      <th className="py-1.5 px-2.5">Período</th>
+                      <th className="py-1.5 px-2.5 text-right">Conciliado Líq.</th>
+                      <th className="py-1.5 px-2.5 text-right">Taxas CSV</th>
+                      <th className="py-1.5 px-2.5 text-right">Pendentes</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/70">
+                    {ipIntegrated.byPeriodHistory.length === 0 ? (
+                      <tr>
+                        <td colSpan={4} className="py-3 text-center text-slate-500">Sem movimentações registradas no filtro atual.</td>
+                      </tr>
+                    ) : (
+                      ipIntegrated.byPeriodHistory.slice(0, 6).map((p) => (
+                        <tr key={p.period}>
+                          <td className="py-1.5 px-2.5 font-mono text-white whitespace-nowrap">{p.period}</td>
+                          <td className="py-1.5 px-2.5 text-right text-emerald-400 font-bold whitespace-nowrap">{fmtMoney(p.reconciledNetTotal)} ({p.reconciledCount})</td>
+                          <td className="py-1.5 px-2.5 text-right text-amber-300 whitespace-nowrap">{fmtMoney(p.csvFeeTotal)}</td>
+                          <td className="py-1.5 px-2.5 text-right text-slate-300 whitespace-nowrap">{fmtMoney(p.pendingGrossTotal)} ({p.pendingCount})</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+            <div className="px-3 py-2 border-t border-slate-800 flex flex-wrap items-center justify-end gap-3 text-[11px]">
+              {onNavigateToTab && (
+                <button
+                  type="button"
+                  onClick={() => onNavigateToTab('conciliacao_infinitepay')}
+                  className="text-emerald-400 hover:text-emerald-300 font-bold flex items-center gap-1"
+                >
+                  Abrir Conciliação InfinitePay <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              )}
+              {canViewReports && onOpenGeneralReport && (
+                <button
+                  type="button"
+                  onClick={onOpenGeneralReport}
+                  className="text-blue-400 hover:text-blue-300 font-bold flex items-center gap-1"
+                >
+                  Abrir DRE Geral <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
         </div>
       </div>
 

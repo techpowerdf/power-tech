@@ -391,7 +391,9 @@ const INITIAL_DATA = {
   stockOperations: [],
   crmOpportunities: [],
   companyContracts: [],
-  receivables: []
+  receivables: [],
+  infinitePayImports: [],
+  infinitePayTransactions: []
 };
 
 // Ensure directory exists
@@ -496,6 +498,8 @@ function loadLocalDatabase() {
     if (!Array.isArray(data.crmOpportunities)) data.crmOpportunities = [];
     if (!Array.isArray(data.companyContracts)) data.companyContracts = [];
     if (!Array.isArray(data.receivables)) data.receivables = [];
+    if (!Array.isArray(data.infinitePayImports)) data.infinitePayImports = [];
+    if (!Array.isArray(data.infinitePayTransactions)) data.infinitePayTransactions = [];
     if (!Array.isArray(data.stockMovements)) data.stockMovements = [];
     if (!Array.isArray(data.stockOperations)) data.stockOperations = [];
     if (!Array.isArray(data.deletedSalesHistory)) data.deletedSalesHistory = [];
@@ -537,6 +541,12 @@ async function ensureDatabaseLoaded() {
         }
         if (!Array.isArray(inMemoryDb.receivables)) {
           inMemoryDb.receivables = [];
+        }
+        if (!Array.isArray(inMemoryDb.infinitePayImports)) {
+          inMemoryDb.infinitePayImports = [];
+        }
+        if (!Array.isArray(inMemoryDb.infinitePayTransactions)) {
+          inMemoryDb.infinitePayTransactions = [];
         }
         if (!Array.isArray(inMemoryDb.stockMovements)) {
           inMemoryDb.stockMovements = [];

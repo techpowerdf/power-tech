@@ -39,8 +39,26 @@ export function resolveThermalPaperWidth(storeSettings?: Partial<StoreSettings>)
   return storeSettings?.printerType === 'termica_58mm' ? '58mm' : '80mm';
 }
 
+export type SaleCopiesMode = 'inteira' | 'meia' | 'duas_vias';
+
 export function resolveDefaultSaleCopies(storeSettings?: Partial<StoreSettings>): 1 | 2 {
   return storeSettings?.defaultSaleCopies === 2 ? 2 : 1;
+}
+
+export function resolveDefaultSaleCopiesMode(
+  storeSettings?: Partial<StoreSettings>,
+  initialMode?: SaleCopiesMode
+): SaleCopiesMode {
+  if (initialMode === 'inteira' || initialMode === 'meia' || initialMode === 'duas_vias') {
+    return initialMode;
+  }
+  if (storeSettings?.defaultSaleCopies === 2) {
+    return 'duas_vias';
+  }
+  if (storeSettings?.defaultSaleA4Layout === 'folha_inteira') {
+    return 'inteira';
+  }
+  return 'meia';
 }
 
 export function resolveDefaultOsCopiesMode(

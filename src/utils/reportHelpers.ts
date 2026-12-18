@@ -20,6 +20,13 @@ export type ReportPeriod = 'diario' | 'semanal' | 'mensal' | 'anual';
 export const UNASSIGNED_SELLER_KEY = '__SEM_VENDEDOR__';
 
 export { BUSINESS_TIMEZONE };
+export {
+  mapSalePaymentToCsvMethod,
+  extractSaleEstimatedFeeCents,
+  computeDreInfinitePayIntegration,
+  buildClientInfinitePayIntegratedSnapshot,
+  buildInfinitePayExecutiveCsvContent
+} from './infinitePayDreHelpers';
 
 /** Formata objeto Date para YYYY-MM-DD no fuso horário de Brasília (America/Sao_Paulo). */
 export function getLocalDateStr(d: Date): string {

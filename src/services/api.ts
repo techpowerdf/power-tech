@@ -45,7 +45,14 @@ import {
   ReverseReceivablePaymentPayload,
   CancelReceivablePayload,
   DashboardMetrics,
-  DreContractReceivablesResponse
+  DreContractReceivablesResponse,
+  InfinitePayImportedTransaction,
+  InfinitePayImportBatch,
+  InfinitePayPreviewResponse,
+  InfinitePayConsolidatedReport,
+  InfinitePayCandidateSale,
+  InfinitePayReconciliationStatus,
+  InfinitePayIntegratedReportResponse
 } from '../types';
 
 const envApiUrl = (import.meta as any).env?.VITE_API_URL;
@@ -974,5 +981,122 @@ export const api = {
     return fetchJson<DreContractReceivablesResponse>(
       qs ? `/reports/contract-receivables?${qs}` : '/reports/contract-receivables'
     );
-  }
+  },
+
+  // Conciliação InfinitePay (Etapa 3)
+  getInfinitePayTransactions: (filters?: {
+    startDate?: string;
+    endDate?: string;
+    method?: string;
+    origin?: string;
+    status?: string;
+    installments?: string;
+    importId?: string;
+    search?: string;
+  }) => {
+    const params = new URLSearchParams();
+    if (filters?.startDate) params.set('startDate', filters.startDate);
+    if (filters?.endDate) params.set('endDate', filters.endDate);
+    if (filters?.method && filters.method !== 'todas') params.set('method', filters.method);
+    if (filters?.origin && filters.origin !== 'todas') params.set('origin', filters.origin);
+    if (filters?.status && filters.status !== 'todos') params.set('status', filters.status);
+    if (filters?.installments && filters.installments !== 'todas') params.set('installments', filters.installments);
+    if (filters?.importId) params.set('importId', filters.importId);
+    if (filters?.search) params.set('search', filters.search);
+    const qs = params.toString();
+    return fetchJson<InfinitePayImportedTransaction[]>(
+      qs ? `/financial/infinitepay/transactions?${qs}` : '/financial/infinitepay/transactions'
+    );
+  },
+  getInfinitePayImports: () => fetchJson<InfinitePayImportBatch[]>('/financial/infinitepay/imports'),
+  getInfinitePaySummary: (filters?: {
+    startDate?: string;
+    endDate?: string;
+    method?: string;
+    origin?: string;
+    status?: string;
+    installments?: string;
+    importId?: string;
+    search?: string;
+  }) => {
+    const params = new URLSearchParams();
+    if (filters?.startDate) params.set('startDate', filters.startDate);
+    if (filters?.endDate) params.set('endDate', filters.endDate);
+    if (filters?.method && filters.method !== 'todas') params.set('method', filters.method);
+    if (filters?.origin && filters.origin !== 'todas') params.set('origin', filters.origin);
+    if (filters?.status && filters.status !== 'todos') params.set('status', filters.status);
+    if (filters?.installments && filters.installments !== 'todas') params.set('installments', filters.installments);
+    if (filters?.importId) params.set('importId', filters.importId);
+    if (filters?.search) params.set('search', filters.search);
+    const qs = params.toString();
+    return fetchJson<InfinitePayConsolidatedReport>(
+      qs ? `/financial/infinitepay/summary?${qs}` : '/financial/infinitepay/summary'
+    );
+  },
+  getInfinitePayIntegrated: (filters?: {
+    startDate?: string;
+    endDate?: string;
+    method?: string;
+    origin?: string;
+    status?: string;
+  }) => {
+    const params = new URLSearchParams();
+    if (filters?.startDate) params.set('startDate', filters.startDate);
+    if (filters?.endDate) params.set('endDate', filters.endDate);
+    if (filters?.method && filters.method !== 'todas') params.set('method', filters.method);
+    if (filters?.origin && filters.origin !== 'todas') params.set('origin', filters.origin);
+    if (filters?.status && filters.status !== 'todos') params.set('status', filters.status);
+    const qs = params.toString();
+    return fetchJson<InfinitePayIntegratedReportResponse>(
+      qs ? `/financial/infinitepay/integrated?${qs}` : '/financial/infinitepay/integrated'
+    );
+  },
+  getInfinitePayCandidateSales: () => fetchJson<InfinitePayCandidateSale[]>('/financial/infinitepay/candidate-sales'),
+  previewInfinitePayCsv: (payload: { fileName: string; csvText: string }) =>
+    fetchJson<InfinitePayPreviewResponse>('/financial/infinitepay/preview', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  importInfinitePayCsv: (payload: { fileName: string; csvText: string; clientRequestId?: string }) =>
+    fetchJson<{
+      batch: InfinitePayImportBatch;
+      importedTransactions: InfinitePayImportedTransaction[];
+      duplicateRows: any[];
+      invalidRows: any[];
+      idempotentReplay?: boolean;
+    }>('/financial/infinitepay/import', {
+      method: 'POST',
+      headers: payload.clientRequestId ? { 'x-idempotency-key': payload.clientRequestId } : undefined,
+      body: JSON.stringify(payload)
+    }),
+  reconcileInfinitePayTransaction: (
+    txId: string,
+    payload: { saleId: string; splitIndex?: number | null; markDivergent?: boolean; notes?: string }
+  ) =>
+    fetchJson<InfinitePayImportedTransaction>(
+      `/financial/infinitepay/transactions/${encodeURIComponent(txId)}/reconcile`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      }
+    ),
+  unreconcileInfinitePayTransaction: (txId: string, notes?: string) =>
+    fetchJson<InfinitePayImportedTransaction>(
+      `/financial/infinitepay/transactions/${encodeURIComponent(txId)}/unreconcile`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ notes })
+      }
+    ),
+  updateInfinitePayTransactionStatus: (
+    txId: string,
+    payload: { status: InfinitePayReconciliationStatus; notes?: string }
+  ) =>
+    fetchJson<InfinitePayImportedTransaction>(
+      `/financial/infinitepay/transactions/${encodeURIComponent(txId)}/status`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      }
+    )
 };

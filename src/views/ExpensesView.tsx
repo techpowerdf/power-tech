@@ -41,7 +41,9 @@ import {
   ExpenseCategoryDef,
   Seller,
   StoreSettings,
-  RecurringExpenseRule
+  RecurringExpenseRule,
+  Sale,
+  InfinitePayImportedTransaction
 } from '../types';
 import {
   ReportPeriod,
@@ -62,6 +64,7 @@ import { RecurringExpensesView } from '../components/financial/RecurringExpenses
 import { FinancialReportsView } from '../components/financial/FinancialReportsView';
 import { ExpenseModal } from '../components/financial/ExpenseModal';
 import { PaymentModal } from '../components/financial/PaymentModal';
+import { InfinitePayReconciliationView } from '../components/financial/InfinitePayReconciliationView';
 
 export const DEFAULT_EXPENSE_CATEGORIES: ExpenseCategoryDef[] = [
   {
@@ -227,6 +230,8 @@ export const PAYMENT_METHODS = [
 interface ExpensesViewProps {
   expenses: Expense[];
   sellers: Seller[];
+  sales?: Sale[];
+  infinitePayTransactions?: InfinitePayImportedTransaction[];
   storeSettings?: StoreSettings;
   currentUser?: AuthUser | null;
   onSaveExpense: (expense: Partial<Expense>) => Promise<void>;
@@ -247,6 +252,8 @@ interface ExpensesViewProps {
 export const ExpensesView: React.FC<ExpensesViewProps> = ({
   expenses = [],
   sellers = [],
+  sales = [],
+  infinitePayTransactions = [],
   storeSettings,
   currentUser,
   onSaveExpense,
@@ -404,9 +411,18 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
       {currentTab === 'visao_geral' && (
         <FinancialDashboardView
           expenses={expenses}
+          sales={sales}
+          infinitePayTransactions={infinitePayTransactions}
           storeSettings={storeSettings}
           hideValues={hideRevenue}
+          canViewReports={
+            !currentUser ||
+            currentUser.role === 'admin' ||
+            !currentUser.permissions ||
+            currentUser.permissions.reports !== false
+          }
           onNavigateToTab={setCurrentTab}
+          onOpenGeneralReport={onOpenGeneralReport}
         />
       )}
 
@@ -760,8 +776,18 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
       {currentTab === 'relatorios' && (
         <FinancialReportsView
           expenses={expenses}
+          sales={sales}
+          infinitePayTransactions={infinitePayTransactions}
           storeSettings={storeSettings}
           hideValues={hideRevenue}
+        />
+      )}
+
+      {currentTab === 'conciliacao_infinitepay' && (
+        <InfinitePayReconciliationView
+          currentUser={currentUser}
+          hideValues={hideRevenue}
+          onTransactionsChanged={onReloadData}
         />
       )}
 

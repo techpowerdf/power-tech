@@ -88,6 +88,17 @@ const {
   updateUserPreferencesTransactional
 } = require('./settingsService');
 const {
+  InfinitePayReconciliationError,
+  previewInfinitePayCsv,
+  importInfinitePayCsvTransactional,
+  reconcileInfinitePayTransactionTransactional,
+  unreconcileInfinitePayTransactionTransactional,
+  updateInfinitePayTransactionStatusTransactional,
+  buildInfinitePaySummary,
+  buildIntegratedInfinitePayReport,
+  getSanitizedCandidateSales
+} = require('./infinitePayReconciliationService');
+const {
   saveReceiptFile,
   getReceiptFile,
   deleteReceiptFile,
@@ -1089,6 +1100,26 @@ app.get('/api/public/sales/receipt/:token', (req, res) => {
   res.status(404).json({ error: 'Acompanhamento web desativado. Solicite a via em PDF diretamente pelo WhatsApp da loja.' });
 });
 
+function resolvePublicSaleReceiptLayout(rawLayout, storeSettings = {}) {
+  const normalized = String(rawLayout || '').trim().toLowerCase();
+  if (normalized === 'inteira' || normalized === 'folha_inteira' || normalized === 'full_a4') {
+    return 'inteira';
+  }
+  if (normalized === 'duas_vias' || normalized === 'ambas' || normalized === '2') {
+    return 'duas_vias';
+  }
+  if (normalized === 'meia' || normalized === 'meia_folha' || normalized === '1') {
+    return 'meia';
+  }
+  if (Number(storeSettings?.defaultSaleCopies) === 2) {
+    return 'duas_vias';
+  }
+  if (storeSettings?.defaultSaleA4Layout === 'folha_inteira') {
+    return 'inteira';
+  }
+  return 'meia';
+}
+
 app.get('/api/public/sales/receipt/:token/imprimir', (req, res) => {
   const db = getDatabase();
   const token = String(req.params.token).trim();
@@ -1103,6 +1134,8 @@ app.get('/api/public/sales/receipt/:token/imprimir', (req, res) => {
   }
 
   const store = db.storeSettings || {};
+  const layoutMode = resolvePublicSaleReceiptLayout(req.query.layout, store);
+  const isFullA4 = layoutMode === 'inteira';
   const customerCpf = sale.customerCpfMasked || maskCpf(sale.customerCpf) || 'NÃO INFORMADO';
   const saleWarrantyDays = sale.warrantyDays !== undefined && sale.warrantyDays !== null
     ? Math.max(0, Number(sale.warrantyDays))
@@ -1110,18 +1143,107 @@ app.get('/api/public/sales/receipt/:token/imprimir', (req, res) => {
 
   const itemsHtml = (sale.items || []).map(it => {
     const itWarr = it.warrantyDays !== undefined && it.warrantyDays !== null
-      ? `<div style="font-size: 8.5px; color: #475569; margin-top: 2px;">Garantia: ${Number(it.warrantyDays) === 0 ? 'Sem garantia' : `${Number(it.warrantyDays)} dias`}</div>`
+      ? `<div style="font-size: ${isFullA4 ? '9.5px' : '8.5px'}; color: #475569; margin-top: 2px;">Garantia: ${Number(it.warrantyDays) === 0 ? 'Sem garantia' : `${Number(it.warrantyDays)} dias`}</div>`
       : '';
+    const cellPad = isFullA4 ? '8px 10px' : '4px 6px';
     return `
     <tr>
-      <td style="padding: 4px 6px; border: 1px solid #cbd5e1; font-family: monospace; white-space: nowrap;">${it.code || it.id || '-'}</td>
-      <td style="padding: 4px 6px; border: 1px solid #cbd5e1; font-weight: 500; word-break: break-word; white-space: normal; line-height: 1.35;">${it.productName || it.description || 'Produto'}${itWarr}</td>
-      <td style="padding: 4px 6px; border: 1px solid #cbd5e1; text-align: center; white-space: nowrap;">${it.quantity}</td>
-      <td style="padding: 4px 6px; border: 1px solid #cbd5e1; text-align: right; white-space: nowrap;">R$ ${Number(it.unitPrice).toFixed(2)}</td>
-      <td style="padding: 4px 6px; border: 1px solid #cbd5e1; text-align: right; font-weight: bold; white-space: nowrap;">R$ ${Number(it.total).toFixed(2)}</td>
+      <td style="padding: ${cellPad}; border: 1px solid #cbd5e1; font-family: monospace; white-space: nowrap;">${it.code || it.id || '-'}</td>
+      <td style="padding: ${cellPad}; border: 1px solid #cbd5e1; font-weight: 500; word-break: break-word; white-space: normal; line-height: 1.35;">${it.productName || it.description || 'Produto'}${itWarr}</td>
+      <td style="padding: ${cellPad}; border: 1px solid #cbd5e1; text-align: center; white-space: nowrap;">${it.quantity}</td>
+      <td style="padding: ${cellPad}; border: 1px solid #cbd5e1; text-align: right; white-space: nowrap;">R$ ${Number(it.unitPrice).toFixed(2)}</td>
+      <td style="padding: ${cellPad}; border: 1px solid #cbd5e1; text-align: right; font-weight: bold; white-space: nowrap;">R$ ${Number(it.total).toFixed(2)}</td>
     </tr>
   `;
   }).join('');
+
+  const storeAddress = [
+    store.street,
+    store.number,
+    store.neighborhood,
+    store.city ? `${store.city}/${store.state || ''}` : ''
+  ].filter(Boolean).join(' - ');
+
+  const renderPublicReceiptBox = (viaLabel) => {
+    const boxClass = isFullA4 ? 'receipt-box receipt-box--full' : 'receipt-box';
+    const padTotal = isFullA4 ? '8px 10px' : '5px 6px';
+    return `
+  <div class="${boxClass}" data-sale-layout="${layoutMode}">
+    <div>
+      <div class="header">
+        <div>
+          <h1 class="title">${store.storeName || store.tradeName || 'Power Tech - Assistência Técnica & Vendas'}</h1>
+          <div style="font-size: ${isFullA4 ? '11px' : '9.5px'}; font-weight: 600; color: #334155;">CNPJ: ${store.cnpj || ''} ${store.ie ? '| IE: ' + store.ie : ''}</div>
+          ${storeAddress ? `<div style="font-size: ${isFullA4 ? '10.5px' : '9px'}; color: #475569;">${storeAddress}</div>` : ''}
+          <div style="font-size: ${isFullA4 ? '10.5px' : '9px'}; color: #475569;">Tel: ${store.phone || ''} ${store.pixKey ? '| PIX: ' + store.pixKey : ''}</div>
+        </div>
+        <div style="text-align: right;">
+          <span class="badge">${viaLabel}</span>
+          <div style="font-size: ${isFullA4 ? '19px' : '16px'}; font-weight: 900; margin-top: 2px;">RECIBO #${sale.number}</div>
+          <div style="font-size: ${isFullA4 ? '10.5px' : '9px'}; color: #64748b;">${new Date(sale.createdAt).toLocaleString('pt-BR')}</div>
+        </div>
+      </div>
+
+      <div class="grid">
+        <div>
+          <div><strong>CLIENTE:</strong> ${sale.customerName || 'CONSUMIDOR FINAL'}</div>
+          <div><strong>CPF/CNPJ:</strong> ${customerCpf}</div>
+          <div><strong>EMISSÃO:</strong> ${new Date(sale.createdAt).toLocaleString('pt-BR')}</div>
+        </div>
+        <div style="text-align: right;">
+          <div><strong>FORMA DE PAGAMENTO:</strong> <span style="color: #065f46; font-weight: bold; text-transform: uppercase;">${sale.paymentMethod}</span></div>
+          <div style="font-size: ${isFullA4 ? '10.5px' : '9px'}; color: #64748b;">${sale.installments && sale.installments > 1 ? 'PARCELADO EM ' + sale.installments + 'X NO CARTÃO' : 'PAGAMENTO À VISTA'}${sale.changeAmount ? ' (TROCO: R$ ' + Number(sale.changeAmount).toFixed(2) + ')' : ''}</div>
+        </div>
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th style="width: ${isFullA4 ? '65px' : '50px'};">Cód</th>
+            <th>Produto / Peça / Serviço</th>
+            <th style="width: ${isFullA4 ? '45px' : '35px'}; text-align: center;">Qtd</th>
+            <th style="width: ${isFullA4 ? '90px' : '80px'}; text-align: right;">Vl. Unit.</th>
+            <th style="width: ${isFullA4 ? '95px' : '80px'}; text-align: right;">Total</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${itemsHtml}
+        </tbody>
+        <tfoot>
+          <tr class="footer-total">
+            <td colspan="3" style="padding: ${padTotal}; border: 1px solid #cbd5e1;">SUBTOTAL: R$ ${Number(sale.subtotal || sale.total).toFixed(2)}${sale.discount ? ' | DESCONTO: -R$ ' + Number(sale.discount).toFixed(2) : ''}</td>
+            <td style="padding: ${padTotal}; border: 1px solid #cbd5e1; text-align: right;">TOTAL PAGO:</td>
+            <td style="padding: ${padTotal}; border: 1px solid #cbd5e1; text-align: right; font-size: ${isFullA4 ? '14px' : '12px'}; font-weight: 900;">R$ ${Number(sale.total).toFixed(2)}</td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+
+    <div>
+      ${sale.notes ? `<div style="background: #fef3c7; border: 1px solid #fde68a; border-radius: 4px; padding: ${isFullA4 ? '8px 10px' : '4px 6px'}; font-size: ${isFullA4 ? '10.5px' : '9px'}; margin-bottom: ${isFullA4 ? '10px' : '6px'};"><strong>OBSERVAÇÕES:</strong> ${sale.notes}</div>` : ''}
+
+      <div class="warranty">
+        <strong>TERMO DE GARANTIA:</strong> ${formatBackendWarrantyTerms(saleWarrantyDays, store.warrantyTerms, 'sale')}
+      </div>
+      ${isFullA4 ? `
+      <div class="signatures">
+        <div class="sig-col">
+          <div class="sig-line"><strong>${store.storeName || store.tradeName || 'Estabelecimento'}</strong><br><span>Estabelecimento / Vendedor</span></div>
+        </div>
+        <div class="sig-col">
+          <div class="sig-line"><strong>${sale.customerName || 'CONSUMIDOR FINAL'}</strong><br><span>Assinatura do Cliente</span></div>
+        </div>
+      </div>` : ''}
+      ${store.documentFooterNote ? `<div style="text-align: center; font-size: ${isFullA4 ? '10px' : '8.5px'}; color: #64748b; margin-top: ${isFullA4 ? '12px' : '6px'};">${store.documentFooterNote}</div>` : ''}
+    </div>
+  </div>`;
+  };
+
+  const renderedReceiptsHtml = layoutMode === 'duas_vias'
+    ? `${renderPublicReceiptBox('1ª VIA - CLIENTE')}
+       <div class="cut-divider"><span>✂ CORTAR AQUI &bull; 2ª VIA DA LOJA</span></div>
+       ${renderPublicReceiptBox('2ª VIA - LOJA / CONTROLE')}`
+    : renderPublicReceiptBox('RECIBO DE VENDA');
 
   const html = `<!DOCTYPE html>
 <html lang="pt-BR">
@@ -1131,84 +1253,42 @@ app.get('/api/public/sales/receipt/:token/imprimir', (req, res) => {
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <style>
     @page { size: A4 portrait; margin: 6mm 8mm; }
-    body { font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; margin: 0; padding: 12px; background: #fff; color: #0f172a; font-size: 11px; }
-    .receipt-box { max-width: 200mm; margin: 0 auto; border: 1px solid #e2e8f0; padding: 16px; border-radius: 8px; box-sizing: border-box; }
-    .header { display: flex; justify-content: space-between; border-bottom: 1px solid #cbd5e1; padding-bottom: 8px; margin-bottom: 10px; }
-    .title { font-size: 14px; font-weight: 900; color: #1e3a8a; text-transform: uppercase; margin: 0 0 2px 0; }
-    .badge { display: inline-block; background: #047857; color: #fff; font-size: 10px; font-weight: bold; padding: 2px 8px; border-radius: 4px; text-transform: uppercase; }
-    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px; margin-bottom: 10px; font-size: 10px; }
-    table { width: 100%; border-collapse: collapse; margin-bottom: 10px; font-size: 10px; }
-    th { background: #f1f5f9; padding: 5px 6px; border: 1px solid #cbd5e1; text-align: left; }
+    body { font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; margin: 0; padding: 12px; background: #fff; color: #0f172a; font-size: ${isFullA4 ? '12px' : '11px'}; }
+    .receipt-box { max-width: 200mm; margin: 0 auto; border: 1px solid #e2e8f0; padding: ${isFullA4 ? '22px' : '14px'}; border-radius: 8px; box-sizing: border-box; }
+    .receipt-box--full { min-height: 274mm; display: flex; flex-direction: column; justify-content: space-between; }
+    .header { display: flex; justify-content: space-between; border-bottom: 1px solid #cbd5e1; padding-bottom: ${isFullA4 ? '12px' : '8px'}; margin-bottom: ${isFullA4 ? '14px' : '10px'}; }
+    .title { font-size: ${isFullA4 ? '18px' : '14px'}; font-weight: 900; color: #1e3a8a; text-transform: uppercase; margin: 0 0 2px 0; }
+    .badge { display: inline-block; background: #047857; color: #fff; font-size: ${isFullA4 ? '11px' : '10px'}; font-weight: bold; padding: ${isFullA4 ? '3px 10px' : '2px 8px'}; border-radius: 4px; text-transform: uppercase; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: ${isFullA4 ? '14px' : '8px'}; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: ${isFullA4 ? '12px' : '8px'}; margin-bottom: ${isFullA4 ? '14px' : '10px'}; font-size: ${isFullA4 ? '11.5px' : '10px'}; }
+    table { width: 100%; border-collapse: collapse; margin-bottom: ${isFullA4 ? '14px' : '10px'}; font-size: ${isFullA4 ? '11.5px' : '10px'}; }
+    th { background: #f1f5f9; padding: ${isFullA4 ? '8px 10px' : '5px 6px'}; border: 1px solid #cbd5e1; text-align: left; }
     .footer-total { background: #f1f5f9; font-weight: bold; }
-    .warranty { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 6px 8px; font-size: 9px; color: #475569; }
-    .actions { text-align: center; margin-bottom: 16px; }
+    .warranty { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: ${isFullA4 ? '10px 12px' : '6px 8px'}; font-size: ${isFullA4 ? '10.5px' : '9px'}; color: #475569; line-height: 1.45; }
+    .signatures { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; margin-top: 28px; text-align: center; font-size: 11px; }
+    .sig-line { border-top: 1px solid #94a3b8; padding-top: 4px; color: #334155; }
+    .sig-line span { font-size: 9.5px; color: #64748b; }
+    .cut-divider { max-width: 200mm; margin: 10px auto; border-top: 2px dashed #94a3b8; text-align: center; position: relative; height: 10px; }
+    .cut-divider span { background: #fff; padding: 0 10px; font-size: 9px; font-weight: 800; color: #475569; position: relative; top: -8px; letter-spacing: 0.08em; }
+    .actions { max-width: 200mm; margin: 0 auto 16px auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; }
     .btn { background: #2563eb; color: #fff; border: none; padding: 8px 16px; font-weight: bold; border-radius: 6px; cursor: pointer; font-size: 12px; text-decoration: none; display: inline-block; }
+    .btn-mode { background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; padding: 6px 12px; font-weight: 600; border-radius: 6px; font-size: 11.5px; text-decoration: none; }
+    .btn-mode.active { background: #047857; color: #fff; border-color: #047857; }
     @media print {
       body { padding: 0; }
-      .receipt-box { border: none; padding: 0; max-width: 100%; }
+      .receipt-box { border: none; padding: ${isFullA4 ? '4mm 2mm' : '0'}; max-width: 100%; }
+      .receipt-box--full { min-height: 274mm; }
       .actions { display: none !important; }
     }
   </style>
 </head>
 <body>
   <div class="actions">
+    <a class="btn-mode ${layoutMode === 'inteira' ? 'active' : ''}" href="?layout=inteira">Folha Inteira A4</a>
+    <a class="btn-mode ${layoutMode === 'meia' ? 'active' : ''}" href="?layout=meia">1 Via (Meia Folha)</a>
+    <a class="btn-mode ${layoutMode === 'duas_vias' ? 'active' : ''}" href="?layout=duas_vias">2 Vias</a>
     <button class="btn" onclick="window.print()">🖨️ Baixar em PDF / Imprimir Recibo</button>
   </div>
-  <div class="receipt-box">
-    <div class="header">
-      <div>
-        <h1 class="title">${store.storeName || store.tradeName || 'Power Tech - Assistência Técnica & Vendas'}</h1>
-        <div style="font-size: 9.5px; font-weight: 600; color: #334155;">CNPJ: ${store.cnpj || ''} ${store.ie ? '| IE: ' + store.ie : ''}</div>
-        <div style="font-size: 9px; color: #475569;">${store.street || ''}, ${store.number || ''} - ${store.neighborhood || ''} - ${store.city || ''}/${store.state || ''}</div>
-        <div style="font-size: 9px; color: #475569;">Tel: ${store.phone || ''} ${store.pixKey ? '| PIX: ' + store.pixKey : ''}</div>
-      </div>
-      <div style="text-align: right;">
-        <span class="badge">RECIBO DE VENDA</span>
-        <div style="font-size: 16px; font-weight: 900; margin-top: 2px;">RECIBO #${sale.number}</div>
-        <div style="font-size: 9px; color: #64748b;">${new Date(sale.createdAt).toLocaleString('pt-BR')}</div>
-      </div>
-    </div>
-
-    <div class="grid">
-      <div>
-        <div><strong>CLIENTE:</strong> ${sale.customerName || 'CONSUMIDOR FINAL'}</div>
-        <div><strong>CPF/CNPJ:</strong> ${customerCpf}</div>
-        <div><strong>EMISSÃO:</strong> ${new Date(sale.createdAt).toLocaleString('pt-BR')}</div>
-      </div>
-      <div style="text-align: right;">
-        <div><strong>FORMA DE PAGAMENTO:</strong> <span style="color: #065f46; font-weight: bold; text-transform: uppercase;">${sale.paymentMethod}</span></div>
-        <div style="font-size: 9px; color: #64748b;">${sale.installments && sale.installments > 1 ? 'PARCELADO EM ' + sale.installments + 'X NO CARTÃO' : 'PAGAMENTO À VISTA'}${sale.changeAmount ? ' (TROCO: R$ ' + Number(sale.changeAmount).toFixed(2) + ')' : ''}</div>
-      </div>
-    </div>
-
-    <table>
-      <thead>
-        <tr>
-          <th style="width: 50px;">Cód</th>
-          <th>Produto / Peça / Serviço</th>
-          <th style="width: 35px; text-align: center;">Qtd</th>
-          <th style="width: 80px; text-align: right;">Vl. Unit.</th>
-          <th style="width: 80px; text-align: right;">Total</th>
-        </tr>
-      </thead>
-      <tbody>
-        ${itemsHtml}
-      </tbody>
-      <tfoot>
-        <tr class="footer-total">
-          <td colspan="3" style="padding: 5px 6px; border: 1px solid #cbd5e1;">SUBTOTAL: R$ ${Number(sale.subtotal || sale.total).toFixed(2)}${sale.discount ? ' | DESCONTO: -R$ ' + Number(sale.discount).toFixed(2) : ''}</td>
-          <td style="padding: 5px 6px; border: 1px solid #cbd5e1; text-align: right;">TOTAL PAGO:</td>
-          <td style="padding: 5px 6px; border: 1px solid #cbd5e1; text-align: right; font-size: 12px; font-weight: 900;">R$ ${Number(sale.total).toFixed(2)}</td>
-        </tr>
-      </tfoot>
-    </table>
-
-    ${sale.notes ? `<div style="background: #fef3c7; border: 1px solid #fde68a; border-radius: 4px; padding: 4px 6px; font-size: 9px; margin-bottom: 6px;"><strong>OBSERVAÇÕES:</strong> ${sale.notes}</div>` : ''}
-
-    <div class="warranty">
-      <strong>TERMO DE GARANTIA:</strong> ${formatBackendWarrantyTerms(saleWarrantyDays, store.warrantyTerms, 'sale')}
-    </div>
-  </div>
+  ${renderedReceiptsHtml}
   <script>
     if (new URLSearchParams(window.location.search).get('pdf') === '1' || new URLSearchParams(window.location.search).get('print') === '1') {
       window.addEventListener('load', function() {
@@ -1251,22 +1331,29 @@ app.get('/api/public/sales/receipt/:token/pdf', async (req, res) => {
     return res.status(404).send('Comprovante de venda não encontrado.');
   }
 
+  const store = db.storeSettings || {};
+  const layoutMode = resolvePublicSaleReceiptLayout(req.query.layout, store);
+
   try {
     const browser = getBrowserExecutable();
     if (!browser) {
       // No Vercel ou ambiente de nuvem sem Chrome/Edge instalado,
       // redireciona para a página de impressão/download sem estourar 500
-      return res.redirect(302, `/api/public/sales/receipt/${encodeURIComponent(token)}/imprimir?pdf=1`);
+      return res.redirect(
+        302,
+        `/api/public/sales/receipt/${encodeURIComponent(token)}/imprimir?pdf=1&layout=${encodeURIComponent(layoutMode)}`
+      );
     }
 
-    const pdfPath = await generateReceiptPdf(token, PORT);
+    const pdfPath = await generateReceiptPdf(token, PORT, layoutMode);
     const rawClient = (sale.customerName || 'Cliente').trim();
     const cleanClient = rawClient.replace(/[\\/:*?"<>|]/g, '_');
-    const fileName = `Recibo ${sale.number || '0'} - ${cleanClient}.pdf`;
-    const safeAsciiFilename = `Recibo_${sale.number || '0'}_${cleanClient.replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`;
+    const layoutSuffix =
+      layoutMode === 'inteira' ? '_Folha_A4' : layoutMode === 'duas_vias' ? '_2Vias' : '';
+    const fileName = `Recibo ${sale.number || '0'} - ${cleanClient}${layoutSuffix}.pdf`;
+    const safeAsciiFilename = `Recibo_${sale.number || '0'}_${cleanClient.replace(/[^a-zA-Z0-9_-]/g, '_')}${layoutSuffix}.pdf`;
 
     // Salva cópia física no diretório de documentos configurado
-    const store = db.storeSettings || {};
     const documentsDir = resolveDocumentsDirectory(store);
     try {
       if (!fs.existsSync(documentsDir)) {
@@ -1286,7 +1373,10 @@ app.get('/api/public/sales/receipt/:token/pdf', async (req, res) => {
     fs.createReadStream(pdfPath).pipe(res);
   } catch (err) {
     console.error('Erro ao gerar binário do PDF do recibo:', err);
-    res.redirect(302, `/api/public/sales/receipt/${encodeURIComponent(token)}/imprimir?pdf=1`);
+    res.redirect(
+      302,
+      `/api/public/sales/receipt/${encodeURIComponent(token)}/imprimir?pdf=1&layout=${encodeURIComponent(layoutMode)}`
+    );
   }
 });
 
@@ -7386,6 +7476,309 @@ app.get(
       dateBasis: 'effectiveDate',
       summary,
       events
+    });
+  }
+);
+
+// ==========================================
+// CONCILIAÇÃO INFINITEPAY (FINANCEIRO - ETAPA 3)
+// ==========================================
+function sendInfinitePayReconciliationError(res, err) {
+  if (err instanceof InfinitePayReconciliationError || err?.name === 'InfinitePayReconciliationError') {
+    return res.status(err.statusCode || 400).json({
+      error: err.message,
+      code: err.code || 'INFINITEPAY_RECONCILIATION_ERROR',
+      ...(err.extra || {})
+    });
+  }
+  throw err;
+}
+
+function resolveInfinitePayDbVersionCheck(expectedVersion, reqBody = {}) {
+  const raw = reqBody?._expectedVersion ?? reqBody?.expectedVersion;
+  if (raw === undefined || raw === null || raw === '') return expectedVersion;
+  const num = Number(raw);
+  return Number.isFinite(num) ? num : expectedVersion;
+}
+
+function filterInfinitePayTransactionsList(transactions = [], query = {}) {
+  const startRaw = query.startDate ? String(query.startDate).trim() : '';
+  const endRaw = query.endDate ? String(query.endDate).trim() : '';
+  const methodRaw = query.method ? String(query.method).trim().toLowerCase() : '';
+  const originRaw = query.origin ? String(query.origin).trim().toLowerCase() : '';
+  const statusRaw = query.status ? String(query.status).trim().toLowerCase() : '';
+  const importIdRaw = query.importId ? String(query.importId).trim() : '';
+  const instRaw = query.installments ? String(query.installments).trim() : '';
+  const searchRaw = query.search ? String(query.search).trim().toLowerCase() : '';
+
+  return (Array.isArray(transactions) ? transactions : [])
+    .filter((tx) => {
+      if (!tx) return false;
+      const dateOnly = tx.localDate || String(tx.occurredAt || '').slice(0, 10);
+      if (startRaw && dateOnly < startRaw) return false;
+      if (endRaw && dateOnly > endRaw) return false;
+      if (methodRaw && methodRaw !== 'todas' && tx.method !== methodRaw) return false;
+      if (originRaw && originRaw !== 'todas' && tx.origem !== originRaw) return false;
+      if (statusRaw && statusRaw !== 'todos' && tx.reconciliationStatus !== statusRaw) return false;
+      if (importIdRaw && tx.importId !== importIdRaw) return false;
+      if (instRaw && instRaw !== 'todas' && Number(tx.installments) !== Number(instRaw)) return false;
+      if (searchRaw) {
+        const matchNsu = String(tx.nsu || '').toLowerCase().includes(searchRaw);
+        const matchCust = String(tx.customer || '').toLowerCase().includes(searchRaw);
+        const matchFp = String(tx.fingerprint || '').toLowerCase().includes(searchRaw);
+        const matchSale = tx.matchedSaleNumber ? String(tx.matchedSaleNumber).includes(searchRaw) : false;
+        if (!matchNsu && !matchCust && !matchFp && !matchSale) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => String(b.occurredAt || '').localeCompare(String(a.occurredAt || '')));
+}
+
+app.get(
+  '/api/financial/infinitepay/transactions',
+  requireAuth,
+  requireReportsOrExpensesPermission,
+  (req, res) => {
+    const db = getDatabase();
+    const list = filterInfinitePayTransactionsList(db.infinitePayTransactions || [], req.query || {});
+    res.json(list);
+  }
+);
+
+app.get(
+  '/api/financial/infinitepay/imports',
+  requireAuth,
+  requireReportsOrExpensesPermission,
+  (req, res) => {
+    const db = getDatabase();
+    const list = [...(Array.isArray(db.infinitePayImports) ? db.infinitePayImports : [])].sort((a, b) =>
+      String(b.importedAt || '').localeCompare(String(a.importedAt || ''))
+    );
+    res.json(list);
+  }
+);
+
+app.get(
+  '/api/financial/infinitepay/summary',
+  requireAuth,
+  requireReportsOrExpensesPermission,
+  (req, res) => {
+    const db = getDatabase();
+    const filtered = filterInfinitePayTransactionsList(db.infinitePayTransactions || [], req.query || {});
+    res.json(buildInfinitePaySummary(filtered, db.infinitePayImports || []));
+  }
+);
+
+app.get(
+  '/api/financial/infinitepay/integrated',
+  requireAuth,
+  requireReportsOrExpensesPermission,
+  (req, res) => {
+    const startRaw = req.query.startDate !== undefined ? String(req.query.startDate).trim() : '';
+    const endRaw = req.query.endDate !== undefined ? String(req.query.endDate).trim() : '';
+    let startDate;
+    let endDate;
+
+    if (startRaw) {
+      startDate = normalizeIsoDateOnly(startRaw);
+      if (!startDate) {
+        return res.status(400).json({ error: 'Parâmetro startDate inválido (use formato YYYY-MM-DD).' });
+      }
+    }
+    if (endRaw) {
+      endDate = normalizeIsoDateOnly(endRaw);
+      if (!endDate) {
+        return res.status(400).json({ error: 'Parâmetro endDate inválido (use formato YYYY-MM-DD).' });
+      }
+    }
+
+    const db = getDatabase();
+    const effectiveUser = resolveEffectiveUser(req);
+    const includeDre = canViewFinancialCostsForUser(effectiveUser);
+    const contractEvents = includeDre
+      ? buildDreContractReceivableEvents(db, { startDate, endDate }).events
+      : [];
+
+    const report = buildIntegratedInfinitePayReport(
+      db,
+      {
+        ...(req.query || {}),
+        ...(startDate ? { startDate } : {}),
+        ...(endDate ? { endDate } : {}),
+      },
+      {
+        includeDre,
+        contractEvents,
+      }
+    );
+
+    res.json(report);
+  }
+);
+
+app.get(
+  '/api/financial/infinitepay/candidate-sales',
+  requireAuth,
+  requireReportsOrExpensesPermission,
+  (req, res) => {
+    const db = getDatabase();
+    res.json(getSanitizedCandidateSales(db));
+  }
+);
+
+app.post(
+  '/api/financial/infinitepay/preview',
+  requireAuth,
+  requireExpensesPermission,
+  (req, res) => {
+    const db = getDatabase();
+    try {
+      const preview = previewInfinitePayCsv(db, req.body || {});
+      res.json(preview);
+    } catch (err) {
+      return sendInfinitePayReconciliationError(res, err);
+    }
+  }
+);
+
+app.post(
+  '/api/financial/infinitepay/import',
+  requireAuth,
+  requireExpensesPermission,
+  async (req, res) => {
+    return runDatabaseTransaction(async ({ getDatabase: txGetDb, getCurrentDbVersion: txGetVersion, saveDatabase: txSaveDb }) => {
+      const db = txGetDb();
+      const expectedVersion = resolveInfinitePayDbVersionCheck(txGetVersion(), req.body || {});
+      const effectiveUser = resolveEffectiveUser(req);
+      const clientRequestId = extractClientRequestId(req);
+
+      let result;
+      try {
+        result = importInfinitePayCsvTransactional(db, req.body || {}, {
+          user: effectiveUser,
+          clientRequestId
+        });
+      } catch (err) {
+        return sendInfinitePayReconciliationError(res, err);
+      }
+
+      if (!result.idempotentReplay) {
+        const committed = await commitTransactionalDb(
+          txSaveDb,
+          result.nextDb,
+          expectedVersion,
+          res,
+          'Conflito de concorrência ao importar CSV InfinitePay. Recarregue e tente novamente.'
+        );
+        if (!committed) return;
+      }
+
+      res.status(result.idempotentReplay ? 200 : 201).json({
+        batch: result.batch,
+        importedTransactions: result.importedTransactions,
+        duplicateRows: result.duplicateRows,
+        invalidRows: result.invalidRows,
+        idempotentReplay: Boolean(result.idempotentReplay)
+      });
+    });
+  }
+);
+
+app.post(
+  '/api/financial/infinitepay/transactions/:id/reconcile',
+  requireAuth,
+  requireExpensesPermission,
+  async (req, res) => {
+    return runDatabaseTransaction(async ({ getDatabase: txGetDb, getCurrentDbVersion: txGetVersion, saveDatabase: txSaveDb }) => {
+      const db = txGetDb();
+      const expectedVersion = resolveInfinitePayDbVersionCheck(txGetVersion(), req.body || {});
+      const effectiveUser = resolveEffectiveUser(req);
+
+      let result;
+      try {
+        result = reconcileInfinitePayTransactionTransactional(db, req.params.id, req.body || {}, {
+          user: effectiveUser
+        });
+      } catch (err) {
+        return sendInfinitePayReconciliationError(res, err);
+      }
+
+      const committed = await commitTransactionalDb(
+        txSaveDb,
+        result.nextDb,
+        expectedVersion,
+        res,
+        'Conflito de concorrência ao conciliar movimentação. Recarregue e tente novamente.'
+      );
+      if (!committed) return;
+
+      res.json(result.transaction);
+    });
+  }
+);
+
+app.post(
+  '/api/financial/infinitepay/transactions/:id/unreconcile',
+  requireAuth,
+  requireExpensesPermission,
+  async (req, res) => {
+    return runDatabaseTransaction(async ({ getDatabase: txGetDb, getCurrentDbVersion: txGetVersion, saveDatabase: txSaveDb }) => {
+      const db = txGetDb();
+      const expectedVersion = resolveInfinitePayDbVersionCheck(txGetVersion(), req.body || {});
+      const effectiveUser = resolveEffectiveUser(req);
+
+      let result;
+      try {
+        result = unreconcileInfinitePayTransactionTransactional(db, req.params.id, req.body || {}, {
+          user: effectiveUser
+        });
+      } catch (err) {
+        return sendInfinitePayReconciliationError(res, err);
+      }
+
+      const committed = await commitTransactionalDb(
+        txSaveDb,
+        result.nextDb,
+        expectedVersion,
+        res,
+        'Conflito de concorrência ao desfazer conciliação. Recarregue e tente novamente.'
+      );
+      if (!committed) return;
+
+      res.json(result.transaction);
+    });
+  }
+);
+
+app.post(
+  '/api/financial/infinitepay/transactions/:id/status',
+  requireAuth,
+  requireExpensesPermission,
+  async (req, res) => {
+    return runDatabaseTransaction(async ({ getDatabase: txGetDb, getCurrentDbVersion: txGetVersion, saveDatabase: txSaveDb }) => {
+      const db = txGetDb();
+      const expectedVersion = resolveInfinitePayDbVersionCheck(txGetVersion(), req.body || {});
+      const effectiveUser = resolveEffectiveUser(req);
+
+      let result;
+      try {
+        result = updateInfinitePayTransactionStatusTransactional(db, req.params.id, req.body || {}, {
+          user: effectiveUser
+        });
+      } catch (err) {
+        return sendInfinitePayReconciliationError(res, err);
+      }
+
+      const committed = await commitTransactionalDb(
+        txSaveDb,
+        result.nextDb,
+        expectedVersion,
+        res,
+        'Conflito de concorrência ao atualizar status da movimentação.'
+      );
+      if (!committed) return;
+
+      res.json(result.transaction);
     });
   }
 );

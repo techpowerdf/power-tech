@@ -7,6 +7,7 @@ import {
   DollarSign,
   Repeat,
   FileText,
+  CreditCard,
   Plus,
   Eye,
   EyeOff,
@@ -19,7 +20,8 @@ export type FinancialTab =
   | 'contas_pagar'
   | 'contas_receber'
   | 'recorrentes'
-  | 'relatorios';
+  | 'relatorios'
+  | 'conciliacao_infinitepay';
 
 interface FinancialHeaderProps {
   currentTab: FinancialTab;
@@ -167,6 +169,20 @@ export const FinancialHeader: React.FC<FinancialHeaderProps> = ({
         >
           <FileText className="w-4 h-4" />
           Relatórios & Extratos
+        </button>
+
+        {/* Conciliação InfinitePay */}
+        <button
+          onClick={() => onSelectTab('conciliacao_infinitepay')}
+          data-testid="financial-tab-conciliacao-infinitepay"
+          className={`flex items-center gap-2 px-4 py-2.5 text-xs font-bold border-b-2 transition-all shrink-0 ${
+            currentTab === 'conciliacao_infinitepay'
+              ? 'border-emerald-500 text-emerald-400 bg-emerald-500/10 rounded-t-lg'
+              : 'border-transparent text-slate-400 hover:text-white hover:bg-slate-800/40 rounded-t-lg'
+          }`}
+        >
+          <CreditCard className="w-4 h-4" />
+          Conciliação InfinitePay
         </button>
       </div>
     </div>

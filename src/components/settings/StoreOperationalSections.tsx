@@ -27,8 +27,10 @@ import {
   Globe,
   X
 } from 'lucide-react';
-import { AuthUser, ExpenseCategoryDef, StoreSettings } from '../../types';
+import { AuthUser, ExpenseCategoryDef, InfinitePayFeeConfig, StoreSettings } from '../../types';
 import { NavTab } from '../Sidebar';
+import { InfinitePayFeesSection } from './InfinitePayFeesSection';
+import { SettingsCategoryId } from './settingsCatalog';
 import { resolveCategoryIcon } from '../../views/ExpensesView';
 import {
   DEFAULT_OS_DELIVERED_MESSAGE,
@@ -83,6 +85,9 @@ interface StoreOperationalSectionsProps {
   onAddExpenseCategory: () => Promise<void>;
   onRemoveExpenseCategory: (catId: string, label: string) => Promise<void>;
   onRestoreDefaultExpenseCategories: () => Promise<void>;
+  // Taxas InfinitePay
+  onSaveInfinitePayFees?: (nextConfig: InfinitePayFeeConfig) => Promise<void>;
+  onSelectCategory?: (category: SettingsCategoryId) => void;
   // Navegação e permissões
   currentUser?: AuthUser | null;
   onNavigateTab?: (tab: NavTab) => void;
@@ -115,6 +120,8 @@ export const StoreOperationalSections: React.FC<StoreOperationalSectionsProps> =
   onAddExpenseCategory,
   onRemoveExpenseCategory,
   onRestoreDefaultExpenseCategories,
+  onSaveInfinitePayFees,
+  onSelectCategory,
   currentUser,
   onNavigateTab
 }) => {
@@ -439,6 +446,7 @@ export const StoreOperationalSections: React.FC<StoreOperationalSectionsProps> =
   if (activeCategory === 'vendas_orcamentos') {
     const pixPreview = formatPixSummary(formData.pixKey, formData.pixType);
     return (
+      <div className="space-y-5">
       <form onSubmit={onSaveGlobal} className="space-y-5">
         {/* Bloco PDV & Impressão */}
         <div className="macos-settings-card rounded-2xl p-6 space-y-5">
@@ -475,7 +483,7 @@ export const StoreOperationalSections: React.FC<StoreOperationalSectionsProps> =
                 >
                   <option value="termica_80mm">Térmica Não Fiscal 80mm (Bobina Padrão)</option>
                   <option value="termica_58mm">Térmica Compacta 58mm (Mini Bobina)</option>
-                  <option value="a4">Folha Padrão A4 (Recibo Meia Folha / 2 Vias)</option>
+                  <option value="a4">Folha Padrão A4 (Folha Inteira / Meia Folha / 2 Vias)</option>
                 </select>
               </div>
 
@@ -501,6 +509,33 @@ export const StoreOperationalSections: React.FC<StoreOperationalSectionsProps> =
                   ))}
                 </div>
               </div>
+
+              {(formData.defaultSaleCopies || 1) === 1 && (
+                <div>
+                  <label className="text-xs font-semibold text-slate-200 block mb-1">
+                    Layout Padrão com 1 Via (Modo A4)
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {[
+                      { value: 'meia_folha' as const, label: '1 Via (Meia Folha)' },
+                      { value: 'folha_inteira' as const, label: 'Folha Inteira A4' }
+                    ].map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => onChangeField('defaultSaleA4Layout', opt.value)}
+                        className={`py-2 px-2.5 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                          (formData.defaultSaleA4Layout || 'meia_folha') === opt.value
+                            ? 'bg-blue-600/20 text-blue-300 border-blue-500/60'
+                            : 'bg-slate-900 text-slate-300 border-slate-700 hover:text-white'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <label className="flex items-center gap-2.5 cursor-pointer pt-2 border-t border-slate-800/80">
                 <input
@@ -600,6 +635,14 @@ export const StoreOperationalSections: React.FC<StoreOperationalSectionsProps> =
 
         {renderGlobalSaveFooter('Salvar Configurações de PDV & Orçamentos')}
       </form>
+
+      <InfinitePayFeesSection
+        value={formData.infinitePayFees}
+        onChange={(nextConfig) => onChangeField('infinitePayFees', nextConfig)}
+        onSaveFees={onSaveInfinitePayFees}
+        isSaving={isSavingGlobal}
+      />
+      </div>
     );
   }
 
@@ -628,6 +671,16 @@ export const StoreOperationalSections: React.FC<StoreOperationalSectionsProps> =
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {onSelectCategory && (
+              <button
+                type="button"
+                onClick={() => onSelectCategory('vendas_orcamentos')}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-600/15 hover:bg-blue-600/25 border border-blue-500/30 text-blue-300 text-xs font-semibold transition cursor-pointer"
+              >
+                <CreditCard className="w-3.5 h-3.5" />
+                <span>Taxas InfinitePay (PDV)</span>
+              </button>
+            )}
             {canAccessModule('expenses') && onNavigateTab && (
               <button
                 type="button"

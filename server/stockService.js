@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const { calculateSafeSaleFeeSummary } = require('./infinitePayFeeService');
 
 const STOCK_MOVEMENT_TYPES = Object.freeze([
   'entrada_manual',
@@ -5042,6 +5043,16 @@ function convertQuoteToSaleTransactional(db, quoteId, body = {}, helpers = {}) {
       ? resolveSellerInfo(workingDb, sellerId, sellerName)
       : {};
 
+  const paymentFeeSummary = calculateSafeSaleFeeSummary(
+    workingDb.storeSettings?.infinitePayFees,
+    {
+      paymentMethod: payment.paymentMethod,
+      installments: payment.installments,
+      total: quoteFinancials.total,
+    },
+    { now: createdAt }
+  );
+
   const newSale = {
     id: newSaleId,
     number: nextSaleNumber,
@@ -5068,6 +5079,7 @@ function convertQuoteToSaleTransactional(db, quoteId, body = {}, helpers = {}) {
         : 90,
     paymentMethod: payment.paymentMethod,
     installments: payment.installments,
+    paymentFeeSummary,
     receivedAmount: payment.receivedAmount,
     changeAmount: payment.changeAmount,
     paymentStatus: payment.paymentStatus,
@@ -5520,6 +5532,80 @@ function validateAndComputeSaleFinancials(body = {}) {
     }
   }
 
+  let normalizedSplits = undefined;
+  if (body?.paymentSplits !== undefined && body?.paymentSplits !== null) {
+    if (!Array.isArray(body.paymentSplits)) {
+      throw new StockServiceError('Lista de formas de pagamento dividida inválida.', 'INVALID_PAYMENT_SPLITS', 400);
+    }
+    if (body.paymentSplits.length > 0) {
+      normalizedSplits = body.paymentSplits.map((rawSplit, idx) => {
+        if (!rawSplit || typeof rawSplit !== 'object' || Array.isArray(rawSplit)) {
+          throw new StockServiceError(`Forma de pagamento #${idx + 1} inválida.`, 'INVALID_PAYMENT_SPLITS', 400);
+        }
+        const splitMethod = String(rawSplit.method || rawSplit.paymentMethod || '').trim().toLowerCase();
+        if (!SALE_PAYMENT_METHOD_SET.has(splitMethod)) {
+          throw new StockServiceError(
+            `Forma de pagamento inválida na divisão: "${String(rawSplit.method || rawSplit.paymentMethod || '')}".`,
+            'INVALID_PAYMENT_METHOD',
+            400,
+            { splitIndex: idx, allowedMethods: ALLOWED_SALE_PAYMENT_METHODS }
+          );
+        }
+        const amountRes = parseSaleMoneyToCents(
+          rawSplit.amount,
+          `valor da forma de pagamento (${splitMethod})`,
+          'INVALID_PAYMENT_SPLITS',
+          { optional: false, allowZero: false }
+        );
+        let splitInst = 1;
+        if (splitMethod === 'credito' && rawSplit.installments !== undefined && rawSplit.installments !== null && rawSplit.installments !== '') {
+          const parsedSplitInst = Number(rawSplit.installments);
+          if (!Number.isFinite(parsedSplitInst) || !Number.isInteger(parsedSplitInst) || parsedSplitInst < 1 || parsedSplitInst > 12) {
+            throw new StockServiceError(
+              'O número de parcelas na divisão de pagamento deve ser um inteiro entre 1 e 12.',
+              'INVALID_INSTALLMENTS',
+              400,
+              { splitIndex: idx, received: rawSplit.installments }
+            );
+          }
+          splitInst = parsedSplitInst;
+        }
+        return {
+          method: splitMethod,
+          amount: fromSaleCents(amountRes.cents),
+          installments: splitInst,
+        };
+      });
+
+      const splitSumCents = normalizedSplits.reduce((acc, sp) => acc + toSaleCents(sp.amount), 0);
+      if (Math.abs(splitSumCents - computedTotalCents) > 1) {
+        throw new StockServiceError(
+          `A soma das formas de pagamento (R$ ${fromSaleCents(splitSumCents).toFixed(2)}) diverge do total da venda (R$ ${fromSaleCents(computedTotalCents).toFixed(2)}).`,
+          'INVALID_PAYMENT_SPLITS',
+          400,
+          {
+            splitsSum: fromSaleCents(splitSumCents),
+            expectedTotal: fromSaleCents(computedTotalCents),
+          }
+        );
+      }
+
+      // Derive primary paymentMethod & installments for backwards compatibility
+      let dominant = normalizedSplits[0];
+      for (const sp of normalizedSplits) {
+        if (toSaleCents(sp.amount) > toSaleCents(dominant.amount)) {
+          dominant = sp;
+        }
+      }
+      paymentMethod = dominant.method;
+      installments = dominant.method === 'credito' ? dominant.installments : 1;
+    }
+  }
+
+  const hasCashInPayment = Array.isArray(normalizedSplits) && normalizedSplits.length > 0
+    ? normalizedSplits.some((sp) => sp.method === 'dinheiro')
+    : paymentMethod === 'dinheiro';
+
   const receivedRes = parseSaleMoneyToCents(
     body?.receivedAmount,
     'valor recebido',
@@ -5547,7 +5633,7 @@ function validateAndComputeSaleFinancials(body = {}) {
     }
   } else {
     receivedCents = receivedRes.cents;
-    if (paymentMethod === 'dinheiro') {
+    if (hasCashInPayment) {
       if (receivedCents < computedTotalCents) {
         throw new StockServiceError(
           `O valor recebido em dinheiro (R$ ${fromSaleCents(receivedCents).toFixed(2)}) é inferior ao total da venda (R$ ${fromSaleCents(computedTotalCents).toFixed(2)}).`,
@@ -5619,6 +5705,7 @@ function validateAndComputeSaleFinancials(body = {}) {
     total: fromSaleCents(computedTotalCents),
     paymentMethod,
     installments,
+    ...(normalizedSplits ? { paymentSplits: normalizedSplits } : {}),
     receivedAmount: fromSaleCents(receivedCents),
     changeAmount: fromSaleCents(changeCents),
     fiscalStatus,
@@ -5720,6 +5807,7 @@ function createSaleTransactional(db, body = {}, helpers = {}) {
     total: financials.total,
     paymentMethod: financials.paymentMethod,
     installments: financials.installments,
+    paymentSplits: financials.paymentSplits || null,
     receivedAmount: financials.receivedAmount,
     changeAmount: financials.changeAmount,
     fiscalStatus: financials.fiscalStatus,
@@ -5843,6 +5931,17 @@ function createSaleTransactional(db, body = {}, helpers = {}) {
       ? resolveSellerInfo(workingDb, body?.sellerId, body?.sellerName)
       : {};
 
+  const paymentFeeSummary = calculateSafeSaleFeeSummary(
+    workingDb.storeSettings?.infinitePayFees,
+    {
+      paymentMethod: financials.paymentMethod,
+      installments: financials.installments,
+      total: financials.total,
+      paymentSplits: financials.paymentSplits,
+    },
+    { now: createdAt }
+  );
+
   const newSale = {
     id: newSaleId,
     number: nextNumber,
@@ -5869,6 +5968,8 @@ function createSaleTransactional(db, body = {}, helpers = {}) {
         : 90,
     paymentMethod: financials.paymentMethod,
     installments: financials.installments,
+    ...(financials.paymentSplits ? { paymentSplits: financials.paymentSplits } : {}),
+    paymentFeeSummary,
     receivedAmount: financials.receivedAmount,
     changeAmount: financials.changeAmount,
     createdAt,

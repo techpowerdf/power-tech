@@ -81,7 +81,7 @@ export const SETTINGS_CATEGORIES: SettingsCategoryMeta[] = [
     icon: ShoppingCart,
     accentClass: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
     scope: 'global',
-    keywords: ['pdv', 'venda', 'impressora', 'termica', '80mm', '58mm', 'a4', 'vias', 'pix', 'chave pix', 'orcamento', 'validade', 'condicoes', 'pagamento']
+    keywords: ['pdv', 'venda', 'impressora', 'termica', '80mm', '58mm', 'a4', 'vias', 'pix', 'chave pix', 'orcamento', 'validade', 'condicoes', 'pagamento', 'infinitepay', 'taxa', 'taxas', 'cartao', 'credito', 'debito', 'parcela', 'parcelas', 'mdr', 'maquininha']
   },
   {
     id: 'financeiro',

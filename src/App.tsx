@@ -24,7 +24,8 @@ import {
   Seller,
   Expense,
   DreContractFinancialEvent,
-  ManualStockMovementPayload
+  ManualStockMovementPayload,
+  InfinitePayImportedTransaction
 } from './types';
 import { Sidebar, NavTab } from './components/Sidebar';
 import { Header } from './components/Header';
@@ -72,6 +73,7 @@ export const App: React.FC = () => {
   const [sellers, setSellers] = useState<Seller[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [contractReceivableEvents, setContractReceivableEvents] = useState<DreContractFinancialEvent[]>([]);
+  const [infinitePayTransactions, setInfinitePayTransactions] = useState<InfinitePayImportedTransaction[]>([]);
   const [fiscalInvoices, setFiscalInvoices] = useState<FiscalInvoice[]>([]);
   const [fiscalConfig, setFiscalConfig] = useState<FiscalConfig | null>(null);
   const [backupSettings, setBackupSettings] = useState<BackupSettings | null>(null);
@@ -275,7 +277,8 @@ export const App: React.FC = () => {
         settingsRes,
         sellersRes,
         expensesRes,
-        contractEventsRes
+        contractEventsRes,
+        infinitePayTxRes
       ] = await Promise.all([
         api.getDashboard(),
         api.getWorkOrders(),
@@ -307,6 +310,9 @@ export const App: React.FC = () => {
           : Promise.resolve([]),
         canReadDreContractsForUser(effectiveUser)
           ? api.getReportContractReceivables().then((res) => res.events || []).catch(() => [])
+          : Promise.resolve([]),
+        canReadDreContractsForUser(effectiveUser)
+          ? api.getInfinitePayTransactions().catch(() => [])
           : Promise.resolve([])
       ]);
 
@@ -323,6 +329,7 @@ export const App: React.FC = () => {
       setSellers(sellersRes || []);
       setExpenses(expensesRes || []);
       setContractReceivableEvents(contractEventsRes || []);
+      setInfinitePayTransactions(infinitePayTxRes || []);
       setFiscalInvoices(fiscInvRes);
       setFiscalConfig(fiscConfRes);
       setBackupSettings(bkpRes.settings);
@@ -408,16 +415,22 @@ export const App: React.FC = () => {
     if (!currentUser) return;
     if (currentTab === 'dashboard') {
       api.getDashboard().then(setDashboardData).catch(() => {});
-    } else if (currentTab === 'relatorios') {
+    } else if (currentTab === 'relatorios' || currentTab === 'despesas') {
       const canReadDreContracts =
         currentUser.role === 'admin' ||
         !currentUser.permissions ||
         currentUser.permissions.reports !== false ||
         currentUser.permissions.expenses !== false;
       if (canReadDreContracts) {
+        if (currentTab === 'relatorios') {
+          api
+            .getReportContractReceivables()
+            .then((res) => setContractReceivableEvents(res.events || []))
+            .catch(() => {});
+        }
         api
-          .getReportContractReceivables()
-          .then((res) => setContractReceivableEvents(res.events || []))
+          .getInfinitePayTransactions()
+          .then((list) => setInfinitePayTransactions(Array.isArray(list) ? list : []))
           .catch(() => {});
       }
     }
@@ -1245,6 +1258,8 @@ export const App: React.FC = () => {
             <ExpensesView
               expenses={expenses}
               sellers={sellers}
+              sales={sales}
+              infinitePayTransactions={infinitePayTransactions}
               storeSettings={storeSettings || undefined}
               currentUser={currentUser}
               onSaveExpense={handleSaveExpense}
@@ -1253,20 +1268,21 @@ export const App: React.FC = () => {
               onReloadData={loadAllData}
               hideRevenue={hideRevenue}
               onToggleHideRevenue={toggleHideRevenue}
-              onOpenGeneralReport={() => setCurrentTab('relatorios')}
+              onOpenGeneralReport={canAccessReportsForUser(currentUser) ? () => setCurrentTab('relatorios') : undefined}
               openCreateTrigger={openCreateExpenseTrigger}
               onResetCreateTrigger={() => setOpenCreateExpenseTrigger(0)}
               dashboardNavigationTarget={financialNavTarget}
             />
           )}
 
-          {currentTab === 'relatorios' && (
+          {currentTab === 'relatorios' && canAccessTabForUser(currentUser, 'relatorios') && (
             <RevenueReportView
               sales={sales}
               workOrders={workOrders}
               sellers={sellers}
               expenses={expenses}
               contractEvents={contractReceivableEvents}
+              infinitePayTransactions={infinitePayTransactions}
               products={products}
               services={services}
               storeSettings={storeSettings || undefined}

@@ -30,7 +30,8 @@ import {
   Product,
   ServiceItem,
   Expense,
-  DreContractFinancialEvent
+  DreContractFinancialEvent,
+  InfinitePayImportedTransaction
 } from '../types';
 import { api } from '../services/api';
 import {
@@ -51,7 +52,8 @@ import {
   calculateWorkOrderGross,
   calculateWorkOrderCost,
   filterContractReceivableEventsInPeriod,
-  summarizeContractReceivableEvents
+  summarizeContractReceivableEvents,
+  computeDreInfinitePayIntegration
 } from '../utils/reportHelpers';
 import {
   RECEIVABLE_PAYMENT_METHOD_LABELS,
@@ -66,6 +68,7 @@ interface RevenueReportViewProps {
   sellers: Seller[];
   expenses?: Expense[];
   contractEvents?: DreContractFinancialEvent[];
+  infinitePayTransactions?: InfinitePayImportedTransaction[];
   products?: Product[];
   services?: ServiceItem[];
   storeSettings?: StoreSettings;
@@ -79,6 +82,7 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
   sellers,
   expenses = [],
   contractEvents,
+  infinitePayTransactions,
   products = [],
   services = [],
   storeSettings,
@@ -95,6 +99,7 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
   const [osStatusScope, setOsStatusScope] = useState<'ativas' | 'finalizadas'>('ativas');
   const [showPrintPreview, setShowPrintPreview] = useState<boolean>(false);
   const [fetchedContractEvents, setFetchedContractEvents] = useState<DreContractFinancialEvent[]>([]);
+  const [fetchedInfinitePayTx, setFetchedInfinitePayTx] = useState<InfinitePayImportedTransaction[]>([]);
 
   useEffect(() => {
     if (contractEvents !== undefined) return;
@@ -114,7 +119,27 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
     };
   }, [contractEvents]);
 
+  useEffect(() => {
+    if (infinitePayTransactions !== undefined) return;
+    let active = true;
+    api
+      .getInfinitePayTransactions()
+      .then((list) => {
+        if (active) {
+          setFetchedInfinitePayTx(Array.isArray(list) ? list : []);
+        }
+      })
+      .catch(() => {
+        if (active) setFetchedInfinitePayTx([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [infinitePayTransactions]);
+
   const resolvedContractEvents = contractEvents !== undefined ? contractEvents : fetchedContractEvents;
+  const resolvedInfinitePayTx =
+    infinitePayTransactions !== undefined ? infinitePayTransactions : fetchedInfinitePayTx;
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -140,6 +165,14 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
     });
   }, [sales, sourceFilter, reportPeriod, periodOptions]);
 
+  const cancelledSalesInPeriod = useMemo(() => {
+    if (sourceFilter === 'servicos' || sourceFilter === 'contratos') return [];
+    return sales.filter((s) => {
+      if (s.status !== 'cancelada') return false;
+      return isDateInPeriod(s.createdAt, reportPeriod, periodOptions);
+    });
+  }, [sales, sourceFilter, reportPeriod, periodOptions]);
+
   const workOrdersInPeriod = useMemo(() => {
     if (sourceFilter === 'vendas' || sourceFilter === 'contratos') return [];
     return workOrders.filter((os) => {
@@ -151,6 +184,23 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
       return isDateInPeriod(dateStr, reportPeriod, periodOptions);
     });
   }, [workOrders, sourceFilter, osStatusScope, reportPeriod, periodOptions]);
+
+  const cancelledWorkOrdersInPeriod = useMemo(() => {
+    if (sourceFilter === 'vendas' || sourceFilter === 'contratos') return [];
+    return workOrders.filter((os) => {
+      if (os.status !== 'cancelada') return false;
+      const dateStr = getWorkOrderEffectiveDate(os);
+      return isDateInPeriod(dateStr, reportPeriod, periodOptions);
+    });
+  }, [workOrders, sourceFilter, reportPeriod, periodOptions]);
+
+  const infinitePayInPeriodByCsvDate = useMemo(() => {
+    if (sourceFilter === 'servicos' || sourceFilter === 'contratos') return [];
+    return (resolvedInfinitePayTx || []).filter((tx) => {
+      if (!tx || tx.reconciliationStatus === 'ignorado') return false;
+      return isDateInPeriod(tx.localDate || tx.occurredAt, reportPeriod, periodOptions);
+    });
+  }, [resolvedInfinitePayTx, sourceFilter, reportPeriod, periodOptions]);
 
   // Recebimentos e estornos realizados de contratos no período (pela data efetiva do evento financeiro)
   const contractEventsInPeriod = useMemo(() => {
@@ -191,9 +241,17 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
     return salesInPeriod.filter((s) => matchesSellerFilter(s, sellerFilter, sellers));
   }, [salesInPeriod, sellerFilter, sellers]);
 
+  const filteredCancelledSales = useMemo(() => {
+    return cancelledSalesInPeriod.filter((s) => matchesSellerFilter(s, sellerFilter, sellers));
+  }, [cancelledSalesInPeriod, sellerFilter, sellers]);
+
   const filteredWorkOrders = useMemo(() => {
     return workOrdersInPeriod.filter((os) => matchesSellerFilter(os, sellerFilter, sellers));
   }, [workOrdersInPeriod, sellerFilter, sellers]);
+
+  const filteredCancelledWorkOrders = useMemo(() => {
+    return cancelledWorkOrdersInPeriod.filter((os) => matchesSellerFilter(os, sellerFilter, sellers));
+  }, [cancelledWorkOrdersInPeriod, sellerFilter, sellers]);
 
   const filteredExpenses = useMemo(() => {
     return expensesInPeriod.filter((e) => matchesSellerFilter(e, sellerFilter, sellers));
@@ -234,11 +292,31 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
     const totalGross = fromCents(toCents(salesGross) + toCents(osGross) + toCents(contractsNetTotal));
     const totalCost = fromCents(toCents(salesCost) + toCents(osCost));
     const totalRevenue = fromCents(toCents(salesNet) + toCents(osNet) + toCents(contractsNetTotal));
-    const grossProfit = fromCents(toCents(totalRevenue) - toCents(totalCost));
     // No DRE, deduzir do lucro líquido real apenas despesas efetivamente pagas no período
     const paidExpensesInPeriod = filteredExpenses.filter((e) => !e.status || e.status === 'pago');
     const totalExpenses = paidExpensesInPeriod.reduce((acc, e) => acc + Number(e.paidAmount !== undefined ? e.paidAmount : (e.amount || 0)), 0);
-    const netProfit = fromCents(toCents(grossProfit) - toCents(totalExpenses));
+
+    const dreIntegration = computeDreInfinitePayIntegration({
+      validSales: filteredSales,
+      cancelledSales: filteredCancelledSales,
+      validWorkOrders: filteredWorkOrders,
+      cancelledWorkOrders: filteredCancelledWorkOrders,
+      contractsReceiptsTotal,
+      contractsReversalsTotal,
+      contractsNetTotal,
+      salesNet,
+      osNet,
+      totalCost,
+      totalExpenses,
+      paidExpensesInPeriod,
+      infinitePayTransactions: resolvedInfinitePayTx,
+      allInfinitePayInPeriodByCsvDate: infinitePayInPeriodByCsvDate,
+      sourceFilter,
+      sellerFilter
+    });
+
+    const grossProfit = dreIntegration.grossProfitBeforeExpenses;
+    const netProfit = dreIntegration.operatingResult;
     const totalDiscounts = fromCents(toCents(salesDiscounts) + toCents(osDiscounts));
     const totalCount = salesCount + osCount + contractsEventsCount;
     const avgTicket = totalCount > 0 ? totalRevenue / totalCount : 0;
@@ -321,9 +399,23 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
       totalDiscounts,
       totalCount,
       avgTicket,
-      byPayment
+      byPayment,
+      dreIntegration
     };
-  }, [filteredSales, filteredWorkOrders, filteredContractEvents, filteredExpenses, products, services]);
+  }, [
+    filteredSales,
+    filteredCancelledSales,
+    filteredWorkOrders,
+    filteredCancelledWorkOrders,
+    filteredContractEvents,
+    filteredExpenses,
+    resolvedInfinitePayTx,
+    infinitePayInPeriodByCsvDate,
+    sourceFilter,
+    sellerFilter,
+    products,
+    services
+  ]);
 
   // Movimentações unificadas para listagem detalhada
   const unifiedEntries = useMemo(() => {
@@ -501,17 +593,35 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
       'Criterios Temporais:;Vendas (data da venda) | OS (entrega/conclusao/entrada) | Contratos (data efetiva de recebimentos e estornos confirmados) | Despesas (data de pagamento)'
     );
     lines.push('');
-    lines.push('RESUMO CONSOLIDADO');
-    lines.push(`Valor Bruto Geral (R$);${metrics.totalGross.toFixed(2).replace('.', ',')}`);
-    lines.push(`Descontos (R$);${metrics.totalDiscounts.toFixed(2).replace('.', ',')}`);
-    lines.push(`Contratos - Recebimentos Confirmados (R$);${metrics.contractsReceiptsTotal.toFixed(2).replace('.', ',')}`);
-    lines.push(`Contratos - Estornos (R$);${(-metrics.contractsReversalsTotal).toFixed(2).replace('.', ',')}`);
-    lines.push(`Contratos - Liquido Realizado (R$);${metrics.contractsNetTotal.toFixed(2).replace('.', ',')}`);
-    lines.push(`Faturamento Liquido Geral (R$);${metrics.totalRevenue.toFixed(2).replace('.', ',')}`);
-    lines.push(`Custo Total Geral (R$);${metrics.totalCost.toFixed(2).replace('.', ',')}`);
-    lines.push(`Total de Gastos (R$);${metrics.totalExpenses.toFixed(2).replace('.', ',')}`);
-    lines.push(`Lucro Bruto Estimado (R$);${metrics.grossProfit.toFixed(2).replace('.', ',')}`);
-    lines.push(`Lucro Liquido Real (R$);${metrics.netProfit.toFixed(2).replace('.', ',')}`);
+    const csvMask = (val: number) =>
+      hideRevenue ? 'OCULTO' : val.toFixed(2).replace('.', ',');
+    const dre = metrics.dreIntegration;
+    lines.push('RESUMO CONSOLIDADO E DRE ESTRUTURADO');
+    lines.push(`Valor Bruto Geral antes de Descontos (R$);${csvMask(metrics.totalGross)}`);
+    lines.push(`Descontos Concedidos (R$);${csvMask(metrics.totalDiscounts)}`);
+    lines.push(`1. Receita Bruta (R$);${csvMask(dre.grossRevenueBeforeCancellations)}`);
+    lines.push(`2. Cancelamentos e Estornos (R$);${csvMask(-dre.cancellationsAndReversals)}`);
+    lines.push(`3. Receita Apos Cancelamentos (R$);${csvMask(dre.netRevenueAfterCancellations)}`);
+    lines.push(
+      `4. Taxas Efetivas InfinitePay Conciliadas (R$);${
+        hideRevenue
+          ? 'OCULTO'
+          : dre.hasEffectiveInfinitePayData
+          ? (-dre.effectiveInfinitePayFees).toFixed(2).replace('.', ',')
+          : 'Nao disponivel'
+      }`
+    );
+    lines.push(`5. CMV - Custo Mercadorias e Servicos (R$);${csvMask(-dre.cmvCost)}`);
+    lines.push(`6. Despesas Operacionais Pagas (R$);${csvMask(-dre.operatingExpenses)}`);
+    lines.push(`7. Resultado Operacional - Lucro Liquido Real (R$);${csvMask(dre.operatingResult)}`);
+    lines.push(`InfinitePay - Recebimento Liquido Conciliado (R$);${hideRevenue ? 'OCULTO' : dre.hasEffectiveInfinitePayData ? dre.reconciledNetReceivedTotal.toFixed(2).replace('.', ',') : 'Nao disponivel'}`);
+    lines.push(`InfinitePay - Taxas Estimadas PDV (Informativo Separado) (R$);${csvMask(dre.pdvEstimatedFeesTotal)}`);
+    lines.push(`InfinitePay - Movimentacoes Pendentes NAO Confirmadas (${dre.pendingCount}) (R$);${csvMask(dre.pendingGrossTotal)}`);
+    lines.push(`InfinitePay - Movimentacoes Divergentes (${dre.divergentCount}) (R$);${csvMask(dre.divergentGrossTotal)}`);
+    lines.push(`Contratos - Recebimentos Confirmados (R$);${csvMask(metrics.contractsReceiptsTotal)}`);
+    lines.push(`Contratos - Estornos (R$);${csvMask(-metrics.contractsReversalsTotal)}`);
+    lines.push(`Contratos - Liquido Realizado (R$);${csvMask(metrics.contractsNetTotal)}`);
+    lines.push(`Lucro Bruto Apos Taxas e CMV (R$);${csvMask(metrics.grossProfit)}`);
     lines.push('');
     lines.push('RESUMO POR VENDEDOR');
     lines.push('Vendedor;Qtd Vendas;Bruto Vendas (R$);Custo Vendas (R$);Liquido Vendas (R$);Qtd OS;Bruto OS (R$);Mao de Obra OS (R$);Pecas OS (R$);Custo OS (R$);Liquido OS (R$);Valor Bruto Geral (R$);Custo Geral (R$);Faturamento Liquido Geral (R$);Gastos Vendedor (R$);Lucro Bruto (R$);Lucro Liquido Real (R$);Comissao (%);Comissao Estimada (R$)');
@@ -921,7 +1031,10 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
             {maskVal(metrics.netProfit)}
           </h3>
           <p className="text-[10px] text-slate-400 mt-1">
-            Líquido - Custos - Gastos ({metrics.totalRevenue > 0 ? ((metrics.netProfit / metrics.totalRevenue) * 100).toFixed(1) : '0.0'}%)
+            {metrics.dreIntegration.hasEffectiveInfinitePayData
+              ? 'Líquido - Taxas InfinitePay - Custos - Gastos'
+              : 'Líquido - Custos - Gastos'}{' '}
+            ({metrics.totalRevenue > 0 ? ((metrics.netProfit / metrics.totalRevenue) * 100).toFixed(1) : '0.0'}%)
           </p>
         </div>
 
@@ -990,6 +1103,226 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
             </div>
           </div>
         </div>
+      </div>
+
+      {/* DEMONSTRATIVO DRE ESTRUTURADO (1 a 7) + SEPARAÇÃO INFINITEPAY */}
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4 shadow-xl" data-testid="dre-infinitepay-breakdown">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
+          <div>
+            <h3 className="text-sm font-bold text-white flex items-center gap-2">
+              <CreditCard className="w-4 h-4 text-emerald-400" />
+              <span>Demonstrativo do Resultado (DRE) &amp; Taxas Efetivas InfinitePay</span>
+            </h3>
+            <p className="text-[11px] text-slate-400 mt-0.5">
+              Separação explícita entre faturamento bruto das vendas, taxas efetivamente conciliadas no extrato CSV e recebimento líquido confirmado.
+            </p>
+          </div>
+          <span
+            className={`px-2.5 py-1 rounded-full text-[10px] font-bold border ${
+              metrics.dreIntegration.hasEffectiveInfinitePayData
+                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                : 'bg-slate-800 text-slate-300 border-slate-700'
+            }`}
+          >
+            {metrics.dreIntegration.hasEffectiveInfinitePayData
+              ? `${metrics.dreIntegration.reconciledCount} movimentação(ões) conciliada(s) na DRE`
+              : 'Taxas efetivas não disponíveis no período'}
+          </span>
+        </div>
+
+        {/* Os 3 valores-chave exigidos: Bruto x Taxas Efetivas x Líquido Recebido */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="p-3.5 rounded-xl bg-slate-950/80 border border-blue-500/25">
+            <span className="text-[10px] font-bold uppercase text-blue-300 block">
+              Faturamento Bruto (Vendas + OS + Contratos)
+            </span>
+            <strong className="text-lg font-black text-white mt-1 block">
+              {maskVal(metrics.totalRevenue)}
+            </strong>
+            <span className="text-[10px] text-slate-400 block mt-0.5">
+              Valor original das vendas preservado • Vendas no PDV: {maskVal(metrics.salesNet)}
+            </span>
+          </div>
+
+          <div className="p-3.5 rounded-xl bg-slate-950/80 border border-amber-500/25">
+            <span className="text-[10px] font-bold uppercase text-amber-300 block">
+              Taxas Efetivas InfinitePay (Conciliadas)
+            </span>
+            <strong className="text-lg font-black text-amber-300 mt-1 block">
+              {metrics.dreIntegration.hasEffectiveInfinitePayData
+                ? maskVal(metrics.dreIntegration.effectiveInfinitePayFees)
+                : 'Não disponível'}
+            </strong>
+            <span className="text-[10px] text-slate-400 block mt-0.5">
+              Estimado PDV (informativo separado): {maskVal(metrics.dreIntegration.pdvEstimatedFeesTotal)}
+              {metrics.dreIntegration.pdvWithoutFeeHistoryCount > 0 &&
+                ` • ${metrics.dreIntegration.pdvWithoutFeeHistoryCount} sem histórico`}
+            </span>
+          </div>
+
+          <div className="p-3.5 rounded-xl bg-slate-950/80 border border-emerald-500/25">
+            <span className="text-[10px] font-bold uppercase text-emerald-300 block">
+              Recebimento Líquido Confirmado (InfinitePay)
+            </span>
+            <strong className="text-lg font-black text-emerald-400 mt-1 block">
+              {metrics.dreIntegration.hasEffectiveInfinitePayData
+                ? maskVal(metrics.dreIntegration.reconciledNetReceivedTotal)
+                : 'Não disponível'}
+            </strong>
+            <span className="text-[10px] text-slate-400 block mt-0.5">
+              {metrics.dreIntegration.comparedCount > 0
+                ? `Dif. real vs estimado (${metrics.dreIntegration.comparedCount}): ${
+                    metrics.dreIntegration.estimatedVsActualFeeDiff > 0 ? '+' : ''
+                  }${maskVal(metrics.dreIntegration.estimatedVsActualFeeDiff)}`
+                : 'Somente conciliações confirmadas (pendentes ficam à parte)'}
+            </span>
+          </div>
+        </div>
+
+        {/* Estrutura DRE 1..7 */}
+        <div className="rounded-xl border border-slate-800 overflow-x-auto bg-slate-950/60">
+          <table className="w-full text-xs">
+            <tbody className="divide-y divide-slate-800/80">
+              <tr className="hover:bg-slate-800/30">
+                <td className="py-2.5 px-3 font-semibold text-slate-200">
+                  <div>1. (+) Receita bruta</div>
+                  <div className="text-[10px] font-normal text-slate-400 sm:hidden">
+                    Vendas + OS + Contratos recebidos + Cancelamentos brutos
+                  </div>
+                </td>
+                <td className="hidden sm:table-cell py-2.5 px-3.5 text-[11px] text-slate-400">
+                  Vendas + OS + Contratos recebidos + Cancelamentos brutos do período
+                </td>
+                <td className="py-2.5 px-3 text-right font-bold text-blue-300 whitespace-nowrap align-top">
+                  {maskVal(metrics.dreIntegration.grossRevenueBeforeCancellations)}
+                </td>
+              </tr>
+              <tr className="hover:bg-slate-800/30">
+                <td className="py-2.5 px-3 font-semibold text-slate-200">
+                  <div>2. (-) Cancelamentos e estornos</div>
+                  <div className="text-[10px] font-normal text-slate-400 sm:hidden">
+                    Vendas ({metrics.dreIntegration.cancelledSalesCount}), OS ({metrics.dreIntegration.cancelledWorkOrdersCount}) e estornos ({metrics.contractsReversalsCount})
+                  </div>
+                </td>
+                <td className="hidden sm:table-cell py-2.5 px-3.5 text-[11px] text-slate-400">
+                  Vendas canceladas ({metrics.dreIntegration.cancelledSalesCount}), OS canceladas ({metrics.dreIntegration.cancelledWorkOrdersCount}) e estornos de contratos ({metrics.contractsReversalsCount})
+                </td>
+                <td className="py-2.5 px-3 text-right font-bold text-rose-400 whitespace-nowrap align-top">
+                  {maskVal(-metrics.dreIntegration.cancellationsAndReversals)}
+                </td>
+              </tr>
+              <tr className="bg-slate-900/70">
+                <td className="py-2.5 px-3 font-extrabold text-white">
+                  <div>3. (=) Receita após cancelamentos</div>
+                  <div className="text-[10px] font-normal text-slate-400 sm:hidden">
+                    Descontos: {maskVal(metrics.totalDiscounts)}
+                  </div>
+                </td>
+                <td className="hidden sm:table-cell py-2.5 px-3.5 text-[11px] text-slate-400">
+                  Base líquida de cancelamentos (descontos concedidos: {maskVal(metrics.totalDiscounts)})
+                </td>
+                <td className="py-2.5 px-3 text-right font-black text-emerald-400 whitespace-nowrap align-top">
+                  {maskVal(metrics.dreIntegration.netRevenueAfterCancellations)}
+                </td>
+              </tr>
+              <tr className="hover:bg-slate-800/30">
+                <td className="py-2.5 px-3 font-semibold text-amber-200">
+                  <div>4. (-) Taxas efetivas InfinitePay</div>
+                  <div className="text-[10px] font-normal text-slate-400 sm:hidden">
+                    {metrics.dreIntegration.hasEffectiveInfinitePayData
+                      ? `${metrics.dreIntegration.reconciledCount} conciliada(s)`
+                      : 'Sem conciliações confirmadas'}
+                  </div>
+                </td>
+                <td className="hidden sm:table-cell py-2.5 px-3.5 text-[11px] text-slate-400">
+                  {metrics.dreIntegration.hasEffectiveInfinitePayData
+                    ? `Dedução única sobre ${metrics.dreIntegration.reconciledCount} transação(ões) conciliada(s) (estimativas PDV não somadas)`
+                    : 'Sem conciliações InfinitePay confirmadas neste período (não estimado retroativamente)'}
+                </td>
+                <td className="py-2.5 px-3 text-right font-bold text-amber-300 whitespace-nowrap align-top">
+                  {metrics.dreIntegration.hasEffectiveInfinitePayData
+                    ? maskVal(-metrics.dreIntegration.effectiveInfinitePayFees)
+                    : 'Não disponível'}
+                </td>
+              </tr>
+              <tr className="hover:bg-slate-800/30">
+                <td className="py-2.5 px-3 font-semibold text-slate-200">
+                  <div>5. (-) CMV (Custo das Mercadorias / Serviços)</div>
+                  <div className="text-[10px] font-normal text-slate-400 sm:hidden">
+                    Custo histórico em vendas e OS válidas
+                  </div>
+                </td>
+                <td className="hidden sm:table-cell py-2.5 px-3.5 text-[11px] text-slate-400">
+                  Custo histórico apurado em vendas válidas e ordens de serviço
+                </td>
+                <td className="py-2.5 px-3 text-right font-bold text-rose-400 whitespace-nowrap align-top">
+                  {maskVal(-metrics.dreIntegration.cmvCost)}
+                </td>
+              </tr>
+              <tr className="hover:bg-slate-800/30">
+                <td className="py-2.5 px-3 font-semibold text-slate-200">
+                  <div>6. (-) Despesas operacionais</div>
+                  <div className="text-[10px] font-normal text-slate-400 sm:hidden">
+                    Despesas pagas no período
+                  </div>
+                </td>
+                <td className="hidden sm:table-cell py-2.5 px-3.5 text-[11px] text-slate-400">
+                  Despesas efetivamente pagas no regime de caixa do período
+                </td>
+                <td className="py-2.5 px-3 text-right font-bold text-amber-400 whitespace-nowrap align-top">
+                  {maskVal(-metrics.dreIntegration.operatingExpenses)}
+                </td>
+              </tr>
+              <tr className="bg-purple-950/30 border-t-2 border-purple-500/40">
+                <td className="py-3 px-3 font-black text-white">
+                  <div>7. (=) Resultado operacional</div>
+                  <div className="text-[10px] font-normal text-slate-300 sm:hidden">
+                    Receita - Taxas - CMV - Despesas
+                  </div>
+                </td>
+                <td className="hidden sm:table-cell py-3 px-3.5 text-[11px] text-slate-300">
+                  Receita após cancelamentos - Taxas efetivas - CMV - Despesas operacionais
+                </td>
+                <td
+                  className={`py-3 px-3 text-right text-sm font-black whitespace-nowrap align-top ${
+                    metrics.dreIntegration.operatingResult >= 0 ? 'text-emerald-300' : 'text-rose-400'
+                  }`}
+                >
+                  {maskVal(metrics.dreIntegration.operatingResult)}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        {/* Alertas de integridade (pendentes, divergentes, possível dupla contagem manual ou venda cancelada) */}
+        {(metrics.dreIntegration.pendingCount > 0 ||
+          metrics.dreIntegration.divergentCount > 0 ||
+          metrics.dreIntegration.cancelledLinkedAlertCount > 0 ||
+          metrics.dreIntegration.suspectedFeeOverlapExpenses.length > 0) && (
+          <div className="space-y-2 text-[11px]">
+            {(metrics.dreIntegration.pendingCount > 0 || metrics.dreIntegration.divergentCount > 0) && (
+              <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200">
+                <strong>Atenção na Conciliação InfinitePay:</strong> existem{' '}
+                <strong>{metrics.dreIntegration.pendingCount} pendente(s)</strong> ({maskVal(metrics.dreIntegration.pendingGrossTotal)} bruto / taxas {maskVal(metrics.dreIntegration.pendingFeeTotal)}) e{' '}
+                <strong>{metrics.dreIntegration.divergentCount} divergente(s)</strong> ({maskVal(metrics.dreIntegration.divergentGrossTotal)} bruto / taxas {maskVal(metrics.dreIntegration.divergentFeeTotal)}) no período. Esses valores <strong>não</strong> são contabilizados como recebimento confirmado nem deduzidos da DRE até conciliação/revisão manual.
+              </div>
+            )}
+            {metrics.dreIntegration.cancelledLinkedAlertCount > 0 && (
+              <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-200">
+                <strong>Vendas canceladas com vínculo InfinitePay:</strong> {metrics.dreIntegration.cancelledLinkedAlertCount}{' '}
+                transação(ões) conciliada(s) aponta(m) para venda cancelada e não foi(ram) deduzida(s) na DRE de vendas válidas.
+              </div>
+            )}
+            {metrics.dreIntegration.suspectedFeeOverlapExpenses.length > 0 && (
+              <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200">
+                <strong>Aviso de possível sobreposição em Despesas Operacionais:</strong> foram localizados{' '}
+                {metrics.dreIntegration.suspectedFeeOverlapExpenses.length} lançamento(s) pago(s) cujo texto menciona taxa/cartão/InfinitePay (ex.:{' '}
+                <em>{metrics.dreIntegration.suspectedFeeOverlapExpenses.map((w) => w.description).slice(0, 3).join(', ')}</em>). Caso já estejam contemplados no extrato CSV conciliado, avalie manter apenas uma fonte para evitar dedução duplicada.
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* SEPARAÇÃO DE FATURAMENTO POR VENDEDOR */}
@@ -1466,43 +1799,44 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
                 Contratos (data efetiva de recebimentos e estornos confirmados) • Despesas (data de pagamento).
               </div>
 
-              {/* Resumo Consolidado */}
+              {/* Resumo Consolidado e DRE 1..7 */}
               <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
                 <div className="border border-gray-400 p-2 rounded">
-                  <div className="text-[10px] uppercase font-bold text-gray-600">Valor Bruto Geral</div>
-                  <div className="text-sm font-black">R$ {metrics.totalGross.toFixed(2)}</div>
+                  <div className="text-[10px] uppercase font-bold text-gray-600">1. Receita Bruta</div>
+                  <div className="text-sm font-black">{maskVal(metrics.dreIntegration.grossRevenueBeforeCancellations)}</div>
                 </div>
                 <div className="border border-gray-400 p-2 rounded">
-                  <div className="text-[10px] uppercase font-bold text-gray-600">Custo Total Geral</div>
-                  <div className="text-sm font-black">R$ {metrics.totalCost.toFixed(2)}</div>
+                  <div className="text-[10px] uppercase font-bold text-gray-600">2. Cancelamentos / Estornos</div>
+                  <div className="text-sm font-black text-red-700">{maskVal(-metrics.dreIntegration.cancellationsAndReversals)}</div>
                 </div>
                 <div className="border border-gray-400 p-2 rounded">
-                  <div className="text-[10px] uppercase font-bold text-gray-600">Total Gastos (Despesas)</div>
-                  <div className="text-sm font-black text-red-600">R$ {metrics.totalExpenses.toFixed(2)}</div>
+                  <div className="text-[10px] uppercase font-bold text-gray-600">3. Receita Após Cancel.</div>
+                  <div className="text-base font-black">{maskVal(metrics.dreIntegration.netRevenueAfterCancellations)}</div>
                 </div>
                 <div className="border border-gray-400 p-2 rounded">
-                  <div className="text-[10px] uppercase font-bold text-gray-600">Faturamento Líquido</div>
-                  <div className="text-base font-black">R$ {metrics.totalRevenue.toFixed(2)}</div>
-                </div>
-                <div className="border border-gray-400 p-2 rounded">
-                  <div className="text-[10px] uppercase font-bold text-gray-600">Lucro Líquido Real</div>
-                  <div className="text-sm font-black text-green-700">R$ {metrics.netProfit.toFixed(2)}</div>
-                </div>
-                <div className="border border-gray-400 p-2 rounded">
-                  <div className="text-[10px] uppercase font-bold text-gray-600">Vendas ({metrics.salesCount}) / OS ({metrics.osCount})</div>
-                  <div className="text-[11px] font-bold">
-                    PDV: R$ {metrics.salesNet.toFixed(2)} | OS: R$ {metrics.osNet.toFixed(2)}
-                  </div>
-                </div>
-                <div className="border border-gray-400 p-2 rounded sm:col-span-2">
-                  <div className="text-[10px] uppercase font-bold text-gray-600">Contratos (Realizado Líquido)</div>
+                  <div className="text-[10px] uppercase font-bold text-gray-600">4. Taxas InfinitePay (Reais)</div>
                   <div className="text-sm font-black">
-                    {metrics.contractsNetTotal < 0
-                      ? `- R$ ${Math.abs(metrics.contractsNetTotal).toFixed(2)}`
-                      : `R$ ${metrics.contractsNetTotal.toFixed(2)}`}
+                    {metrics.dreIntegration.hasEffectiveInfinitePayData
+                      ? maskVal(-metrics.dreIntegration.effectiveInfinitePayFees)
+                      : 'Não disponível'}
                   </div>
-                  <div className="text-[10px] text-gray-700">
-                    Receb.: R$ {metrics.contractsReceiptsTotal.toFixed(2)} ({metrics.contractsReceiptsCount}) | Estornos: - R$ {metrics.contractsReversalsTotal.toFixed(2)} ({metrics.contractsReversalsCount})
+                </div>
+                <div className="border border-gray-400 p-2 rounded">
+                  <div className="text-[10px] uppercase font-bold text-gray-600">5. CMV Geral</div>
+                  <div className="text-sm font-black">{maskVal(metrics.totalCost)}</div>
+                </div>
+                <div className="border border-gray-400 p-2 rounded">
+                  <div className="text-[10px] uppercase font-bold text-gray-600">6. Despesas Operacionais</div>
+                  <div className="text-sm font-black text-red-600">{maskVal(metrics.totalExpenses)}</div>
+                </div>
+                <div className="border border-gray-400 p-2 rounded">
+                  <div className="text-[10px] uppercase font-bold text-gray-600">7. Resultado Operacional</div>
+                  <div className="text-sm font-black text-green-700">{maskVal(metrics.netProfit)}</div>
+                </div>
+                <div className="border border-gray-400 p-2 rounded">
+                  <div className="text-[10px] uppercase font-bold text-gray-600">Contratos / Taxas Est. PDV</div>
+                  <div className="text-[10px] font-bold">
+                    Contratos: {maskVal(metrics.contractsNetTotal)} | Est. PDV: {maskVal(metrics.dreIntegration.pdvEstimatedFeesTotal)}
                   </div>
                 </div>
               </div>

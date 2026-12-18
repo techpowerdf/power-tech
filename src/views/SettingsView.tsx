@@ -71,6 +71,7 @@ import {
   UserFormDataState
 } from '../components/settings/TeamAndUsersSection';
 import { StoreOperationalSections } from '../components/settings/StoreOperationalSections';
+import { InfinitePayFeeConfig } from '../types';
 
 export type SettingsModuleTab = SettingsCategoryId;
 
@@ -544,7 +545,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       printerType: formData.printerType || 'termica_80mm',
       autoPrintAfterSave: Boolean(formData.autoPrintAfterSave),
       defaultSaleCopies: formData.defaultSaleCopies === 2 ? 2 : 1,
+      defaultSaleA4Layout: formData.defaultSaleA4Layout || 'meia_folha',
       defaultOsCopiesMode: formData.defaultOsCopiesMode || 'inteira',
+      ...(formData.infinitePayFees ? { infinitePayFees: formData.infinitePayFees } : {}),
       defaultTechnicianName: (formData.defaultTechnicianName || '').trim().toUpperCase(),
       quoteDefaultValidDays: Math.max(1, Math.min(365, Number(formData.quoteDefaultValidDays) || 10)),
       quoteDefaultNotes: (formData.quoteDefaultNotes || '').trim(),
@@ -574,6 +577,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setTimeout(() => setIsSaved(false), 3000);
     } catch (err: any) {
       setGlobalError(err?.message || 'Erro ao salvar configurações no servidor.');
+    } finally {
+      setIsSavingGlobal(false);
+    }
+  };
+
+  const handleSaveInfinitePayFees = async (nextConfig: InfinitePayFeeConfig) => {
+    setGlobalError(null);
+    setFormData((prev) => ({ ...prev, infinitePayFees: nextConfig }));
+    setIsSavingGlobal(true);
+    try {
+      await onSaveSettings({
+        infinitePayFees: nextConfig,
+        _expectedVersion: settings.settingsVersion
+      });
+      setIsSaved(true);
+      setTimeout(() => setIsSaved(false), 3000);
+    } catch (err: any) {
+      setGlobalError(err?.message || 'Erro ao salvar taxas InfinitePay.');
+      throw err;
     } finally {
       setIsSavingGlobal(false);
     }
@@ -1386,6 +1408,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               onAddExpenseCategory={handleAddExpenseCategory}
               onRemoveExpenseCategory={handleRemoveExpenseCategory}
               onRestoreDefaultExpenseCategories={handleRestoreDefaultExpenseCategories}
+              onSaveInfinitePayFees={handleSaveInfinitePayFees}
+              onSelectCategory={handleSelectCategory}
               currentUser={currentUser}
               onNavigateTab={onNavigateTab}
             />

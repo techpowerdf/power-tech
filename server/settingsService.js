@@ -1,3 +1,8 @@
+const {
+  InfinitePayFeeValidationError,
+  validateAndNormalizeInfinitePayFees
+} = require('./infinitePayFeeService');
+
 class SettingsServiceError extends Error {
   constructor(message, statusCode = 400, code = 'SETTINGS_VALIDATION_ERROR', extra = {}) {
     super(message);
@@ -11,6 +16,7 @@ class SettingsServiceError extends Error {
 const VALID_PIX_TYPES = new Set(['cpf', 'cnpj', 'telefone', 'email', 'aleatoria']);
 const VALID_PRINTER_TYPES = new Set(['termica_80mm', 'termica_58mm', 'a4']);
 const VALID_SALE_COPIES = new Set([1, 2]);
+const VALID_SALE_A4_LAYOUTS = new Set(['meia_folha', 'folha_inteira']);
 const VALID_OS_COPIES_MODES = new Set(['inteira', 'ambas', 'cliente']);
 const VALID_THEME_MODES = new Set(['escuro', 'claro', 'misto']);
 const VALID_FONT_FAMILIES = new Set(['system', 'inter', 'roboto', 'segoe', 'poppins', 'opensans', 'fira']);
@@ -99,7 +105,9 @@ const GLOBAL_STORE_SETTINGS_KEYS = new Set([
   'printerType',
   'autoPrintAfterSave',
   'defaultSaleCopies',
+  'defaultSaleA4Layout',
   'defaultOsCopiesMode',
+  'infinitePayFees',
   'defaultTechnicianName',
   'quoteDefaultValidDays',
   'quoteDefaultNotes',
@@ -327,6 +335,11 @@ function validateAndSanitizeSettingsPatch(patch = {}) {
         throw new SettingsServiceError('Número padrão de vias da venda deve ser 1 ou 2.', 400, 'INVALID_SALE_COPIES');
       }
       sanitized.defaultSaleCopies = num;
+    } else if (key === 'defaultSaleA4Layout') {
+      if (!VALID_SALE_A4_LAYOUTS.has(value)) {
+        throw new SettingsServiceError('Layout padrão A4 do recibo inválido.', 400, 'INVALID_SALE_A4_LAYOUT');
+      }
+      sanitized.defaultSaleA4Layout = value;
     } else if (key === 'defaultOsCopiesMode') {
       if (!VALID_OS_COPIES_MODES.has(value)) {
         throw new SettingsServiceError('Modo padrão de impressão de OS inválido.', 400, 'INVALID_OS_COPIES_MODE');
@@ -376,6 +389,15 @@ function validateAndSanitizeSettingsPatch(patch = {}) {
         throw new SettingsServiceError('recurringExpenses deve ser uma lista.', 400, 'INVALID_RECURRING_EXPENSES');
       }
       sanitized.recurringExpenses = value;
+    } else if (key === 'infinitePayFees') {
+      try {
+        sanitized.infinitePayFees = validateAndNormalizeInfinitePayFees(value);
+      } catch (feeErr) {
+        if (feeErr instanceof InfinitePayFeeValidationError || feeErr?.name === 'InfinitePayFeeValidationError') {
+          throw new SettingsServiceError(feeErr.message, feeErr.statusCode || 400, feeErr.code || 'INVALID_INFINITEPAY_FEES', feeErr.extra || {});
+        }
+        throw feeErr;
+      }
     } else if (key === 'storeName') {
       const clean = String(value ?? '').trim();
       if (!clean) {

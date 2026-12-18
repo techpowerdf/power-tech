@@ -823,7 +823,8 @@ export const sendSaleReceiptViaWhatsApp = async (
   customer?: Customer,
   preferredPlatform: 'auto' | 'web' | 'desktop' = 'auto',
   targetWindow?: Window | null,
-  onlyPdf: boolean = true
+  onlyPdf: boolean = true,
+  saleLayout?: 'inteira' | 'meia' | 'duas_vias'
 ): Promise<{ success: boolean; mode: string }> => {
   const storeDdd = storeSettings?.phone || storeSettings?.whatsapp || '';
   let targetPhone = cleanAndFormatPhoneNumber(
@@ -867,9 +868,22 @@ export const sendSaleReceiptViaWhatsApp = async (
   try {
     const token = sale.receiptToken || (sale.number ? String(sale.number) : sale.id);
     if (token) {
-      const pdfUrl = `/api/public/sales/receipt/${encodeURIComponent(token)}/pdf`;
+      const effectiveLayout =
+        saleLayout ||
+        (storeSettings?.defaultSaleCopies === 2
+          ? 'duas_vias'
+          : storeSettings?.defaultSaleA4Layout === 'folha_inteira'
+          ? 'inteira'
+          : 'meia');
+      const pdfUrl = `/api/public/sales/receipt/${encodeURIComponent(token)}/pdf?layout=${encodeURIComponent(effectiveLayout)}`;
       const clientName = (sale.customerName || 'Cliente').trim().replace(/[\\/:*?"<>|]/g, '_');
-      const filename = `Recibo ${sale.number || '0'} - ${clientName}.pdf`;
+      const suffix =
+        effectiveLayout === 'inteira'
+          ? '_Folha_A4'
+          : effectiveLayout === 'duas_vias'
+          ? '_2Vias'
+          : '';
+      const filename = `Recibo ${sale.number || '0'} - ${clientName}${suffix}.pdf`;
       await triggerPdfDownload(pdfUrl, filename);
     }
   } catch (e) {

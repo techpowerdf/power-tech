@@ -45,7 +45,14 @@ import {
   Users,
   Star
 } from 'lucide-react';
-import { Product, Customer, Sale, SaleItem, StoreSettings, WorkOrder, Seller, ServiceItem, Quote } from '../types';
+import { Product, Customer, Sale, SaleItem, SalePaymentMethod, SalePaymentSplit, StoreSettings, WorkOrder, Seller, ServiceItem, Quote } from '../types';
+import {
+  CREDIT_INSTALLMENT_OPTIONS,
+  calculateSafeInfinitePayPreview,
+  formatFeePercent,
+  getPaymentModalityLabel,
+  lookupFeeRule
+} from '../utils/infinitePayFees';
 import { openWhatsAppWithText, formatSaleReceiptWhatsAppMessage, sendSaleReceiptViaWhatsApp } from '../services/whatsapp';
 import { lookupCNPJ, formatCNPJ, cleanDigits } from '../services/cnpj';
 import { SendWhatsAppModal } from '../components/SendWhatsAppModal';
@@ -371,9 +378,11 @@ export const PosView: React.FC<PosViewProps> = ({
 
   // Modal de Pagamento
   const [isCheckoutOpen, setIsCheckoutOpen] = useState<boolean>(false);
-  const [paymentMethod, setPaymentMethod] = useState<'dinheiro' | 'pix' | 'debito' | 'credito' | 'faturado'>('dinheiro');
+  const [paymentMethod, setPaymentMethod] = useState<SalePaymentMethod>('dinheiro');
   const [receivedAmount, setReceivedAmount] = useState<number>(0);
   const [installments, setInstallments] = useState<number>(1);
+  const [isSplitPayment, setIsSplitPayment] = useState<boolean>(false);
+  const [paymentSplits, setPaymentSplits] = useState<SalePaymentSplit[]>([]);
   const [shouldEmitNFe, setShouldEmitNFe] = useState<boolean>(false);
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
@@ -912,11 +921,33 @@ export const PosView: React.FC<PosViewProps> = ({
   const totalCents = Math.max(0, subtotalCents - effectiveDiscountCents);
   const total = fromCents(totalCents);
   const receivedAmountCents = Math.max(0, toCents(receivedAmount));
-  const changeAmount =
-    paymentMethod === 'dinheiro'
-      ? fromCents(Math.max(0, receivedAmountCents - totalCents))
-      : 0;
-  const isCashInsufficient = paymentMethod === 'dinheiro' && receivedAmountCents < totalCents;
+  const splitSumCents = useMemo(
+    () => paymentSplits.reduce((acc, sp) => acc + Math.max(0, toCents(sp.amount || 0)), 0),
+    [paymentSplits]
+  );
+  const splitDiffCents = totalCents - splitSumCents;
+  const hasCashInPayment = isSplitPayment
+    ? paymentSplits.some((sp) => sp.method === 'dinheiro')
+    : paymentMethod === 'dinheiro';
+  const changeAmount = hasCashInPayment
+    ? fromCents(Math.max(0, receivedAmountCents - totalCents))
+    : 0;
+  const isCashInsufficient = hasCashInPayment && receivedAmountCents < totalCents;
+  const isSplitInvalid =
+    isSplitPayment &&
+    (paymentSplits.length === 0 ||
+      paymentSplits.some((sp) => toCents(sp.amount || 0) <= 0) ||
+      Math.abs(splitDiffCents) > 1);
+
+  const feePreview = useMemo(() => {
+    const firstSplit = isSplitPayment && paymentSplits.length > 0 ? paymentSplits[0] : null;
+    return calculateSafeInfinitePayPreview(storeSettings?.infinitePayFees, {
+      grossTotal: total,
+      paymentMethod: firstSplit ? firstSplit.method : paymentMethod,
+      installments: firstSplit ? firstSplit.installments || 1 : installments,
+      paymentSplits: isSplitPayment ? paymentSplits : undefined
+    });
+  }, [storeSettings?.infinitePayFees, total, paymentMethod, installments, isSplitPayment, paymentSplits]);
 
   useEffect(() => {
     if (toCents(discount) > subtotalCents) {
@@ -946,8 +977,73 @@ export const PosView: React.FC<PosViewProps> = ({
       return;
     }
     setCheckoutError(null);
+    setIsSplitPayment(false);
+    setPaymentSplits([]);
     setReceivedAmount(total);
     setIsCheckoutOpen(true);
+  };
+
+  const handleToggleSplitPayment = () => {
+    setCheckoutError(null);
+    if (!isSplitPayment) {
+      const halfCents = Math.floor(totalCents / 2);
+      const restCents = Math.max(0, totalCents - halfCents);
+      const secondMethod: SalePaymentMethod = paymentMethod === 'pix' ? 'credito' : 'pix';
+      setPaymentSplits([
+        {
+          id: 'split-1',
+          method: paymentMethod,
+          amount: fromCents(halfCents),
+          installments: paymentMethod === 'credito' ? installments : 1
+        },
+        {
+          id: 'split-2',
+          method: secondMethod,
+          amount: fromCents(restCents),
+          installments: 1
+        }
+      ]);
+      setReceivedAmount(total);
+      setIsSplitPayment(true);
+    } else {
+      if (paymentSplits[0]) {
+        setPaymentMethod(paymentSplits[0].method);
+        setInstallments(paymentSplits[0].installments || 1);
+      }
+      setIsSplitPayment(false);
+      setPaymentSplits([]);
+    }
+  };
+
+  const handleAddSplitRow = () => {
+    const remainingCents = Math.max(0, totalCents - splitSumCents);
+    setPaymentSplits((prev) => [
+      ...prev,
+      {
+        id: `split-${Date.now()}-${prev.length + 1}`,
+        method: 'credito',
+        amount: fromCents(remainingCents),
+        installments: 1
+      }
+    ]);
+  };
+
+  const handleUpdateSplitRow = (idx: number, patch: Partial<SalePaymentSplit>) => {
+    setPaymentSplits((prev) =>
+      prev.map((row, i) => {
+        if (i !== idx) return row;
+        const nextMethod = patch.method || row.method;
+        return {
+          ...row,
+          ...patch,
+          installments: nextMethod === 'credito' ? Math.max(1, Math.min(12, Number(patch.installments ?? row.installments ?? 1))) : 1
+        };
+      })
+    );
+  };
+
+  const handleRemoveSplitRow = (idx: number) => {
+    setPaymentSplits((prev) => prev.filter((_, i) => i !== idx));
   };
 
   const buildSaleFingerprint = (payload: Partial<Sale>) =>
@@ -959,6 +1055,11 @@ export const PosView: React.FC<PosViewProps> = ({
       total: Number(payload.total || 0),
       paymentMethod: payload.paymentMethod || 'dinheiro',
       installments: Number(payload.installments || 1),
+      paymentSplits: (payload.paymentSplits || []).map((sp) => ({
+        method: sp.method,
+        amount: Number(sp.amount || 0),
+        installments: Number(sp.installments || 1)
+      })),
       receivedAmount: Number(payload.receivedAmount || 0),
       warrantyDays: Number(payload.warrantyDays ?? 90),
       fiscalStatus: payload.fiscalStatus || 'nao_emitida',
@@ -1004,7 +1105,28 @@ export const PosView: React.FC<PosViewProps> = ({
       return;
     }
 
-    if (paymentMethod === 'dinheiro' && (!Number.isFinite(Number(receivedAmount)) || receivedAmountCents < totalCents)) {
+    if (isSplitPayment) {
+      if (paymentSplits.length === 0) {
+        const msg = 'Adicione ao menos uma forma de pagamento.';
+        setCheckoutError(msg);
+        alert(msg);
+        return;
+      }
+      if (paymentSplits.some((sp) => toCents(sp.amount || 0) <= 0)) {
+        const msg = 'Todas as formas de pagamento divididas devem ter valor maior que R$ 0,00.';
+        setCheckoutError(msg);
+        alert(msg);
+        return;
+      }
+      if (Math.abs(splitDiffCents) > 1) {
+        const msg = `A soma das formas de pagamento (R$ ${fromCents(splitSumCents).toFixed(2)}) deve fechar exatamente com o total da venda (R$ ${total.toFixed(2)}).`;
+        setCheckoutError(msg);
+        alert(msg);
+        return;
+      }
+    }
+
+    if (hasCashInPayment && (!Number.isFinite(Number(receivedAmount)) || receivedAmountCents < totalCents)) {
       const msg = `Valor recebido em dinheiro (R$ ${fromCents(receivedAmountCents).toFixed(2)}) não pode ser inferior ao total da venda (R$ ${total.toFixed(2)}).`;
       setCheckoutError(msg);
       alert(msg);
@@ -1039,6 +1161,31 @@ export const PosView: React.FC<PosViewProps> = ({
         return it;
       });
 
+      const normalizedSplitsForPayload: SalePaymentSplit[] | undefined = isSplitPayment
+        ? paymentSplits.map((sp) => ({
+            method: sp.method,
+            amount: fromCents(toCents(sp.amount)),
+            installments: sp.method === 'credito' ? Math.max(1, Math.min(12, Math.round(Number(sp.installments) || 1))) : 1
+          }))
+        : undefined;
+
+      let dominantSplit = normalizedSplitsForPayload?.[0];
+      if (normalizedSplitsForPayload && dominantSplit) {
+        for (const sp of normalizedSplitsForPayload) {
+          if (toCents(sp.amount) > toCents(dominantSplit.amount)) {
+            dominantSplit = sp;
+          }
+        }
+      }
+
+      const resolvedPaymentMethod: SalePaymentMethod = dominantSplit ? dominantSplit.method : paymentMethod;
+      const resolvedInstallments =
+        resolvedPaymentMethod === 'credito'
+          ? dominantSplit
+            ? dominantSplit.installments || 1
+            : installments
+          : 1;
+
       const basePayload: Partial<Sale> = {
         customerId: customerId || undefined,
         customerName: selectedCustomer ? selectedCustomer.name : 'Consumidor Final',
@@ -1053,9 +1200,10 @@ export const PosView: React.FC<PosViewProps> = ({
         discount: effectiveDiscount,
         total,
         warrantyDays: saleWarrantyDays,
-        paymentMethod,
-        installments: paymentMethod === 'credito' ? installments : 1,
-        receivedAmount: paymentMethod === 'dinheiro' ? fromCents(receivedAmountCents) : total,
+        paymentMethod: resolvedPaymentMethod,
+        installments: resolvedInstallments,
+        ...(normalizedSplitsForPayload ? { paymentSplits: normalizedSplitsForPayload } : {}),
+        receivedAmount: hasCashInPayment ? fromCents(receivedAmountCents) : total,
         changeAmount,
         fiscalStatus: shouldEmitNFe ? 'solicitada' : 'nao_emitida'
       };
@@ -1076,6 +1224,8 @@ export const PosView: React.FC<PosViewProps> = ({
       pendingSaleFingerprintRef.current = '';
       setCheckoutError(null);
       setIsCheckoutOpen(false);
+      setIsSplitPayment(false);
+      setPaymentSplits([]);
       setCartItems([]);
       setDiscount(0);
       setNotes('');
@@ -2162,7 +2312,22 @@ export const PosView: React.FC<PosViewProps> = ({
                           </td>
                           <td className="p-3">
                             <div className="flex flex-col gap-1 items-start">
-                              {getPaymentBadge(sale.paymentMethod, sale.installments)}
+                              {sale.paymentSplits && sale.paymentSplits.length > 1 ? (
+                                <div className="space-y-1">
+                                  <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-violet-500/20 text-violet-300 border border-violet-500/30 inline-block whitespace-nowrap">
+                                    Pagamento Dividido ({sale.paymentSplits.length} formas)
+                                  </span>
+                                  <div className="text-[10px] text-slate-400 space-y-0.5">
+                                    {sale.paymentSplits.map((sp, sIdx) => (
+                                      <div key={sIdx}>
+                                        {getPaymentModalityLabel(sp.method, sp.installments)}: R$ {Number(sp.amount || 0).toFixed(2)}
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              ) : (
+                                getPaymentBadge(sale.paymentMethod, sale.installments)
+                              )}
                               {!isCancelled && sale.paymentStatus === 'pendente' && (
                                 <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">
                                   Pgto Pendente
@@ -2186,9 +2351,34 @@ export const PosView: React.FC<PosViewProps> = ({
                                 R$ {sale.total.toFixed(2)}
                               </span>
                             ) : (
-                              <span className="text-emerald-400">
-                                R$ {sale.total.toFixed(2)}
-                              </span>
+                              <div>
+                                <span className="text-emerald-400 block">
+                                  R$ {sale.total.toFixed(2)}
+                                </span>
+                                {sale.paymentFeeSummary && (
+                                  <span
+                                    className="text-[10px] font-semibold block mt-0.5"
+                                    title="Registro histórico da taxa InfinitePay apurada no momento da venda"
+                                  >
+                                    {sale.paymentFeeSummary.calculationStatus === 'complete' &&
+                                    sale.paymentFeeSummary.estimatedFeeTotal !== null &&
+                                    sale.paymentFeeSummary.estimatedNetTotal !== null ? (
+                                      <span className="text-slate-400">
+                                        Taxa: -R$ {sale.paymentFeeSummary.estimatedFeeTotal.toFixed(2)} &bull; Líq.:{' '}
+                                        <span className="text-cyan-300">
+                                          R$ {sale.paymentFeeSummary.estimatedNetTotal.toFixed(2)}
+                                        </span>
+                                      </span>
+                                    ) : sale.paymentFeeSummary.calculationStatus === 'partial' ? (
+                                      <span className="text-amber-300/90">
+                                        Taxa parcial: -R$ {Number(sale.paymentFeeSummary.appliedFeeTotal || 0).toFixed(2)}
+                                      </span>
+                                    ) : (
+                                      <span className="text-slate-500">Taxa não cadastrada</span>
+                                    )}
+                                  </span>
+                                )}
+                              </div>
                             )}
                           </td>
                           <td className="p-3 text-center">
@@ -2707,9 +2897,9 @@ export const PosView: React.FC<PosViewProps> = ({
             if (e.target === e.currentTarget) setIsCheckoutOpen(false);
           }}
         >
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-xl max-h-[92vh] overflow-y-auto shadow-2xl">
             {/* Cabeçalho do Modal */}
-            <div className="p-4 bg-slate-950 border-b border-slate-800 flex items-center justify-between">
+            <div className="p-4 bg-slate-950 border-b border-slate-800 flex items-center justify-between sticky top-0 z-10">
               <div className="flex items-center gap-2">
                 <Receipt className="w-5 h-5 text-emerald-400" />
                 <h3 className="font-bold text-white text-sm">Recebimento & Fechamento de Venda</h3>
@@ -2737,7 +2927,7 @@ export const PosView: React.FC<PosViewProps> = ({
               <div className="bg-slate-950 border border-slate-800 p-4 rounded-xl flex items-center justify-between">
                 <div>
                   <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
-                    Valor Total a Receber
+                    Valor Bruto da Venda
                   </span>
                   <h2 className="text-2xl font-black text-emerald-400">
                     R$ {total.toFixed(2)}
@@ -2753,45 +2943,167 @@ export const PosView: React.FC<PosViewProps> = ({
                 </div>
               </div>
 
-              {/* Formas de Pagamento */}
-              <div>
-                <label className="text-xs font-bold text-slate-300 uppercase tracking-wider block mb-2">
-                  Forma de Pagamento
-                </label>
-                <div className="grid grid-cols-3 gap-2">
-                  {[
-                    { id: 'dinheiro', label: 'Dinheiro', icon: DollarSign },
-                    { id: 'pix', label: 'PIX Instantâneo', icon: QrCode },
-                    { id: 'debito', label: 'Cartão Débito', icon: CreditCard },
-                    { id: 'credito', label: 'Cartão Crédito', icon: CreditCard },
-                    { id: 'faturado', label: 'Faturado / A Prazo', icon: Receipt }
-                  ].map((m) => {
-                    const Icon = m.icon;
-                    const isSelected = paymentMethod === m.id;
-                    return (
+              {/* Formas de Pagamento (Única ou Dividida) */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-bold text-slate-300 uppercase tracking-wider">
+                    Forma de Pagamento
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleToggleSplitPayment}
+                    data-testid="pos-toggle-split-payment"
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                      isSplitPayment
+                        ? 'bg-violet-600/20 border-violet-500/60 text-violet-300'
+                        : 'bg-slate-950 border-slate-700 text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {isSplitPayment ? 'Usar Forma Única' : 'Dividir Pagamento'}
+                  </button>
+                </div>
+
+                {!isSplitPayment ? (
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      { id: 'dinheiro', label: 'Dinheiro', icon: DollarSign },
+                      { id: 'pix', label: 'PIX Instantâneo', icon: QrCode },
+                      { id: 'debito', label: 'Cartão Débito', icon: CreditCard },
+                      { id: 'credito', label: 'Cartão Crédito', icon: CreditCard },
+                      { id: 'faturado', label: 'Faturado / A Prazo', icon: Receipt }
+                    ].map((m) => {
+                      const Icon = m.icon;
+                      const isSelected = paymentMethod === m.id;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => setPaymentMethod(m.id as any)}
+                          className={`p-3 rounded-xl border flex flex-col items-center justify-center gap-1.5 transition ${
+                            isSelected
+                              ? 'bg-blue-600/20 border-blue-500 text-white font-bold'
+                              : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white hover:bg-slate-850'
+                          }`}
+                        >
+                          <Icon className={`w-4 h-4 ${isSelected ? 'text-blue-400' : 'text-slate-400'}`} />
+                          <span className="text-[11px] text-center leading-tight">{m.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="p-3 bg-slate-950 rounded-xl border border-slate-800 space-y-2.5">
+                    {paymentSplits.map((sp, idx) => (
+                      <div
+                        key={sp.id || idx}
+                        className="p-2.5 rounded-lg bg-slate-900 border border-slate-800 space-y-2"
+                      >
+                        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                          <select
+                            value={sp.method}
+                            onChange={(e) => handleUpdateSplitRow(idx, { method: e.target.value as SalePaymentMethod })}
+                            className="flex-1 min-w-[130px] bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white font-semibold"
+                          >
+                            <option value="dinheiro">Dinheiro</option>
+                            <option value="pix">PIX Instantâneo</option>
+                            <option value="debito">Cartão Débito</option>
+                            <option value="credito">Cartão Crédito</option>
+                            <option value="faturado">Faturado / A Prazo</option>
+                          </select>
+
+                          {sp.method === 'credito' && (
+                            <select
+                              value={sp.installments || 1}
+                              onChange={(e) => handleUpdateSplitRow(idx, { installments: parseInt(e.target.value, 10) || 1 })}
+                              className="w-24 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white font-semibold"
+                            >
+                              {CREDIT_INSTALLMENT_OPTIONS.map((n) => (
+                                <option key={n} value={n}>
+                                  {n === 1 ? '1x (à vista)' : `${n}x`}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+
+                          <div className="flex items-center gap-1">
+                            <span className="text-xs text-slate-400">R$</span>
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              value={sp.amount}
+                              onChange={(e) => {
+                                const parsed = parseFloat(e.target.value);
+                                handleUpdateSplitRow(idx, {
+                                  amount: Number.isFinite(parsed) && parsed >= 0 ? fromCents(toCents(parsed)) : 0
+                                });
+                              }}
+                              className="w-24 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-right text-xs text-white font-bold"
+                            />
+                          </div>
+
+                          {Math.abs(splitDiffCents) > 1 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleUpdateSplitRow(idx, {
+                                  amount: fromCents(Math.max(0, toCents(sp.amount || 0) + splitDiffCents))
+                                })
+                              }
+                              className="px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] font-bold text-blue-300"
+                              title="Ajustar esta linha para fechar exatamente o total da venda"
+                            >
+                              Completar
+                            </button>
+                          )}
+
+                          {paymentSplits.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveSplitRow(idx)}
+                              className="p-1.5 rounded-lg text-rose-400 hover:bg-rose-500/15"
+                              title="Remover forma"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
                       <button
-                        key={m.id}
                         type="button"
-                        onClick={() => setPaymentMethod(m.id as any)}
-                        className={`p-3 rounded-xl border flex flex-col items-center justify-center gap-1.5 transition ${
-                          isSelected
-                            ? 'bg-blue-600/20 border-blue-500 text-white font-bold'
-                            : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white hover:bg-slate-850'
+                        onClick={handleAddSplitRow}
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-blue-300 font-bold inline-flex items-center gap-1"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Adicionar Forma</span>
+                      </button>
+
+                      <span
+                        className={`font-bold ${
+                          Math.abs(splitDiffCents) <= 1 ? 'text-emerald-400' : 'text-rose-400'
                         }`}
                       >
-                        <Icon className={`w-4 h-4 ${isSelected ? 'text-blue-400' : 'text-slate-400'}`} />
-                        <span className="text-[11px] text-center leading-tight">{m.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
+                        {Math.abs(splitDiffCents) <= 1
+                          ? `Divisão fechada: R$ ${fromCents(splitSumCents).toFixed(2)}`
+                          : splitDiffCents > 0
+                          ? `Faltam alocar: R$ ${fromCents(splitDiffCents).toFixed(2)}`
+                          : `Excedente: R$ ${fromCents(Math.abs(splitDiffCents)).toFixed(2)}`}
+                      </span>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Dinheiro: Troco */}
-              {paymentMethod === 'dinheiro' && (
+              {hasCashInPayment && (
                 <div className="p-3 bg-slate-950 rounded-xl border border-slate-800 space-y-2">
                   <div className="flex items-center justify-between">
-                    <label className="text-xs text-slate-300">Valor Recebido do Cliente:</label>
+                    <label className="text-xs text-slate-300">
+                      {isSplitPayment ? 'Total Recebido (Soma das Formas + Espécie):' : 'Valor Recebido do Cliente:'}
+                    </label>
                     <input
                       type="number"
                       min="0"
@@ -2824,23 +3136,111 @@ export const PosView: React.FC<PosViewProps> = ({
                 </div>
               )}
 
-              {/* Cartão de Crédito: Parcelamento */}
-              {paymentMethod === 'credito' && (
-                <div className="p-3 bg-slate-950 rounded-xl border border-slate-800 flex items-center justify-between">
+              {/* Cartão de Crédito: Parcelamento (1x a 12x) */}
+              {!isSplitPayment && paymentMethod === 'credito' && (
+                <div className="p-3 bg-slate-950 rounded-xl border border-slate-800 flex items-center justify-between gap-2">
                   <label className="text-xs text-slate-300">Parcelas:</label>
                   <select
                     value={installments}
-                    onChange={(e) => setInstallments(parseInt(e.target.value) || 1)}
+                    onChange={(e) => setInstallments(parseInt(e.target.value, 10) || 1)}
                     className="bg-slate-900 border border-slate-800 rounded px-3 py-1.5 text-xs text-white focus:outline-none focus:border-blue-500 font-semibold"
                   >
-                    {[1, 2, 3, 4, 5, 6, 10, 12].map((num) => (
-                      <option key={num} value={num}>
-                        {num}x de R$ {(total / num).toFixed(2)} {num === 1 ? '(à vista)' : 'sem juros'}
-                      </option>
-                    ))}
+                    {CREDIT_INSTALLMENT_OPTIONS.map((num) => {
+                      const { rule } = lookupFeeRule(storeSettings?.infinitePayFees, 'credito', num);
+                      const feeHint =
+                        rule && rule.enabled !== false
+                          ? `Taxa ${formatFeePercent(rule.ratePercent)}`
+                          : 'Taxa não cadastrada';
+                      return (
+                        <option key={num} value={num}>
+                          {num}x de R$ {(total / num).toFixed(2)} {num === 1 ? '(à vista)' : ''} — {feeHint}
+                        </option>
+                      );
+                    })}
                   </select>
                 </div>
               )}
+
+              {/* Resumo Financeiro InfinitePay (Estimativa em Tempo Real) */}
+              <div
+                data-testid="pos-infinitepay-fee-summary"
+                className="p-3.5 bg-slate-950 rounded-xl border border-slate-800 space-y-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-blue-300 flex items-center gap-1.5">
+                    <CreditCard className="w-3.5 h-3.5" />
+                    <span>Taxas InfinitePay &amp; Recebimento Líquido</span>
+                  </span>
+                  <span className="text-[11px] font-semibold text-slate-400">
+                    {feePreview.splits.length > 1
+                      ? `Pagamento dividido (${feePreview.splits.length} formas)`
+                      : feePreview.splits[0]?.modalityLabel || getPaymentModalityLabel(paymentMethod, installments)}
+                  </span>
+                </div>
+
+                {feePreview.calculationStatus === 'complete' ? (
+                  <div className="grid grid-cols-3 gap-2 pt-1 text-xs">
+                    <div className="p-2 rounded-lg bg-slate-900 border border-slate-800">
+                      <span className="text-[10px] text-slate-400 block">Valor Bruto</span>
+                      <strong className="text-white">R$ {feePreview.grossTotal.toFixed(2)}</strong>
+                    </div>
+                    <div className="p-2 rounded-lg bg-slate-900 border border-slate-800">
+                      <span className="text-[10px] text-slate-400 block">
+                        Taxa ({feePreview.splits.length === 1 ? formatFeePercent(feePreview.splits[0]?.feePercent) : 'Combinada'})
+                      </span>
+                      <strong className="text-amber-300">
+                        - R$ {Number(feePreview.estimatedFeeTotal || 0).toFixed(2)}
+                      </strong>
+                    </div>
+                    <div className="p-2 rounded-lg bg-slate-900 border border-emerald-500/30">
+                      <span className="text-[10px] text-slate-400 block">Líquido Estimado</span>
+                      <strong className="text-emerald-400">
+                        R$ {Number(feePreview.estimatedNetTotal ?? feePreview.grossTotal).toFixed(2)}
+                      </strong>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-200 text-[11px] flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-bold text-amber-300">
+                        {feePreview.calculationStatus === 'partial'
+                          ? 'Cálculo líquido total não disponível (parte das modalidades sem taxa cadastrada)'
+                          : 'Cálculo líquido não disponível'}
+                      </p>
+                      <p className="text-slate-300 mt-0.5">
+                        {feePreview.splits.find((s) => s.feeStatus === 'unavailable')?.unavailableReason ||
+                          'Nenhuma taxa cadastrada para esta modalidade/parcelamento em Configurações.'}
+                      </p>
+                      {feePreview.calculationStatus === 'partial' && (
+                        <p className="text-amber-300 font-semibold mt-1">
+                          Taxa apurada nas partes configuradas: - R$ {feePreview.appliedFeeTotal.toFixed(2)}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {feePreview.splits.length > 1 && (
+                  <div className="space-y-1 pt-1 border-t border-slate-800/80">
+                    {feePreview.splits.map((sp, spIdx) => (
+                      <div key={spIdx} className="flex items-center justify-between text-[11px] text-slate-300">
+                        <span>
+                          {sp.modalityLabel}: <strong>R$ {sp.grossAmount.toFixed(2)}</strong>
+                        </span>
+                        {sp.feeStatus === 'applied' ? (
+                          <span className="text-slate-300">
+                            {formatFeePercent(sp.feePercent)} (-R$ {Number(sp.feeAmount || 0).toFixed(2)}) &rarr;{' '}
+                            <strong className="text-emerald-400">R$ {Number(sp.netAmount || 0).toFixed(2)}</strong>
+                          </span>
+                        ) : (
+                          <span className="text-amber-300">Taxa não cadastrada</span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
 
               {/* Vendedor da Venda */}
               <div>
