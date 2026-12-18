@@ -14,7 +14,11 @@ import {
   Clock
 } from 'lucide-react';
 import { ExpenseCategory, RecurringExpenseRule, RecurringFrequency, StoreSettings } from '../../types';
-import { DEFAULT_EXPENSE_CATEGORIES, resolveCategoryIcon } from '../../views/ExpensesView';
+import {
+  findExpenseCategoryDef,
+  resolveCategoryIcon,
+  resolveExpenseCategories
+} from '../../views/ExpensesView';
 import { api } from '../../services/api';
 import { COST_CENTERS } from './ExpenseModal';
 import { getCurrentYearMonthLocal, getTodayIsoDateLocal } from '../../utils/receivableHelpers';
@@ -267,7 +271,7 @@ export const RecurringExpensesView: React.FC<RecurringExpensesViewProps> = ({
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
           {recurringRules.map((rule) => {
-            const catDef = DEFAULT_EXPENSE_CATEGORIES.find((c) => c.id === rule.category);
+            const catDef = findExpenseCategoryDef(rule.category, storeSettings);
             const CatIcon = resolveCategoryIcon(catDef?.iconName);
 
             return (
@@ -428,7 +432,7 @@ export const RecurringExpensesView: React.FC<RecurringExpensesViewProps> = ({
                     onChange={(e) => setCategory(e.target.value)}
                     className="w-full h-9 px-2 text-xs rounded-xl border border-slate-800 bg-slate-950 text-white focus:outline-none focus:border-blue-500"
                   >
-                    {DEFAULT_EXPENSE_CATEGORIES.map((cat) => (
+                    {resolveExpenseCategories(storeSettings).map((cat) => (
                       <option key={cat.id} value={cat.id}>
                         {cat.label}
                       </option>

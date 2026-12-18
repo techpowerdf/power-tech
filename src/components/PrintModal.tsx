@@ -33,6 +33,13 @@ import {
   prepareAndPrint,
   waitForElementResourcesReady
 } from '../utils/pdfGenerator';
+import {
+  formatPixSummary,
+  resolveDefaultOsCopiesMode,
+  resolveDefaultSaleCopies,
+  resolveInitialPrintFormat,
+  resolveThermalPaperWidth
+} from '../utils/storeDocumentHelpers';
 
 const WhatsAppIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
   <svg className={className} viewBox="0 0 24 24" fill="currentColor">
@@ -57,10 +64,15 @@ export const PrintModal: React.FC<PrintModalProps> = ({
   initialOSCopiesMode,
   onClose
 }) => {
-  const [printFormat, setPrintFormat] = useState<'a4' | 'termica'>('a4');
-  const [saleCopies, setSaleCopies] = useState<1 | 2>(1);
-  const [osCopiesMode, setOsCopiesMode] = useState<'inteira' | 'ambas' | 'cliente'>(
-    initialOSCopiesMode || 'inteira'
+  const [printFormat, setPrintFormat] = useState<'a4' | 'termica'>(() =>
+    resolveInitialPrintFormat(type, storeSettings)
+  );
+  const [thermalPaperWidth, setThermalPaperWidth] = useState<'58mm' | '80mm'>(() =>
+    resolveThermalPaperWidth(storeSettings)
+  );
+  const [saleCopies, setSaleCopies] = useState<1 | 2>(() => resolveDefaultSaleCopies(storeSettings));
+  const [osCopiesMode, setOsCopiesMode] = useState<'inteira' | 'ambas' | 'cliente'>(() =>
+    resolveDefaultOsCopiesMode(initialOSCopiesMode, storeSettings)
   );
   const [mobileZoomMode, setMobileZoomMode] = useState<'fit' | '100'>('fit');
   const [viewportWidth, setViewportWidth] = useState<number>(() =>
@@ -182,7 +194,7 @@ export const PrintModal: React.FC<PrintModalProps> = ({
       const os = data as WorkOrder;
       const suffix =
         printFormat === 'termica'
-          ? '_Termica_80mm'
+          ? `_Termica_${thermalPaperWidth}`
           : osCopiesMode === 'cliente'
           ? '_Via_Cliente'
           : osCopiesMode === 'inteira'
@@ -191,7 +203,8 @@ export const PrintModal: React.FC<PrintModalProps> = ({
       filename = `${os.number || '0'} - ${cleanClient}${suffix}.pdf`;
     } else if (type === 'sale') {
       const sale = data as Sale;
-      filename = `Recibo ${sale.number || '0'} - ${cleanClient}.pdf`;
+      const thermalSuffix = printFormat === 'termica' ? `_Termica_${thermalPaperWidth}` : '';
+      filename = `Recibo ${sale.number || '0'} - ${cleanClient}${thermalSuffix}.pdf`;
     } else {
       const quote = data as Quote;
       filename = `Orcamento_${quote.number || quote.id?.slice(-4) || '0'}_${cleanClient}.pdf`;
@@ -320,7 +333,7 @@ export const PrintModal: React.FC<PrintModalProps> = ({
                   {defaultStore.street}, {defaultStore.number} - {defaultStore.neighborhood} - {defaultStore.city}/{defaultStore.state}
                 </p>
                 <p className="text-xs text-slate-600">
-                  Telefone/WhatsApp: {defaultStore.phone} | PIX: {defaultStore.pixKey}
+                  Telefone/WhatsApp: {defaultStore.phone} {defaultStore.pixKey ? `| PIX (${formatPixSummary(defaultStore.pixKey, defaultStore.pixType)})` : ''}
                 </p>
               </div>
             </div>
@@ -476,6 +489,11 @@ export const PrintModal: React.FC<PrintModalProps> = ({
             <p className="whitespace-pre-line">
               {formatDynamicWorkOrderWarrantyTerms(os, defaultStore.warrantyTerms)}
             </p>
+            {defaultStore.documentFooterNote && (
+              <p className="mt-1.5 pt-1 border-t border-slate-200 text-[9.5px] font-medium text-slate-500">
+                {defaultStore.documentFooterNote}
+              </p>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-8 text-center text-xs pt-3">
@@ -806,7 +824,7 @@ export const PrintModal: React.FC<PrintModalProps> = ({
                 </div>
               )}
 
-              {/* Format toggle: A4 ou Térmica */}
+              {/* Format toggle: A4 ou Térmica (80mm / 58mm) */}
               <div className="bg-slate-800 p-0.5 rounded-lg flex text-xs">
                 <button
                   type="button"
@@ -819,12 +837,31 @@ export const PrintModal: React.FC<PrintModalProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setPrintFormat('termica')}
+                  onClick={() => {
+                    setPrintFormat('termica');
+                    setThermalPaperWidth('80mm');
+                  }}
                   className={`px-2.5 py-1 rounded-md font-medium transition ${
-                    printFormat === 'termica' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'
+                    printFormat === 'termica' && thermalPaperWidth === '80mm'
+                      ? 'bg-blue-600 text-white'
+                      : 'text-slate-400 hover:text-white'
                   }`}
                 >
-                  Térmica (80mm)
+                  Térmica 80mm
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPrintFormat('termica');
+                    setThermalPaperWidth('58mm');
+                  }}
+                  className={`px-2.5 py-1 rounded-md font-medium transition ${
+                    printFormat === 'termica' && thermalPaperWidth === '58mm'
+                      ? 'bg-blue-600 text-white'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  58mm
                 </button>
               </div>
 
@@ -992,7 +1029,7 @@ export const PrintModal: React.FC<PrintModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setPrintFormat('a4')}
-                  className={`px-3 py-1.5 rounded-md font-bold transition ${
+                  className={`px-2.5 py-1.5 rounded-md font-bold transition ${
                     printFormat === 'a4' ? 'bg-blue-600 text-white shadow-xs' : 'text-slate-400'
                   }`}
                 >
@@ -1000,12 +1037,31 @@ export const PrintModal: React.FC<PrintModalProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setPrintFormat('termica')}
-                  className={`px-3 py-1.5 rounded-md font-bold transition ${
-                    printFormat === 'termica' ? 'bg-blue-600 text-white shadow-xs' : 'text-slate-400'
+                  onClick={() => {
+                    setPrintFormat('termica');
+                    setThermalPaperWidth('80mm');
+                  }}
+                  className={`px-2.5 py-1.5 rounded-md font-bold transition ${
+                    printFormat === 'termica' && thermalPaperWidth === '80mm'
+                      ? 'bg-blue-600 text-white shadow-xs'
+                      : 'text-slate-400'
                   }`}
                 >
                   80mm
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPrintFormat('termica');
+                    setThermalPaperWidth('58mm');
+                  }}
+                  className={`px-2.5 py-1.5 rounded-md font-bold transition ${
+                    printFormat === 'termica' && thermalPaperWidth === '58mm'
+                      ? 'bg-blue-600 text-white shadow-xs'
+                      : 'text-slate-400'
+                  }`}
+                >
+                  58mm
                 </button>
               </div>
             </div>
@@ -1227,7 +1283,7 @@ export const PrintModal: React.FC<PrintModalProps> = ({
                             {defaultStore.street}, {defaultStore.number} - {defaultStore.neighborhood} - {defaultStore.city}/{defaultStore.state}
                           </p>
                           <p className="text-xs text-slate-600">
-                            Tel: {defaultStore.phone} | PIX: {defaultStore.pixKey}
+                            Tel: {defaultStore.phone} {defaultStore.pixKey ? `| PIX (${formatPixSummary(defaultStore.pixKey, defaultStore.pixType)})` : ''}
                           </p>
                         </div>
                       </div>
@@ -1340,16 +1396,22 @@ export const PrintModal: React.FC<PrintModalProps> = ({
           </div>
         </div>
       ) : (
-            /* Térmica 80mm format */
+            /* Formato Térmico (80mm ou 58mm) */
             <div
               id="printable-thermal"
-              className="bg-white text-black font-mono w-[80mm] p-3 text-xs leading-snug shadow-md border-0"
+              data-thermal-width={thermalPaperWidth}
+              className={`bg-white text-black font-mono leading-snug shadow-md border-0 ${
+                thermalPaperWidth === '58mm' ? 'w-[58mm] p-2 text-[10px]' : 'w-[80mm] p-3 text-xs'
+              }`}
             >
               <div className="text-center pb-2 border-b border-dashed border-slate-300">
-                <p className="font-bold text-sm uppercase">{defaultStore.tradeName}</p>
+                <p className="font-bold text-sm uppercase">{defaultStore.tradeName || defaultStore.storeName}</p>
                 <p className="text-[11px]">CNPJ: {defaultStore.cnpj}</p>
                 <p className="text-[11px]">{defaultStore.street}, {defaultStore.number}</p>
                 <p className="text-[11px]">Tel/Zap: {defaultStore.phone}</p>
+                {defaultStore.pixKey && (
+                  <p className="text-[10px]">PIX ({formatPixSummary(defaultStore.pixKey, defaultStore.pixType)})</p>
+                )}
                 <p className="font-bold mt-1 uppercase text-sm">
                   {type === 'os' && `ORDEM DE SERVIÇO #${data.number}`}
                   {type === 'sale' && `CUPOM DE VENDA #${data.number}${(data as Sale).status === 'cancelada' ? ' (CANCELADO)' : ''}`}
@@ -1446,6 +1508,9 @@ export const PrintModal: React.FC<PrintModalProps> = ({
                   );
                 })()}
                 <p>Obrigado pela preferência!</p>
+                {defaultStore.documentFooterNote && (
+                  <p className="mt-1 text-[9.5px] font-semibold">{defaultStore.documentFooterNote}</p>
+                )}
               </div>
             </div>
           )}

@@ -679,7 +679,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             </div>
 
             {/* Mobile: Cards Responsivos (< md) */}
-            <div className="md:hidden divide-y divide-slate-800/80">
+            <div className="md:hidden app-mobile-record-list p-2.5 space-y-2.5">
               {filteredProducts.length > 0 ? (
                 filteredProducts.map((p) => {
                   const isPhysical = p.category !== 'mao_de_obra';
@@ -691,7 +691,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   return (
                     <div
                       key={p.id}
-                      className={`p-3.5 space-y-2.5 ${!isProductActive ? 'opacity-70' : ''}`}
+                      className={`app-mobile-record-card rounded-xl border border-slate-800/70 p-3.5 space-y-2.5 ${!isProductActive ? 'opacity-70' : ''}`}
                     >
                       <div className="flex items-start justify-between gap-2.5">
                         <div className="flex items-center gap-2.5 min-w-0 flex-1">

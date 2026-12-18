@@ -1,6 +1,7 @@
 import { WorkOrder, Sale, Quote, StoreSettings, Customer } from '../types';
 import { api } from './api';
 import { computeAggregateWarrantyDays, formatDynamicWarrantyTerms } from '../utils/warrantyHelpers';
+import { formatPixSummary } from '../utils/storeDocumentHelpers';
 import {
   savePdfWithLocationPicker,
   triggerBlobDownload,
@@ -627,7 +628,7 @@ export const formatSaleReceiptWhatsAppMessage = (
   msg += `${formatDynamicWarrantyTerms(saleWarrantyDays, store?.warrantyTerms, 'sale')}\n\n`;
 
   if (store?.pixKey) {
-    msg += `🔑 *Chave PIX:* ${store.pixKey}\n`;
+    msg += `🔑 *Chave PIX:* ${formatPixSummary(store.pixKey, store.pixType)}\n`;
   }
   if (address) {
     msg += `📍 *Endereço da Loja:* ${address}\n`;

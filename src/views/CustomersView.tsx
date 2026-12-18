@@ -423,7 +423,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
         </div>
 
         {/* Mobile: Cards Responsivos (< md) */}
-        <div className="md:hidden divide-y divide-slate-800/70">
+        <div className="md:hidden app-mobile-record-list p-2.5 space-y-2.5">
           {filteredCustomers.length === 0 ? (
             <div className="text-center py-8 text-slate-400 text-xs px-4">
               Nenhum cliente encontrado para os filtros atuais.
@@ -433,7 +433,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
               const info = activityMap.get(c.id);
               const isPj = info?.personType === 'pj';
               return (
-                <div key={c.id} className="p-3.5 space-y-2.5 bg-slate-900">
+                <div key={c.id} className="app-mobile-record-card rounded-xl border border-slate-800/70 p-3.5 space-y-2.5 bg-slate-900">
                   <div className="flex items-start justify-between gap-2">
                     <button
                       type="button"
@@ -441,7 +441,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                       className="text-left font-bold text-white hover:text-blue-400 flex flex-col group transition flex-1 min-w-0 app-customer-name"
                     >
                       <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="text-sm font-bold text-white group-hover:underline truncate">
+                        <span className="text-sm font-bold group-hover:underline truncate">
                           {c.name}
                         </span>
                         <History className="w-3.5 h-3.5 text-blue-400 opacity-80 shrink-0" />

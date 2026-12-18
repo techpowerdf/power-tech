@@ -540,6 +540,35 @@ export type FontFamily = 'system' | 'inter' | 'roboto' | 'segoe' | 'poppins' | '
 export type FontSizeText = 'pequeno' | 'padrao' | 'medio' | 'grande' | 'extra_grande';
 export type FontSizeHeading = 'compacto' | 'padrao' | 'grande' | 'destaque';
 export type FontSizeFooter = 'pequeno' | 'padrao' | 'medio' | 'grande';
+export type UiDensity = 'padrao' | 'compacta';
+
+export interface UserVisualPreferences {
+  themeMode?: ThemeMode;
+  fontFamily?: FontFamily;
+  fontSizeText?: FontSizeText;
+  fontSizeHeading?: FontSizeHeading;
+  fontSizeFooter?: FontSizeFooter;
+  uiDensity?: UiDensity;
+  sidebarCollapsed?: boolean;
+  dashboardLogoSize?: number;
+  storeNameFontSize?: number;
+  storeNameColor?: string;
+  selectionTabFontSize?: number;
+  selectionTabActiveColor?: string;
+  selectionTabTextColor?: string;
+  iconSizeGeneral?: number;
+  iconColorGeneral?: string;
+  badgeFontSize?: number;
+  badgePadding?: 'compacto' | 'padrao' | 'amplo' | 'destaque';
+  priceHighlightColor?: string;
+  primaryColor?: string;
+  statusColors?: Record<string, string>;
+  customerNameFontSize?: number;
+  customerNameColor?: string;
+  osNumberFontSize?: number;
+  osNumberColor?: string;
+  actionIconSize?: number;
+}
 
 export interface StoreSettings {
   storeName: string;
@@ -560,11 +589,19 @@ export interface StoreSettings {
   warrantyTerms: string;
   printerType: 'termica_80mm' | 'termica_58mm' | 'a4';
   autoPrintAfterSave: boolean;
+  defaultSaleCopies?: 1 | 2;
+  defaultOsCopiesMode?: 'inteira' | 'ambas' | 'cliente';
+  defaultTechnicianName?: string;
+  quoteDefaultValidDays?: number;
+  quoteDefaultNotes?: string;
+  documentFooterNote?: string;
   themeMode?: ThemeMode;
   fontFamily?: FontFamily;
   fontSizeText?: FontSizeText;
   fontSizeHeading?: FontSizeHeading;
   fontSizeFooter?: FontSizeFooter;
+  uiDensity?: UiDensity;
+  sidebarCollapsed?: boolean;
   systemUrl?: string;
   publicTrackingUrl?: string;
   tunnelActive?: boolean;
@@ -605,6 +642,9 @@ export interface StoreSettings {
   posAutoSendPdfWhatsApp?: boolean;
   osAutoSendPdfWhatsApp?: boolean;
   documentsDirectory?: string;
+  settingsVersion?: number;
+  _expectedVersion?: number;
+  updatedAt?: string;
 }
 
 export interface UserPermissions {
@@ -941,6 +981,7 @@ export interface AuthUser {
   name: string;
   role: 'admin' | 'operador' | 'tecnico' | 'atendente';
   permissions?: UserPermissions;
+  preferences?: UserVisualPreferences;
 }
 
 // === CONTRATOS DE EMPRESAS (FASE 3 - BLOCO 3.2) ===

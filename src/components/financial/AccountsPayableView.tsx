@@ -18,13 +18,18 @@ import {
   Trash2,
   Edit2
 } from 'lucide-react';
-import { Expense, ExpenseStatus, Seller } from '../../types';
-import { DEFAULT_EXPENSE_CATEGORIES, resolveCategoryIcon } from '../../views/ExpensesView';
+import { Expense, ExpenseStatus, Seller, StoreSettings } from '../../types';
+import {
+  findExpenseCategoryDef,
+  resolveCategoryIcon,
+  resolveExpenseCategories
+} from '../../views/ExpensesView';
 import { getTodayIsoDateLocal } from '../../utils/receivableHelpers';
 
 interface AccountsPayableViewProps {
   expenses: Expense[];
   sellers: Seller[];
+  storeSettings?: StoreSettings;
   onOpenPaymentModal: (expense: Expense) => void;
   onOpenEditModal: (expense: Expense) => void;
   onOpenCreateModal: () => void;
@@ -35,6 +40,7 @@ interface AccountsPayableViewProps {
 export const AccountsPayableView: React.FC<AccountsPayableViewProps> = ({
   expenses,
   sellers,
+  storeSettings,
   onOpenPaymentModal,
   onOpenEditModal,
   onOpenCreateModal,
@@ -305,7 +311,7 @@ export const AccountsPayableView: React.FC<AccountsPayableViewProps> = ({
               className="w-full h-10 px-3 text-xs rounded-xl border border-slate-800 bg-slate-950 text-white focus:outline-none focus:border-blue-500 transition-all font-medium"
             >
               <option value="todas">Todas as Categorias</option>
-              {DEFAULT_EXPENSE_CATEGORIES.map((cat) => (
+              {resolveExpenseCategories(storeSettings).map((cat) => (
                 <option key={cat.id} value={cat.id}>
                   {cat.label}
                 </option>
@@ -367,7 +373,7 @@ export const AccountsPayableView: React.FC<AccountsPayableViewProps> = ({
               </thead>
               <tbody className="divide-y divide-slate-800/60 text-xs">
                 {filteredExpenses.map((expense) => {
-                  const catDef = DEFAULT_EXPENSE_CATEGORIES.find((c) => c.id === expense.category);
+                  const catDef = findExpenseCategoryDef(expense.category, storeSettings);
                   const CatIcon = resolveCategoryIcon(catDef?.iconName);
                   const isPastDue = (expense.dueDate && expense.dueDate < todayStr && expense.status !== 'pago' && expense.status !== 'cancelado') || expense.status === 'atrasado';
                   const isPaid = expense.status === 'pago';

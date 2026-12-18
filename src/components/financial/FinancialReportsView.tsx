@@ -14,7 +14,7 @@ import {
   ArrowUpDown
 } from 'lucide-react';
 import { Expense, StoreSettings } from '../../types';
-import { DEFAULT_EXPENSE_CATEGORIES } from '../../views/ExpensesView';
+import { findExpenseCategoryDef, resolveExpenseCategories } from '../../views/ExpensesView';
 import { COST_CENTERS } from './ExpenseModal';
 import { getTodayIsoDateLocal } from '../../utils/receivableHelpers';
 
@@ -314,7 +314,7 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
               className="w-full h-9 px-2.5 text-xs rounded-xl border border-slate-800 bg-slate-950 text-white focus:outline-none focus:border-blue-500"
             >
               <option value="todas">Todas as Categorias</option>
-              {DEFAULT_EXPENSE_CATEGORIES.map((cat) => (
+              {resolveExpenseCategories(storeSettings).map((cat) => (
                 <option key={cat.id} value={cat.id}>
                   {cat.label}
                 </option>
@@ -437,7 +437,7 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
                       )}
                     </td>
                     <td className="py-2 px-3 whitespace-nowrap text-slate-300">
-                      {exp.category}
+                      {findExpenseCategoryDef(exp.category, storeSettings)?.label || exp.category}
                     </td>
                     <td className="py-2 px-3 whitespace-nowrap text-slate-400 text-[11px] uppercase">
                       {exp.costCenter || 'LOJA'}

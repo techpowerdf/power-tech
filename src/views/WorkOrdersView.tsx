@@ -38,6 +38,7 @@ import {
   Image as ImageIcon
 } from 'lucide-react';
 import { WorkOrder, WorkOrderStatus, Customer, Product, ServiceItem, StoreSettings, Sale, Seller, WorkOrderPhotoStage, Quote } from '../types';
+import { resolveDefaultTechnicianName } from '../utils/storeDocumentHelpers';
 import { compressImage, formatFileSize } from '../utils/imageCompressor';
 import {
   openWhatsAppWithText,
@@ -259,7 +260,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
   const [technicalReport, setTechnicalReport] = useState<string>('');
   const [additionalInfo, setAdditionalInfo] = useState<string>('');
   const [status, setStatus] = useState<WorkOrderStatus>('aberta');
-  const [technicianName, setTechnicianName] = useState<string>('Técnico Responsável');
+  const [technicianName, setTechnicianName] = useState<string>(() => resolveDefaultTechnicianName(storeSettings));
   const [sellerId, setSellerId] = useState<string>('');
   const [sellerName, setSellerName] = useState<string>('');
   const [discount, setDiscount] = useState<number>(0);
@@ -412,7 +413,7 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
     setTechnicalReport('');
     setAdditionalInfo('');
     setStatus('aberta');
-    setTechnicianName('TÉCNICO RESPONSÁVEL');
+    setTechnicianName(resolveDefaultTechnicianName(storeSettings));
     setSellerId('');
     setSellerName('');
     setDiscount(0);
@@ -2235,12 +2236,12 @@ export const WorkOrdersView: React.FC<WorkOrdersViewProps> = ({
             </div>
 
             {/* Visualização Otimizada em Cards para Dispositivos Móveis (Celulares) */}
-            <div className="md:hidden divide-y divide-slate-800/80">
+            <div className="md:hidden app-mobile-record-list p-2.5 space-y-2.5">
               {filteredWorkOrders.length > 0 ? (
                 filteredWorkOrders.map((os) => (
                   <div
                     key={os.id}
-                    className={`p-3.5 space-y-2.5 transition ${
+                    className={`app-mobile-record-card rounded-xl border border-slate-800/70 p-3.5 space-y-2.5 transition ${
                       isDimmedOSStatus(os.status)
                         ? 'bg-slate-950/60 opacity-75'
                         : 'bg-slate-900'

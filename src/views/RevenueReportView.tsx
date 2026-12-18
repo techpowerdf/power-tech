@@ -880,7 +880,7 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
           </p>
         </div>
 
-        <div className="bg-gradient-to-br from-emerald-950/60 to-slate-900 border border-emerald-500/30 p-4 rounded-2xl shadow-lg">
+        <div className="app-report-kpi-emerald bg-gradient-to-br from-emerald-950/60 to-slate-900 border border-emerald-500/30 p-4 rounded-2xl shadow-lg">
           <div className="flex items-center justify-between">
             <span className="text-[10px] uppercase font-bold text-emerald-300 tracking-wider">
               Faturamento Líquido
@@ -910,7 +910,7 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
           </p>
         </div>
 
-        <div className="bg-gradient-to-br from-purple-950/50 to-slate-900 border border-purple-500/30 p-4 rounded-2xl shadow-lg">
+        <div className="app-report-kpi-purple bg-gradient-to-br from-purple-950/50 to-slate-900 border border-purple-500/30 p-4 rounded-2xl shadow-lg">
           <div className="flex items-center justify-between">
             <span className="text-[10px] uppercase font-bold text-purple-300 tracking-wider">
               Lucro Líquido Real

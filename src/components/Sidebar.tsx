@@ -15,7 +15,9 @@ import {
   BarChart3,
   TrendingDown,
   Building2,
-  X
+  X,
+  PanelLeftClose,
+  PanelLeftOpen
 } from 'lucide-react';
 import { AuthUser } from '../types';
 
@@ -46,6 +48,8 @@ interface SidebarProps {
   storeName?: string;
   isOpenMobile?: boolean;
   onCloseMobile?: () => void;
+  isCollapsed?: boolean;
+  onToggleCollapse?: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -59,7 +63,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   currentUser,
   storeName,
   isOpenMobile = false,
-  onCloseMobile
+  onCloseMobile,
+  isCollapsed = false,
+  onToggleCollapse
 }) => {
   const isAllowed = (tab: NavTab): boolean => {
     if (!currentUser) return true;
@@ -123,33 +129,45 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const visibleMenuItems = menuItems.filter(item => isAllowed(item.id));
 
-  const renderSidebarContent = (isMobile: boolean = false) => (
+  const renderSidebarContent = (isMobile: boolean = false) => {
+    const collapsed = !isMobile && isCollapsed;
+    return (
     <>
       {/* Brand Header */}
-      <div className="p-3.5 border-b border-slate-800/80 flex items-center justify-between gap-3 bg-slate-950/80">
-        <div className="flex items-center gap-3 min-w-0">
+      <div className={`p-3.5 border-b border-slate-800/80 flex items-center ${collapsed ? 'flex-col justify-center gap-2' : 'justify-between gap-2.5'} bg-slate-950/80`}>
+        <div className={`flex items-center ${collapsed ? 'justify-center w-full' : 'gap-2.5 min-w-0 flex-1'}`}>
           <div
-            className="app-brand-logo rounded-xl bg-white p-1 flex items-center justify-center shadow-md shadow-blue-500/10 shrink-0 border border-slate-700/60 overflow-hidden"
-            style={{
-              width: 'var(--app-logo-size, 44px)',
-              height: 'var(--app-logo-size, 44px)'
-            }}
+            className={`app-brand-logo ${collapsed ? 'app-brand-logo--collapsed' : ''} rounded-xl bg-white p-1 flex items-center justify-center shadow-sm shadow-blue-500/10 shrink-0 border border-slate-700/60 overflow-hidden`}
           >
-            <img src="/logo.png" alt="Logo da Loja" className="w-full h-full object-contain" />
+            <img src="/logo.png" alt="Logo da Loja" className="w-full h-full object-contain block select-none" />
           </div>
-          <div className="min-w-0">
-            <h1
-              className="app-store-name font-extrabold tracking-wider uppercase truncate"
-              style={{
-                fontSize: 'var(--app-store-name-size, 14px)',
-                color: 'var(--app-store-name-color, #ffffff)'
-              }}
-            >
-              {storeName || 'Power Tech'}
-            </h1>
-            <p className="text-[10px] text-blue-400 font-semibold tracking-wide uppercase">Assistência & Vendas</p>
-          </div>
+          {!collapsed && (
+            <div className="min-w-0 flex-1">
+              <h1
+                className="app-store-name font-bold tracking-wider uppercase truncate leading-tight"
+                style={{
+                  fontSize: 'var(--app-store-name-size, 14px)',
+                  color: 'var(--app-store-name-color, #ffffff)'
+                }}
+              >
+                {storeName || 'Power Tech'}
+              </h1>
+              <p className="text-[11px] text-blue-400 font-semibold tracking-wide uppercase mt-0.5 truncate">Assistência & Vendas</p>
+            </div>
+          )}
         </div>
+
+        {!isMobile && onToggleCollapse && (
+          <button
+            type="button"
+            onClick={onToggleCollapse}
+            className="p-1.5 rounded-lg bg-slate-900/90 text-slate-400 hover:text-white hover:bg-slate-800 border border-slate-800 transition shrink-0 cursor-pointer"
+            title={collapsed ? 'Expandir barra lateral' : 'Recolher barra lateral'}
+            aria-label={collapsed ? 'Expandir barra lateral' : 'Recolher barra lateral'}
+          >
+            {collapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
+          </button>
+        )}
 
         {isMobile && onCloseMobile && (
           <button
@@ -173,10 +191,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 onNewOSClick();
                 if (isMobile && onCloseMobile) onCloseMobile();
               }}
+              title="Nova Ordem de Serviço"
               className="w-full flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-medium text-xs transition shadow-sm shadow-blue-600/30 active:scale-[0.98]"
             >
-              <PlusCircle className="w-4 h-4" />
-              <span>Nova Ordem de Serviço</span>
+              <PlusCircle className="w-4 h-4 shrink-0" />
+              {!collapsed && <span>Nova Ordem de Serviço</span>}
             </button>
           )}
 
@@ -189,8 +208,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-lg bg-slate-800/80 hover:bg-slate-800 text-slate-300 hover:text-white font-medium text-xs border border-slate-700/60 transition active:scale-[0.98]"
               title="Executa cópia dos dados imediatamente"
             >
-              <DatabaseBackup className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Fazer Backup Agora</span>
+              <DatabaseBackup className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              {!collapsed && <span>Fazer Backup Agora</span>}
             </button>
           )}
         </div>
@@ -208,10 +227,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 onSelectTab(item.id);
                 if (isMobile && onCloseMobile) onCloseMobile();
               }}
-              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg font-medium transition cursor-pointer text-left ${
+              title={collapsed ? item.label : undefined}
+              className={`w-full flex items-center ${collapsed ? 'justify-center px-2' : 'justify-between px-3'} py-2.5 rounded-lg font-semibold transition cursor-pointer text-left ${
                 isActive
-                  ? 'border shadow-xs'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900 active:bg-slate-800'
+                  ? 'app-sidebar-tab-active border shadow-xs'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-900 active:bg-slate-800'
               }`}
               style={{
                 fontSize: 'var(--app-tab-font-size, 13px)',
@@ -228,11 +248,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     height: 'var(--app-icon-size, 16px)'
                   }}
                 />
-                <span className="truncate">{item.label}</span>
+                {!collapsed && <span className="truncate">{item.label}</span>}
               </div>
-              {item.badge !== null && item.badge !== undefined && (
+              {!collapsed && item.badge !== null && item.badge !== undefined && (
                 <span
-                  className={`text-[10px] px-1.5 py-0.5 rounded-full border font-semibold shrink-0 ml-1.5 ${item.badgeColor}`}
+                  className={`text-[11px] px-1.5 py-0.5 rounded-full border font-bold shrink-0 ml-1.5 ${item.badgeColor}`}
                 >
                   {item.badge}
                 </span>
@@ -243,28 +263,29 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </nav>
 
       {/* Footer Info */}
-      <div className="p-3 border-t border-slate-800/80 bg-slate-950/60 text-[11px] text-slate-400">
-        <div className="flex items-center justify-between">
-          <span className="flex items-center gap-1.5">
+      <div className="p-3 border-t border-slate-800/80 bg-slate-950/60 text-xs font-medium text-slate-300">
+        <div className={`flex items-center ${collapsed ? 'justify-center' : 'justify-between'}`}>
+          <span className="flex items-center gap-1.5" title="Banco Local Ativo">
             <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-            Banco Local Ativo
+            {!collapsed && 'Banco Local Ativo'}
           </span>
-          <span className="text-[10px] text-slate-400">v1.0.0</span>
+          {!collapsed && <span className="text-[11px] font-semibold text-slate-400">v1.0.0</span>}
         </div>
       </div>
     </>
-  );
+    );
+  };
 
   return (
     <>
       {/* Sidebar Fixo para Computadores e Notebooks (Desktop) */}
-      <aside className="hidden lg:flex w-64 bg-slate-950 border-r border-slate-800 flex-col h-screen select-none shrink-0 no-print">
+      <aside className={`app-main-sidebar hidden lg:flex ${isCollapsed ? 'w-[76px]' : 'w-64'} bg-slate-950 border-r border-slate-800 flex-col h-screen select-none shrink-0 no-print transition-all duration-200`}>
         {renderSidebarContent(false)}
       </aside>
 
       {/* Drawer Lateral Mobile com Animação e Overlay de Fundo */}
       <div
-        className={`fixed inset-0 z-50 lg:hidden transition-opacity duration-300 no-print ${
+        className={`app-mobile-sidebar-overlay fixed inset-0 z-50 lg:hidden transition-opacity duration-300 no-print ${
           isOpenMobile ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
         }`}
       >
@@ -277,7 +298,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         {/* Painel lateral deslizante */}
         <aside
-          className={`absolute top-0 bottom-0 left-0 w-72 max-w-[85vw] bg-slate-950 border-r border-slate-800 flex flex-col h-full select-none shadow-2xl transition-transform duration-300 ease-out z-10 ${
+          className={`app-main-sidebar absolute top-0 bottom-0 left-0 w-72 max-w-[85vw] bg-slate-950 border-r border-slate-800 flex flex-col h-full select-none shadow-2xl transition-transform duration-300 ease-out z-10 ${
             isOpenMobile ? 'translate-x-0' : '-translate-x-full'
           }`}
         >

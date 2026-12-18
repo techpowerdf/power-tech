@@ -115,7 +115,7 @@ export const Header: React.FC<HeaderProps> = ({
           <h2 className="text-sm sm:text-lg md:text-xl font-bold text-white tracking-tight leading-snug break-words">
             {currentInfo.title}
           </h2>
-          <p className="text-[10px] sm:text-xs text-slate-400 mt-0.5 leading-snug break-words">
+          <p className="text-[11px] sm:text-xs font-medium text-slate-400 mt-0.5 leading-snug break-words">
             {currentInfo.subtitle}
           </p>
         </div>
@@ -183,10 +183,10 @@ export const Header: React.FC<HeaderProps> = ({
               <UserIcon className="w-3.5 h-3.5" />
             </div>
             <div className="text-left hidden lg:block">
-              <span className="text-[11px] font-bold text-white block leading-tight truncate max-w-[90px]">
+              <span className="text-xs font-bold text-white block leading-tight truncate max-w-[96px]">
                 {currentUser.name.split(' ')[0]}
               </span>
-              <span className="text-[9px] uppercase tracking-wider text-slate-400 block font-mono">
+              <span className="text-[10px] uppercase tracking-wider text-slate-400 block font-mono font-semibold">
                 {currentUser.role}
               </span>
             </div>

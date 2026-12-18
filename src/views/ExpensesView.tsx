@@ -156,6 +156,40 @@ export const DEFAULT_EXPENSE_CATEGORIES: ExpenseCategoryDef[] = [
   }
 ];
 
+export const resolveExpenseCategories = (storeSettings?: Partial<StoreSettings>): ExpenseCategoryDef[] => {
+  if (storeSettings?.expenseCategories && Array.isArray(storeSettings.expenseCategories) && storeSettings.expenseCategories.length > 0) {
+    return storeSettings.expenseCategories;
+  }
+  return DEFAULT_EXPENSE_CATEGORIES;
+};
+
+export const findExpenseCategoryDef = (
+  categoryId: string | undefined,
+  storeSettings?: Partial<StoreSettings>
+): ExpenseCategoryDef | undefined => {
+  if (!categoryId) return undefined;
+  const configured = resolveExpenseCategories(storeSettings);
+  return configured.find((c) => c.id === categoryId) || DEFAULT_EXPENSE_CATEGORIES.find((c) => c.id === categoryId);
+};
+
+export const resolveCategoryHexColor = (colorClass?: string): string => {
+  const map: Record<string, string> = {
+    'text-amber-400': '#f59e0b',
+    'text-indigo-400': '#6366f1',
+    'text-cyan-400': '#06b6d4',
+    'text-blue-400': '#3b82f6',
+    'text-sky-400': '#0ea5e9',
+    'text-yellow-400': '#eab308',
+    'text-rose-400': '#f43f5e',
+    'text-emerald-400': '#10b981',
+    'text-orange-400': '#f97316',
+    'text-purple-400': '#a855f7',
+    'text-pink-400': '#ec4899',
+    'text-teal-400': '#14b8a6'
+  };
+  return (colorClass && map[colorClass]) || '#94a3b8';
+};
+
 export const resolveCategoryIcon = (iconName?: string): React.ComponentType<{ className?: string }> => {
   switch (iconName) {
     case 'Utensils': return Utensils;
@@ -370,6 +404,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
       {currentTab === 'visao_geral' && (
         <FinancialDashboardView
           expenses={expenses}
+          storeSettings={storeSettings}
           hideValues={hideRevenue}
           onNavigateToTab={setCurrentTab}
         />
@@ -409,7 +444,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                   className="w-full h-10 px-3 text-xs rounded-xl border border-slate-800 bg-slate-950 text-white font-medium focus:outline-none focus:border-blue-500 transition-all"
                 >
                   <option value="todas">Todas as Categorias</option>
-                  {DEFAULT_EXPENSE_CATEGORIES.map((cat) => (
+                  {resolveExpenseCategories(storeSettings).map((cat) => (
                     <option key={cat.id} value={cat.id}>
                       {cat.label}
                     </option>
@@ -457,135 +492,231 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                 </p>
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-800 bg-slate-950/80 text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-                      <th className="py-3 px-4">Status</th>
-                      <th className="py-3 px-4">Descrição & Fornecedor</th>
-                      <th className="py-3 px-4">Categoria</th>
-                      <th className="py-3 px-4">Vencimento</th>
-                      <th className="py-3 px-4">Forma</th>
-                      <th className="py-3 px-4 text-right">Valor</th>
-                      <th className="py-3 px-4 text-center">Ações</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800/60">
-                    {filteredExpensesList.map((exp) => {
-                      const catDef = DEFAULT_EXPENSE_CATEGORIES.find((c) => c.id === exp.category);
-                      const CatIcon = resolveCategoryIcon(catDef?.iconName);
-                      const isPastDue = (exp.dueDate && exp.dueDate < todayStr && exp.status !== 'pago' && exp.status !== 'cancelado') || exp.status === 'atrasado';
-                      const isPaid = exp.status === 'pago';
+              <>
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-800 bg-slate-950/80 text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                        <th className="py-3 px-4">Status</th>
+                        <th className="py-3 px-4">Descrição & Fornecedor</th>
+                        <th className="py-3 px-4">Categoria</th>
+                        <th className="py-3 px-4">Vencimento</th>
+                        <th className="py-3 px-4">Forma</th>
+                        <th className="py-3 px-4 text-right">Valor</th>
+                        <th className="py-3 px-4 text-center">Ações</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/60">
+                      {filteredExpensesList.map((exp) => {
+                        const catDef = findExpenseCategoryDef(exp.category, storeSettings);
+                        const CatIcon = resolveCategoryIcon(catDef?.iconName);
+                        const isPastDue = (exp.dueDate && exp.dueDate < todayStr && exp.status !== 'pago' && exp.status !== 'cancelado') || exp.status === 'atrasado';
+                        const isPaid = exp.status === 'pago';
 
-                      return (
-                        <tr key={exp.id} className="hover:bg-slate-800/40 transition-colors">
-                          <td className="py-3 px-4 whitespace-nowrap">
-                            {isPaid ? (
-                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                                <CheckCircle2 className="w-3 h-3" />
-                                Pago
-                              </span>
-                            ) : isPastDue ? (
-                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-500/10 text-rose-400 border border-rose-500/20 animate-pulse">
-                                <AlertTriangle className="w-3 h-3" />
-                                Vencido
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/10 text-amber-400 border border-amber-500/20">
-                                <Clock className="w-3 h-3" />
-                                Pendente
-                              </span>
-                            )}
-                          </td>
-
-                          <td className="py-3 px-4">
-                            <div className="font-bold text-white flex items-center gap-1.5">
-                              <span>{exp.description}</span>
-                              {exp.isInstallment && (
-                                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-purple-500/15 text-purple-300 border border-purple-500/20">
-                                  ({exp.installmentNumber}/{exp.totalInstallments})
+                        return (
+                          <tr key={exp.id} className="hover:bg-slate-800/40 transition-colors">
+                            <td className="py-3 px-4 whitespace-nowrap">
+                              {isPaid ? (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                                  <CheckCircle2 className="w-3 h-3" />
+                                  Pago
+                                </span>
+                              ) : isPastDue ? (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-500/10 text-rose-400 border border-rose-500/20 animate-pulse">
+                                  <AlertTriangle className="w-3 h-3" />
+                                  Vencido
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/10 text-amber-400 border border-amber-500/20">
+                                  <Clock className="w-3 h-3" />
+                                  Pendente
                                 </span>
                               )}
-                              {exp.receiptUrl && (
-                                <a
-                                  href={exp.receiptUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  title="Ver comprovante"
-                                  className="text-blue-400 hover:text-blue-300 p-0.5"
-                                >
-                                  <FileText className="w-3.5 h-3.5" />
-                                </a>
-                              )}
-                            </div>
-                            {exp.supplierName && (
-                              <div className="text-[11px] text-slate-400 mt-0.5">
-                                Fornecedor: <strong className="text-slate-200">{exp.supplierName}</strong>
+                            </td>
+
+                            <td className="py-3 px-4">
+                              <div className="font-bold text-white flex items-center gap-1.5">
+                                <span>{exp.description}</span>
+                                {exp.isInstallment && (
+                                  <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-purple-500/15 text-purple-300 border border-purple-500/20">
+                                    ({exp.installmentNumber}/{exp.totalInstallments})
+                                  </span>
+                                )}
+                                {exp.receiptUrl && (
+                                  <a
+                                    href={exp.receiptUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    title="Ver comprovante"
+                                    className="text-blue-400 hover:text-blue-300 p-0.5"
+                                  >
+                                    <FileText className="w-3.5 h-3.5" />
+                                  </a>
+                                )}
                               </div>
-                            )}
-                          </td>
+                              {exp.supplierName && (
+                                <div className="text-[11px] text-slate-400 mt-0.5">
+                                  Fornecedor: <strong className="text-slate-200">{exp.supplierName}</strong>
+                                </div>
+                              )}
+                            </td>
 
-                          <td className="py-3 px-4 whitespace-nowrap">
-                            <div className="flex items-center gap-1.5">
-                              <CatIcon className={`w-3.5 h-3.5 ${catDef?.color || 'text-slate-400'}`} />
-                              <span className="font-medium text-slate-200">
-                                {catDef?.label || exp.category}
-                              </span>
-                            </div>
-                          </td>
+                            <td className="py-3 px-4 whitespace-nowrap">
+                              <div className="flex items-center gap-1.5">
+                                <CatIcon className={`w-3.5 h-3.5 ${catDef?.color || 'text-slate-400'}`} />
+                                <span className="font-medium text-slate-200">
+                                  {catDef?.label || exp.category}
+                                </span>
+                              </div>
+                            </td>
 
-                          <td className="py-3 px-4 whitespace-nowrap font-medium text-slate-300">
-                            {exp.dueDate ? new Date(exp.dueDate + 'T12:00:00').toLocaleDateString('pt-BR') : '-'}
-                          </td>
+                            <td className="py-3 px-4 whitespace-nowrap font-medium text-slate-300">
+                              {exp.dueDate ? new Date(exp.dueDate + 'T12:00:00').toLocaleDateString('pt-BR') : '-'}
+                            </td>
 
-                          <td className="py-3 px-4 whitespace-nowrap text-slate-400">
-                            {exp.paymentMethod || 'A COMBINAR'}
-                          </td>
+                            <td className="py-3 px-4 whitespace-nowrap text-slate-400">
+                              {exp.paymentMethod || 'A COMBINAR'}
+                            </td>
 
-                          <td className="py-3 px-4 text-right whitespace-nowrap font-black text-sm text-white">
-                            {hideRevenue ? '••••••' : `R$ ${Number(exp.amount || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
-                          </td>
+                            <td className="py-3 px-4 text-right whitespace-nowrap font-black text-sm text-white">
+                              {hideRevenue ? '••••••' : `R$ ${Number(exp.amount || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                            </td>
 
-                          <td className="py-3 px-4 text-center whitespace-nowrap">
-                            <div className="flex items-center justify-center gap-1.5">
-                              {!isPaid && exp.status !== 'cancelado' && (
+                            <td className="py-3 px-4 text-center whitespace-nowrap">
+                              <div className="flex items-center justify-center gap-1.5">
+                                {!isPaid && exp.status !== 'cancelado' && (
+                                  <button
+                                    onClick={() => {
+                                      setSelectedExpenseForPayment(exp);
+                                      setIsPaymentModalOpen(true);
+                                    }}
+                                    className="px-2 py-1 bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-semibold text-[11px] rounded-lg shadow-sm flex items-center gap-1 transition-all"
+                                    title="Dar baixa / Pagar"
+                                  >
+                                    <CheckCircle2 className="w-3 h-3" />
+                                    Pagar
+                                  </button>
+                                )}
                                 <button
                                   onClick={() => {
-                                    setSelectedExpenseForPayment(exp);
-                                    setIsPaymentModalOpen(true);
+                                    setSelectedExpenseForEdit(exp);
+                                    setIsExpenseModalOpen(true);
                                   }}
-                                  className="px-2 py-1 bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-semibold text-[11px] rounded-lg shadow-sm flex items-center gap-1 transition-all"
-                                  title="Dar baixa / Pagar"
+                                  className="p-1.5 rounded-lg text-slate-400 hover:text-blue-400 hover:bg-slate-800 transition-colors"
+                                  title="Editar"
                                 >
-                                  <CheckCircle2 className="w-3 h-3" />
-                                  Pagar
+                                  <Edit2 className="w-3.5 h-3.5" />
                                 </button>
-                              )}
+                                <button
+                                  onClick={() => handleDeleteExpense(exp)}
+                                  className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-slate-800 transition-colors"
+                                  title="Excluir"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Cards Mobile (< md) */}
+                <div className="md:hidden app-mobile-record-list p-2.5 space-y-2.5">
+                  {filteredExpensesList.map((exp) => {
+                    const catDef = findExpenseCategoryDef(exp.category, storeSettings);
+                    const CatIcon = resolveCategoryIcon(catDef?.iconName);
+                    const isPastDue = (exp.dueDate && exp.dueDate < todayStr && exp.status !== 'pago' && exp.status !== 'cancelado') || exp.status === 'atrasado';
+                    const isPaid = exp.status === 'pago';
+
+                    return (
+                      <div key={exp.id} className="app-mobile-record-card rounded-xl border border-slate-800/70 p-3.5 space-y-2.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <div className="font-bold text-white text-xs break-words">{exp.description}</div>
+                            {exp.supplierName && (
+                              <div className="text-[11px] text-slate-400 mt-0.5 truncate">
+                                Fornecedor: {exp.supplierName}
+                              </div>
+                            )}
+                          </div>
+                          {isPaid ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 shrink-0">
+                              <CheckCircle2 className="w-3 h-3" />
+                              Pago
+                            </span>
+                          ) : isPastDue ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/10 text-rose-400 border border-rose-500/20 shrink-0">
+                              <AlertTriangle className="w-3 h-3" />
+                              Vencido
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/10 text-amber-400 border border-amber-500/20 shrink-0">
+                              <Clock className="w-3 h-3" />
+                              Pendente
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 text-[11px] bg-slate-950/60 border border-slate-800/70 rounded-lg px-2.5 py-2">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <CatIcon className={`w-3.5 h-3.5 shrink-0 ${catDef?.color || 'text-slate-400'}`} />
+                            <span className="font-medium text-slate-200 truncate">{catDef?.label || exp.category}</span>
+                          </div>
+                          <span className="text-slate-400 font-medium shrink-0">
+                            {exp.dueDate ? new Date(exp.dueDate + 'T12:00:00').toLocaleDateString('pt-BR') : '-'}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-0.5">
+                          <div>
+                            <span className="font-extrabold text-sm text-white block">
+                              {hideRevenue ? '••••••' : `R$ ${Number(exp.amount || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                            </span>
+                            <span className="text-[10px] text-slate-400">{exp.paymentMethod || 'A COMBINAR'}</span>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            {!isPaid && exp.status !== 'cancelado' && (
                               <button
+                                type="button"
                                 onClick={() => {
-                                  setSelectedExpenseForEdit(exp);
-                                  setIsExpenseModalOpen(true);
+                                  setSelectedExpenseForPayment(exp);
+                                  setIsPaymentModalOpen(true);
                                 }}
-                                className="p-1.5 rounded-lg text-slate-400 hover:text-blue-400 hover:bg-slate-800 transition-colors"
-                                title="Editar"
+                                className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-[11px] rounded-lg flex items-center gap-1"
                               >
-                                <Edit2 className="w-3.5 h-3.5" />
+                                <CheckCircle2 className="w-3 h-3" />
+                                Pagar
                               </button>
-                              <button
-                                onClick={() => handleDeleteExpense(exp)}
-                                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-slate-800 transition-colors"
-                                title="Excluir"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedExpenseForEdit(exp);
+                                setIsExpenseModalOpen(true);
+                              }}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-blue-400 hover:bg-slate-800"
+                              title="Editar"
+                            >
+                              <Edit2 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteExpense(exp)}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-slate-800"
+                              title="Excluir"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
             )}
           </div>
         </div>
@@ -595,6 +726,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
         <AccountsPayableView
           expenses={expenses}
           sellers={sellers}
+          storeSettings={storeSettings}
           onOpenPaymentModal={(exp) => {
             setSelectedExpenseForPayment(exp);
             setIsPaymentModalOpen(true);

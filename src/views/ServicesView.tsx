@@ -639,13 +639,13 @@ export const ServicesView: React.FC<ServicesViewProps> = ({
         </div>
 
         {/* Cards Mobile */}
-        <div className="md:hidden divide-y divide-slate-800/80">
+        <div className="md:hidden app-mobile-record-list p-2.5 space-y-2.5">
           {filteredServices.length > 0 ? (
             filteredServices.map((s) => {
               const isZeroPrice = Number(s.price) === 0;
               const fiscalAny = hasAnyFiscalInfo(s);
               return (
-                <div key={s.id} className="p-3.5 space-y-2.5">
+                <div key={s.id} className="app-mobile-record-card rounded-xl border border-slate-800/70 p-3.5 space-y-2.5">
                   <div className="flex items-start justify-between gap-2.5">
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 flex-wrap">

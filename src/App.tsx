@@ -17,6 +17,8 @@ import {
   FontSizeText,
   FontSizeHeading,
   FontSizeFooter,
+  UiDensity,
+  UserVisualPreferences,
   AuthUser,
   UserPermissions,
   Seller,
@@ -43,6 +45,12 @@ import { ExpensesView } from './views/ExpensesView';
 import { RevenueReportView } from './views/RevenueReportView';
 import { LoginView } from './views/LoginView';
 import { applyVisualCustomizations } from './utils/themeCustomizer';
+import {
+  applyUserLayoutAttributes,
+  normalizeHeadingFontScale,
+  resolveEffectiveUserPreferences,
+  saveLocalUserPreferences
+} from './utils/userPreferences';
 import { loadFiscalStartupData } from './utils/fiscalHelpers';
 
 export const App: React.FC = () => {
@@ -126,7 +134,7 @@ export const App: React.FC = () => {
     });
   };
 
-  // Configurações Visuais e Tipografia
+  // Configurações Visuais e Tipografia (Preferências individuais com fallback para padrão da loja)
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
     return (localStorage.getItem('powertech_theme') as ThemeMode) || 'escuro';
   });
@@ -137,34 +145,49 @@ export const App: React.FC = () => {
     return (localStorage.getItem('powertech_font_size_text') as FontSizeText) || 'padrao';
   });
   const [fontSizeHeading, setFontSizeHeading] = useState<FontSizeHeading>(() => {
-    return (localStorage.getItem('powertech_font_size_heading') as FontSizeHeading) || 'padrao';
+    return normalizeHeadingFontScale(localStorage.getItem('powertech_font_size_heading') || 'padrao');
   });
   const [fontSizeFooter, setFontSizeFooter] = useState<FontSizeFooter>(() => {
     return (localStorage.getItem('powertech_font_size_footer') as FontSizeFooter) || 'padrao';
   });
+  const [uiDensity, setUiDensity] = useState<UiDensity>(() => {
+    return (localStorage.getItem('powertech_ui_density') as UiDensity) || 'padrao';
+  });
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    return localStorage.getItem('powertech_sidebar_collapsed') === 'true';
+  });
 
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', themeMode);
-    document.documentElement.setAttribute('data-font-family', fontFamily);
-    document.documentElement.setAttribute('data-font-size-text', fontSizeText);
-    document.documentElement.setAttribute('data-font-size-heading', fontSizeHeading);
-    document.documentElement.setAttribute('data-font-size-footer', fontSizeFooter);
+    applyUserLayoutAttributes({
+      themeMode,
+      fontFamily,
+      fontSizeText,
+      fontSizeHeading,
+      fontSizeFooter,
+      uiDensity
+    });
 
-    localStorage.setItem('powertech_theme', themeMode);
-    localStorage.setItem('powertech_font_family', fontFamily);
-    localStorage.setItem('powertech_font_size_text', fontSizeText);
-    localStorage.setItem('powertech_font_size_heading', fontSizeHeading);
-    localStorage.setItem('powertech_font_size_footer', fontSizeFooter);
+    try {
+      localStorage.setItem('powertech_theme', themeMode);
+      localStorage.setItem('powertech_font_family', fontFamily);
+      localStorage.setItem('powertech_font_size_text', fontSizeText);
+      localStorage.setItem('powertech_font_size_heading', fontSizeHeading);
+      localStorage.setItem('powertech_font_size_footer', fontSizeFooter);
+      localStorage.setItem('powertech_ui_density', uiDensity);
+      localStorage.setItem('powertech_sidebar_collapsed', String(sidebarCollapsed));
+    } catch {}
 
     applyVisualCustomizations();
-  }, [themeMode, fontFamily, fontSizeText, fontSizeHeading, fontSizeFooter]);
+  }, [themeMode, fontFamily, fontSizeText, fontSizeHeading, fontSizeFooter, uiDensity, sidebarCollapsed]);
 
   const handleLivePreviewSettings = (preview: Partial<StoreSettings>) => {
     if (preview.themeMode) setThemeMode(preview.themeMode);
     if (preview.fontFamily) setFontFamily(preview.fontFamily);
     if (preview.fontSizeText) setFontSizeText(preview.fontSizeText);
-    if (preview.fontSizeHeading) setFontSizeHeading(preview.fontSizeHeading);
+    if (preview.fontSizeHeading) setFontSizeHeading(normalizeHeadingFontScale(preview.fontSizeHeading));
     if (preview.fontSizeFooter) setFontSizeFooter(preview.fontSizeFooter);
+    if (preview.uiDensity) setUiDensity(preview.uiDensity);
+    if (typeof preview.sidebarCollapsed === 'boolean') setSidebarCollapsed(preview.sidebarCollapsed);
     applyVisualCustomizations(preview);
   };
 
@@ -306,12 +329,15 @@ export const App: React.FC = () => {
       setBackupHistory(bkpRes.history);
       setBackupFiles(bkpRes.files);
       setStoreSettings(settingsRes);
-      applyVisualCustomizations(settingsRes);
-      if (settingsRes?.themeMode) setThemeMode(settingsRes.themeMode);
-      if (settingsRes?.fontFamily) setFontFamily(settingsRes.fontFamily);
-      if (settingsRes?.fontSizeText) setFontSizeText(settingsRes.fontSizeText);
-      if (settingsRes?.fontSizeHeading) setFontSizeHeading(settingsRes.fontSizeHeading);
-      if (settingsRes?.fontSizeFooter) setFontSizeFooter(settingsRes.fontSizeFooter);
+      const effectivePrefs = resolveEffectiveUserPreferences(effectiveUser, settingsRes);
+      applyVisualCustomizations({ ...settingsRes, ...effectivePrefs });
+      if (effectivePrefs.themeMode) setThemeMode(effectivePrefs.themeMode);
+      if (effectivePrefs.fontFamily) setFontFamily(effectivePrefs.fontFamily);
+      if (effectivePrefs.fontSizeText) setFontSizeText(effectivePrefs.fontSizeText);
+      if (effectivePrefs.fontSizeHeading) setFontSizeHeading(normalizeHeadingFontScale(effectivePrefs.fontSizeHeading));
+      if (effectivePrefs.fontSizeFooter) setFontSizeFooter(effectivePrefs.fontSizeFooter);
+      if (effectivePrefs.uiDensity) setUiDensity(effectivePrefs.uiDensity);
+      if (typeof effectivePrefs.sidebarCollapsed === 'boolean') setSidebarCollapsed(effectivePrefs.sidebarCollapsed);
     } catch (err: any) {
       console.error('Erro ao carregar dados:', err);
       setError(err.message || 'Erro ao comunicar com o servidor local.');
@@ -364,6 +390,18 @@ export const App: React.FC = () => {
     setFiscalInvoices([]);
     setFiscalConfig(null);
   };
+
+  // Sincroniza atributos visuais na raiz do documento para portais (menus contextuais e modais em document.body)
+  useEffect(() => {
+    applyUserLayoutAttributes({
+      themeMode,
+      fontFamily,
+      fontSizeText,
+      fontSizeHeading,
+      fontSizeFooter,
+      uiDensity
+    });
+  }, [themeMode, fontFamily, fontSizeText, fontSizeHeading, fontSizeFooter, uiDensity]);
 
   // Atualiza indicadores ao retornar ao Painel Geral ou à DRE após baixas/estornos em Contas a Receber
   useEffect(() => {
@@ -754,13 +792,38 @@ export const App: React.FC = () => {
     return api.restoreBackup(filePath);
   };
 
-  // Handlers para Configurações da Loja
+  // Handlers para Preferências Individuais do Usuário e Configurações Globais da Loja
+  const handleSaveUserPreferences = async (prefs: Partial<UserVisualPreferences>) => {
+    if (prefs.themeMode) setThemeMode(prefs.themeMode);
+    if (prefs.fontFamily) setFontFamily(prefs.fontFamily);
+    if (prefs.fontSizeText) setFontSizeText(prefs.fontSizeText);
+    if (prefs.fontSizeHeading) setFontSizeHeading(normalizeHeadingFontScale(prefs.fontSizeHeading));
+    if (prefs.fontSizeFooter) setFontSizeFooter(prefs.fontSizeFooter);
+    if (prefs.uiDensity) setUiDensity(prefs.uiDensity);
+    if (typeof prefs.sidebarCollapsed === 'boolean') setSidebarCollapsed(prefs.sidebarCollapsed);
+    saveLocalUserPreferences(currentUser?.id, prefs);
+    applyVisualCustomizations(prefs);
+    const res = await api.updatePreferences(prefs);
+    if (res?.preferences) {
+      setCurrentUser((prev) => (prev ? { ...prev, preferences: res.preferences } : prev));
+    }
+  };
+
+  const handleToggleSidebarCollapsed = () => {
+    const next = !sidebarCollapsed;
+    handleSaveUserPreferences({ sidebarCollapsed: next }).catch(() => {
+      setSidebarCollapsed(next);
+    });
+  };
+
   const handleSaveSettings = async (settings: Partial<StoreSettings>) => {
     if (settings.themeMode) setThemeMode(settings.themeMode);
     if (settings.fontFamily) setFontFamily(settings.fontFamily);
     if (settings.fontSizeText) setFontSizeText(settings.fontSizeText);
-    if (settings.fontSizeHeading) setFontSizeHeading(settings.fontSizeHeading);
+    if (settings.fontSizeHeading) setFontSizeHeading(normalizeHeadingFontScale(settings.fontSizeHeading));
     if (settings.fontSizeFooter) setFontSizeFooter(settings.fontSizeFooter);
+    if (settings.uiDensity) setUiDensity(settings.uiDensity);
+    if (typeof settings.sidebarCollapsed === 'boolean') setSidebarCollapsed(settings.sidebarCollapsed);
     applyVisualCustomizations(settings);
     await api.updateSettings(settings);
     await loadAllData();
@@ -802,12 +865,12 @@ export const App: React.FC = () => {
   if (authChecking) {
     return (
       <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center text-white">
-        <div className="w-16 h-16 rounded-2xl bg-white p-2 flex items-center justify-center mb-4 shadow-xl shadow-blue-500/10">
-          <img src="/logo.png" alt="Power Tech Logo" className="w-full h-full object-contain" />
+        <div className="w-24 h-16 rounded-2xl bg-white p-1.5 flex items-center justify-center mb-4 shadow-xl shadow-blue-500/10 overflow-hidden">
+          <img src="/logo.png" alt="Power Tech Logo" className="w-full h-full object-contain block" />
         </div>
         <div className="w-8 h-8 border-3 border-blue-500 border-t-transparent rounded-full animate-spin mb-3"></div>
-        <h2 className="text-lg font-extrabold tracking-wider uppercase">Power Tech</h2>
-        <p className="text-xs text-slate-400 mt-1">Verificando credenciais de acesso seguro...</p>
+        <h2 className="text-lg font-bold tracking-wider uppercase">Power Tech</h2>
+        <p className="text-xs font-medium text-slate-300 mt-1">Verificando credenciais de acesso seguro...</p>
       </div>
     );
   }
@@ -829,12 +892,12 @@ export const App: React.FC = () => {
   if (loading && !dashboardData) {
     return (
       <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center text-white">
-        <div className="w-16 h-16 rounded-2xl bg-white p-2 flex items-center justify-center mb-4 shadow-xl shadow-blue-500/10">
-          <img src="/logo.png" alt="Power Tech Logo" className="w-full h-full object-contain" />
+        <div className="w-24 h-16 rounded-2xl bg-white p-1.5 flex items-center justify-center mb-4 shadow-xl shadow-blue-500/10 overflow-hidden">
+          <img src="/logo.png" alt="Power Tech Logo" className="w-full h-full object-contain block" />
         </div>
         <div className="w-8 h-8 border-3 border-blue-500 border-t-transparent rounded-full animate-spin mb-3"></div>
-        <h2 className="text-lg font-extrabold tracking-wider uppercase">Power Tech</h2>
-        <p className="text-xs text-slate-400 mt-1">Carregando banco de dados local e verificando backup diário...</p>
+        <h2 className="text-lg font-bold tracking-wider uppercase">Power Tech</h2>
+        <p className="text-xs font-medium text-slate-300 mt-1">Carregando banco de dados local e verificando backup diário...</p>
       </div>
     );
   }
@@ -872,6 +935,7 @@ export const App: React.FC = () => {
       data-font-size-text={fontSizeText}
       data-font-size-heading={fontSizeHeading}
       data-font-size-footer={fontSizeFooter}
+      data-density={uiDensity}
     >
       {/* Sidebar Lateral (Desktop e Gaveta Mobile) */}
       <Sidebar
@@ -893,6 +957,8 @@ export const App: React.FC = () => {
         storeName={storeSettings?.tradeName || storeSettings?.storeName || 'Power Tech'}
         isOpenMobile={isMobileMenuOpen}
         onCloseMobile={() => setIsMobileMenuOpen(false)}
+        isCollapsed={sidebarCollapsed}
+        onToggleCollapse={handleToggleSidebarCollapsed}
       />
 
       {/* Área Central Principal */}
@@ -1236,12 +1302,18 @@ export const App: React.FC = () => {
             <SettingsView
               settings={storeSettings}
               onSaveSettings={handleSaveSettings}
+              onSavePreferences={handleSaveUserPreferences}
               onLivePreviewSettings={handleLivePreviewSettings}
               currentUser={currentUser}
               onUpdateCurrentUser={(updated) => setCurrentUser(updated)}
               sellers={sellers}
               onSaveSeller={handleSaveSeller}
               onDeleteSeller={handleDeleteSeller}
+              onNavigateTab={(tab) => {
+                if (canAccessTabForUser(currentUser, tab)) {
+                  setCurrentTab(tab);
+                }
+              }}
             />
           )}
         </main>

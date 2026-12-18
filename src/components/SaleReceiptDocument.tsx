@@ -5,6 +5,7 @@ import {
   formatDynamicWarrantyTerms,
   formatWarrantyLabel
 } from '../utils/warrantyHelpers';
+import { formatPixSummary } from '../utils/storeDocumentHelpers';
 
 interface SaleReceiptDocumentProps {
   sale: Sale;
@@ -81,7 +82,7 @@ export const SaleReceiptDocument: React.FC<SaleReceiptDocumentProps> = ({
                 </p>
               )}
               <p className="text-[9px] text-slate-600">
-                {store.phone ? `Tel/WhatsApp: ${store.phone}` : ''} {store.pixKey ? `| Chave PIX: ${store.pixKey}` : ''}
+                {store.phone ? `Tel/WhatsApp: ${store.phone}` : ''} {store.pixKey ? `| PIX (${formatPixSummary(store.pixKey, store.pixType)})` : ''}
               </p>
             </div>
           </div>
@@ -213,6 +214,11 @@ export const SaleReceiptDocument: React.FC<SaleReceiptDocumentProps> = ({
         <p className="text-[8.5px] leading-tight text-slate-600 bg-slate-50 p-1.5 rounded border border-slate-200">
           <strong>TERMO DE GARANTIA:</strong> {formatDynamicWarrantyTerms(saleWarrantyDays, store.warrantyTerms, 'sale')}
         </p>
+        {store.documentFooterNote && (
+          <p className="text-[8px] leading-tight text-slate-500 text-center mt-1 font-medium">
+            {store.documentFooterNote}
+          </p>
+        )}
       </div>
     </div>
   );

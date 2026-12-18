@@ -853,7 +853,7 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
             </div>
 
             {/* Cards Responsivos Mobile / Tablet (< lg) */}
-            <div className="lg:hidden divide-y divide-slate-800/60">
+            <div className="lg:hidden app-mobile-record-list p-2.5 space-y-2.5">
               {paginated.items.map((rcv) => {
                 const { effectiveStatus } = computeReceivableEffectiveStatus(rcv);
                 const companyDisplay = rcv.currentCompanyName || rcv.companyNameSnapshot;
@@ -864,7 +864,7 @@ export const AccountsReceivableView: React.FC<AccountsReceivableViewProps> = ({
                 const canCancel = perms.canCancelReceivable && !isCanceled && paidCents === 0;
 
                 return (
-                  <div key={rcv.id} className="p-4 space-y-3 text-xs">
+                  <div key={rcv.id} className="app-mobile-record-card rounded-xl border border-slate-800/70 p-3.5 space-y-3 text-xs">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <div className="font-bold text-white">{rcv.code}</div>

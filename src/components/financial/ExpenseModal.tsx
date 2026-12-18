@@ -28,7 +28,13 @@ import {
   Seller,
   StoreSettings
 } from '../../types';
-import { DEFAULT_EXPENSE_CATEGORIES, PAYMENT_METHODS, resolveCategoryIcon } from '../../views/ExpensesView';
+import {
+  DEFAULT_EXPENSE_CATEGORIES,
+  PAYMENT_METHODS,
+  findExpenseCategoryDef,
+  resolveCategoryIcon,
+  resolveExpenseCategories
+} from '../../views/ExpensesView';
 import { api } from '../../services/api';
 import { getTodayIsoDateLocal } from '../../utils/receivableHelpers';
 
@@ -338,11 +344,12 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
     }
   };
 
-  if (!isOpen) return null;
-
-  const currentCategoryDef = DEFAULT_EXPENSE_CATEGORIES.find((c) => c.id === category);
+  const activeCategories = useMemo(() => resolveExpenseCategories(storeSettings), [storeSettings]);
+  const currentCategoryDef = findExpenseCategoryDef(category, storeSettings);
   const CurrentIcon = resolveCategoryIcon(currentCategoryDef?.iconName);
   const subcategoryOptions = CATEGORY_SUGGESTIONS[category] || [];
+
+  if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/70 backdrop-blur-sm animate-in fade-in duration-200">
@@ -483,11 +490,16 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
                   }}
                   className="w-full h-10 px-3 text-sm rounded-xl border border-slate-800 bg-slate-950 text-white focus:outline-none focus:border-blue-500 transition-all font-medium"
                 >
-                  {DEFAULT_EXPENSE_CATEGORIES.map((cat) => (
+                  {activeCategories.map((cat) => (
                     <option key={cat.id} value={cat.id}>
                       {cat.label}
                     </option>
                   ))}
+                  {!activeCategories.some((c) => c.id === category) && currentCategoryDef && (
+                    <option value={currentCategoryDef.id}>
+                      {currentCategoryDef.label}
+                    </option>
+                  )}
                 </select>
               </div>
 

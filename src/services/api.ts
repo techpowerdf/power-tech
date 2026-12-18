@@ -16,6 +16,7 @@ import {
   BackupHistoryItem,
   StoreSettings,
   AuthUser,
+  UserVisualPreferences,
   SystemUser,
   UserPermissions,
   Seller,
@@ -303,6 +304,11 @@ export const api = {
   updateProfile: (data: { name: string; username: string; currentPassword?: string; newPassword?: string }) =>
     fetchJson<{ success: boolean; token: string; user: AuthUser; message: string }>('/auth/profile', {
       method: 'POST',
+      body: JSON.stringify(data)
+    }),
+  updatePreferences: (data: Partial<UserVisualPreferences>) =>
+    fetchJson<{ success: boolean; preferences: UserVisualPreferences }>('/auth/preferences', {
+      method: 'PUT',
       body: JSON.stringify(data)
     }),
   changePassword: (currentPassword: string, newPassword: string) =>

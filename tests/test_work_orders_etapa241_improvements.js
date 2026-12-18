@@ -995,7 +995,7 @@ function apiRequest(port, method, reqPath, { token, body } = {}) {
         React.createElement(printModalMod.PrintModal, {
           type: 'sale',
           data: db.sales[0],
-          storeSettings: db.storeSettings,
+          storeSettings: { ...db.storeSettings, printerType: 'a4' },
           customers: db.customers,
           onClose: () => {},
         })

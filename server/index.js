@@ -81,6 +81,13 @@ const {
   deleteSaleTransactional
 } = require('./stockService');
 const {
+  SettingsServiceError,
+  buildDefaultUserPermissions,
+  normalizeUserPermissions,
+  updateSettingsTransactional,
+  updateUserPreferencesTransactional
+} = require('./settingsService');
+const {
   saveReceiptFile,
   getReceiptFile,
   deleteReceiptFile,
@@ -382,35 +389,7 @@ app.post('/api/auth/login', (req, res) => {
     return res.status(403).json({ error: 'Este usuário está desativado pelo administrador.' });
   }
 
-  const permissions = user.permissions || (user.role === 'admin' ? {
-    dashboard: true,
-    workOrders: true,
-    workOrdersDelete: true,
-    pos: true,
-    quotes: true,
-    inventory: true,
-    services: true,
-    customers: true,
-    companies: true,
-    fiscal: true,
-    backup: true,
-    settings: true,
-    reports: true
-  } : {
-    dashboard: true,
-    workOrders: true,
-    workOrdersDelete: false,
-    pos: true,
-    quotes: true,
-    inventory: false,
-    services: false,
-    customers: true,
-    companies: true,
-    fiscal: false,
-    backup: false,
-    settings: false,
-    reports: true
-  });
+  const permissions = normalizeUserPermissions(user.permissions, user.role || 'operador');
 
   const token = createToken({
     id: user.id,
@@ -427,7 +406,8 @@ app.post('/api/auth/login', (req, res) => {
       username: user.username,
       name: user.name,
       role: user.role,
-      permissions
+      permissions,
+      preferences: user.preferences && typeof user.preferences === 'object' ? user.preferences : {}
     }
   });
 });
@@ -438,14 +418,15 @@ app.get('/api/auth/me', requireAuth, (req, res) => {
   if (!freshUser || freshUser.active === false) {
     return res.status(401).json({ error: 'Usuário inativo ou não encontrado.' });
   }
-  const permissions = freshUser.permissions || req.user.permissions;
+  const permissions = normalizeUserPermissions(freshUser.permissions || req.user.permissions, freshUser.role || 'operador');
   res.json({
     user: {
       id: freshUser.id,
       username: freshUser.username,
       name: freshUser.name,
       role: freshUser.role,
-      permissions
+      permissions,
+      preferences: freshUser.preferences && typeof freshUser.preferences === 'object' ? freshUser.preferences : {}
     }
   });
 });
@@ -563,8 +544,45 @@ app.post('/api/auth/profile', requireAuth, async (req, res) => {
       username: currentUser.username,
       name: currentUser.name,
       role: currentUser.role,
-      permissions: updatedPermissions
+      permissions: updatedPermissions,
+      preferences: currentUser.preferences && typeof currentUser.preferences === 'object' ? currentUser.preferences : {}
     }
+  });
+});
+
+// Preferências visuais individuais do usuário autenticado (Tema, Fonte, Densidade, Barra Lateral)
+app.put('/api/auth/preferences', requireAuth, async (req, res) => {
+  return runDatabaseTransaction(async ({ getDatabase: txGetDb, getCurrentDbVersion: txGetVersion, saveDatabase: txSaveDb }) => {
+    const db = txGetDb();
+    const expectedVersion = txGetVersion();
+
+    let result;
+    try {
+      result = updateUserPreferencesTransactional(db, req.user.id, req.body || {});
+    } catch (err) {
+      if (err instanceof SettingsServiceError || (err && err.name === 'SettingsServiceError')) {
+        return res.status(err.statusCode || 400).json({
+          success: false,
+          error: err.message,
+          code: err.code || 'SETTINGS_VALIDATION_ERROR'
+        });
+      }
+      throw err;
+    }
+
+    const committed = await commitTransactionalDb(
+      txSaveDb,
+      result.nextDb,
+      expectedVersion,
+      res,
+      'Conflito de concorrência ao salvar preferências pessoais. Tente novamente.'
+    );
+    if (!committed) return;
+
+    res.json({
+      success: true,
+      preferences: result.preferences
+    });
   });
 });
 
@@ -578,33 +596,7 @@ app.get('/api/users', requireAuth, requireAdmin, (req, res) => {
     username: u.username,
     name: u.name,
     role: u.role || 'operador',
-    permissions: u.permissions || (u.role === 'admin' ? {
-      dashboard: true,
-      workOrders: true,
-      workOrdersDelete: true,
-      pos: true,
-      quotes: true,
-      inventory: true,
-      services: true,
-      customers: true,
-      companies: true,
-    fiscal: true,
-      backup: true,
-      settings: true
-    } : {
-      dashboard: true,
-      workOrders: true,
-      workOrdersDelete: false,
-      pos: true,
-      quotes: true,
-      inventory: false,
-      services: false,
-      customers: true,
-      companies: true,
-    fiscal: false,
-      backup: false,
-      settings: false
-    }),
+    permissions: normalizeUserPermissions(u.permissions, u.role || 'operador'),
     active: u.active !== false,
     createdAt: u.createdAt || new Date().toISOString(),
     updatedAt: u.updatedAt
@@ -637,40 +629,14 @@ app.post('/api/users', requireAuth, requireAdmin, async (req, res) => {
   }
 
   const userRole = role === 'admin' ? 'admin' : 'operador';
-  const defaultPerms = userRole === 'admin' ? {
-    dashboard: true,
-    workOrders: true,
-    workOrdersDelete: true,
-    pos: true,
-    quotes: true,
-    inventory: true,
-    services: true,
-    customers: true,
-    companies: true,
-    fiscal: true,
-    backup: true,
-    settings: true
-  } : {
-    dashboard: true,
-    workOrders: true,
-    workOrdersDelete: false,
-    pos: true,
-    quotes: true,
-    inventory: false,
-    services: false,
-    customers: true,
-    companies: true,
-    fiscal: false,
-    backup: false,
-    settings: false
-  };
+  const normalizedPerms = normalizeUserPermissions(permissions, userRole);
 
   const newUser = {
     id: `usr-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
     username: cleanUsername,
     name: cleanName,
     role: userRole,
-    permissions: permissions && typeof permissions === 'object' ? { ...defaultPerms, ...permissions } : defaultPerms,
+    permissions: normalizedPerms,
     active: active !== false,
     passwordHash: hashPassword(password),
     createdAt: new Date().toISOString()
@@ -754,10 +720,11 @@ app.put('/api/users/:id', requireAuth, requireAdmin, async (req, res) => {
   }
 
   if (permissions && typeof permissions === 'object') {
-    targetUser.permissions = {
+    const effectiveRole = role ? (role === 'admin' ? 'admin' : 'operador') : (targetUser.role || 'operador');
+    targetUser.permissions = normalizeUserPermissions({
       ...(targetUser.permissions || {}),
       ...permissions
-    };
+    }, effectiveRole);
   }
 
   targetUser.updatedAt = new Date().toISOString();
@@ -9018,13 +8985,45 @@ app.get('/api/settings', requireAuth, (req, res) => {
 });
 
 app.put('/api/settings', requireAuth, async (req, res) => {
-  const db = getDatabase();
-  db.storeSettings = {
-    ...db.storeSettings,
-    ...req.body
-  };
-  await saveDatabase(db);
-  res.json(db.storeSettings);
+  return runDatabaseTransaction(async ({ getDatabase: txGetDb, getCurrentDbVersion: txGetVersion, saveDatabase: txSaveDb }) => {
+    const db = txGetDb();
+    const expectedVersion = txGetVersion();
+    const effectiveUser = resolveEffectiveUser(req);
+
+    let result;
+    try {
+      result = updateSettingsTransactional(db, req.body || {}, effectiveUser);
+    } catch (err) {
+      if (err instanceof SettingsServiceError || (err && err.name === 'SettingsServiceError')) {
+        return res.status(err.statusCode || 400).json({
+          success: false,
+          error: err.message,
+          code: err.code || 'SETTINGS_VALIDATION_ERROR',
+          ...(err.extra || {})
+        });
+      }
+      throw err;
+    }
+
+    const committed = await commitTransactionalDb(
+      txSaveDb,
+      result.nextDb,
+      expectedVersion,
+      res,
+      'Conflito de concorrência ao salvar configurações. Recarregue e tente novamente.'
+    );
+    if (!committed) return;
+
+    const localIp = getLocalIpAddress();
+    res.json({
+      ...result.storeSettings,
+      publicTrackingUrl: '',
+      tunnelActive: false,
+      detectedLocalIp: localIp,
+      isPort80Active,
+      detectedLocalUrl: getDetectedLocalUrl()
+    });
+  });
 });
 
 // Endpoints do Túnel Público Cloudflare (Desativados)

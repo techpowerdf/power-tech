@@ -14,8 +14,8 @@ import {
   CreditCard,
   Layers
 } from 'lucide-react';
-import { Expense } from '../../types';
-import { DEFAULT_EXPENSE_CATEGORIES } from '../../views/ExpensesView';
+import { Expense, StoreSettings } from '../../types';
+import { findExpenseCategoryDef, resolveCategoryHexColor } from '../../views/ExpensesView';
 import { getTodayIsoDateLocal } from '../../utils/receivableHelpers';
 
 function shiftYearMonthKey(yearMonthKey: string, deltaMonths: number): { key: string; year: number; month1Based: number } {
@@ -32,12 +32,14 @@ function shiftYearMonthKey(yearMonthKey: string, deltaMonths: number): { key: st
 
 interface FinancialDashboardViewProps {
   expenses: Expense[];
+  storeSettings?: StoreSettings;
   hideValues?: boolean;
   onNavigateToTab?: (tab: 'despesas' | 'contas_pagar' | 'recorrentes' | 'relatorios') => void;
 }
 
 export const FinancialDashboardView: React.FC<FinancialDashboardViewProps> = ({
   expenses = [],
+  storeSettings,
   hideValues = false,
   onNavigateToTab
 }) => {
@@ -178,20 +180,20 @@ export const FinancialDashboardView: React.FC<FinancialDashboardViewProps> = ({
 
     const items = Object.entries(totals)
       .map(([catId, amount]) => {
-        const catDef = DEFAULT_EXPENSE_CATEGORIES.find((c) => c.id === catId);
+        const catDef = findExpenseCategoryDef(catId, storeSettings);
         const percent = totalAll > 0 ? (amount / totalAll) * 100 : 0;
         return {
           catId,
           label: catDef?.label || catId,
           amount,
           percent,
-          color: categoryColorMap[catId] || '#94a3b8'
+          color: categoryColorMap[catId] || resolveCategoryHexColor(catDef?.color)
         };
       })
       .sort((a, b) => b.amount - a.amount);
 
     return { items, totalAll };
-  }, [expenses, currentMonthKey]);
+  }, [expenses, currentMonthKey, storeSettings]);
 
   // 4. Gráfico C: Formas de Pagamento
   const paymentMethodsData = useMemo(() => {

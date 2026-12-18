@@ -36,6 +36,7 @@ import {
 import { generateClientRequestId, formatStockApiError } from '../services/api';
 import { WarrantySelect } from '../components/WarrantySelect';
 import { formatWarrantyShortOptional, resolveItemWarrantyDaysOptional } from '../utils/warrantyHelpers';
+import { resolveQuoteDefaults } from '../utils/storeDocumentHelpers';
 import { AdminPasswordModal, useAdminPasswordModal } from '../components/AdminPasswordModal';
 import { formatQuoteWhatsAppMessage, openWhatsAppWithText } from '../services/whatsapp';
 import {
@@ -278,6 +279,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
 
   const openNewModal = () => {
     if (!canManageQuotes) return;
+    const { validDays: defaultValidDays, notes: defaultNotes } = resolveQuoteDefaults(storeSettings);
     setEditingQuote(null);
     setCustomerSearch('');
     setCustomerId('');
@@ -285,8 +287,8 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
     setCustomerPhone('');
     setEquipmentDesc('');
     setReportedIssue('');
-    setValidDays(10);
-    setNotes('Condições: Pagamento em até 3x no cartão ou 5% de desconto no PIX.');
+    setValidDays(defaultValidDays);
+    setNotes(defaultNotes);
     setDiscount(0);
     setItems([]);
     resetPickerState();
@@ -1594,7 +1596,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
         </div>
 
         {/* Cards Mobile (< md) */}
-        <div className="md:hidden p-2.5 space-y-2.5">
+        <div className="md:hidden app-mobile-record-list p-2.5 space-y-2.5">
           {filteredQuotes.length === 0 ? (
             <div className="text-center py-8 text-slate-500 text-xs">
               {hasActiveFilters
@@ -1608,7 +1610,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
               const statusMeta = QUOTE_STATUS_META[quote.status] || QUOTE_STATUS_META.pendente;
 
               return (
-                <div key={quote.id} className="bg-slate-950/70 border border-slate-800/80 rounded-xl p-3 space-y-2.5">
+                <div key={quote.id} className="app-mobile-record-card bg-slate-950/70 border border-slate-800/80 rounded-xl p-3 space-y-2.5">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 flex-wrap">
