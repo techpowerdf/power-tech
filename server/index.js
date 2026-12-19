@@ -9,6 +9,7 @@ const cors = require('cors');
 const path = require('path');
 const dbModule = require('./db');
 const { getDatabase, saveDatabase, ensureDatabaseLoaded, runDatabaseTransaction, invalidateDatabaseCache } = dbModule;
+const { isSupabaseConfigured } = require('./supabaseService');
 const {
   VALID_CONTRACT_STATUSES,
   VALID_BILLING_CYCLES,
@@ -37,7 +38,19 @@ const {
   buildDreContractReceivableEvents,
   computeDashboardContractsSnapshot
 } = require('./receivableHelpers');
-const { resolveBackupDirectory, resolveDocumentsDirectory, executeBackup, checkDailyBackup, restoreBackup, listPhysicalBackups } = require('./backupService');
+const crypto = require('crypto');
+const {
+  resolveBackupDirectory,
+  resolveDocumentsDirectory,
+  executeBackup,
+  buildPortableZipExport,
+  inspectBackupSource,
+  recordLocalSyncStatus,
+  getCloudBackupStatusSummary,
+  checkDailyBackup,
+  restoreBackup,
+  listPhysicalBackups
+} = require('./backupService');
 const { emitInvoice } = require('./fiscalService');
 const { sendViaWhatsAppDesktop, sendSalePdfViaWhatsAppDesktop, sendWorkOrderPdfViaWhatsAppDesktop } = require('./whatsappDesktopService');
 const { generateReceiptPdf, generateWorkOrderPdf, getBrowserExecutable } = require('./pdfService');
@@ -4303,23 +4316,75 @@ function requireBackupPermission(req, res, next) {
   next();
 }
 
-app.get('/api/backup', requireAuth, (req, res) => {
+function timingSafeBearerEquals(authHeader, expectedSecret) {
+  if (!authHeader || !expectedSecret) return false;
+  const expected = `Bearer ${expectedSecret}`;
+  const a = Buffer.from(String(authHeader), 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+app.get('/api/backup/cron', async (req, res) => {
+  const cronSecret = typeof process.env.CRON_SECRET === 'string' ? process.env.CRON_SECRET.trim() : '';
+  if (!cronSecret) {
+    return res.status(503).json({
+      success: false,
+      code: 'CRON_SECRET_NOT_CONFIGURED',
+      error: 'CRON_SECRET não está configurado no servidor.'
+    });
+  }
+  const authHeader = req.headers.authorization || '';
+  if (!timingSafeBearerEquals(authHeader, cronSecret)) {
+    return res.status(401).json({
+      success: false,
+      code: 'UNAUTHORIZED_CRON',
+      error: 'Autorização Cron inválida.'
+    });
+  }
+  const db = getDatabase();
+  if (db?.backupSettings && db.backupSettings.autoDailyBackup === false) {
+    return res.json({
+      success: true,
+      skipped: true,
+      code: 'AUTO_BACKUP_DISABLED',
+      message: 'Backup automático diário está desativado nas configurações.'
+    });
+  }
+  const result = await executeBackup('automatico', {
+    source: 'vercel-cron',
+    createdBy: 'vercel-cron'
+  });
+  if (result.success) {
+    return res.json(result);
+  }
+  return res.status(result.statusCode || 500).json(result);
+});
+
+app.get('/api/backup', requireAuth, async (req, res) => {
   const db = getDatabase();
   const settings = db.backupSettings || {};
   const effectiveBackupDirectory = resolveBackupDirectory(settings);
-  const physicalFiles = listPhysicalBackups(effectiveBackupDirectory);
+  const physicalFiles = isSupabaseConfigured() || process.env.VERCEL ? [] : listPhysicalBackups(effectiveBackupDirectory);
+  const cloudStatus = await getCloudBackupStatusSummary(db);
 
   res.json({
     settings,
     effectiveBackupDirectory,
     history: db.backupHistory || [],
-    files: physicalFiles
+    files: physicalFiles,
+    cloudStatus
   });
 });
 
 app.post('/api/backup/run', requireAuth, requireBackupPermission, async (req, res) => {
-  const { customDestination } = req.body || {};
-  const result = await executeBackup('manual', customDestination);
+  const { customDestination, passphrase } = req.body || {};
+  const result = await executeBackup('manual', {
+    customDestination,
+    passphrase,
+    force: true,
+    createdBy: req.user?.username || 'admin'
+  });
   if (result.success) {
     res.json(result);
   } else {
@@ -4327,13 +4392,91 @@ app.post('/api/backup/run', requireAuth, requireBackupPermission, async (req, re
   }
 });
 
+app.post('/api/backup/export', requireAuth, requireBackupPermission, async (req, res) => {
+  try {
+    const { backupId, passphrase, includeMedia } = req.body || {};
+    const exported = await buildPortableZipExport({
+      backupId: backupId || null,
+      passphrase: typeof passphrase === 'string' ? passphrase : '',
+      includeMedia: includeMedia !== false
+    });
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="${exported.fileName}"`);
+    res.setHeader('X-Backup-Id', exported.backupId);
+    res.setHeader('X-Backup-Checksum-Sha256', exported.checksumSha256);
+    res.setHeader('X-Backup-File-Name', exported.fileName);
+    res.send(exported.zipBuffer);
+  } catch (err) {
+    res.status(err?.statusCode || 500).json({
+      success: false,
+      code: err?.code || 'BACKUP_EXPORT_FAILED',
+      error: err?.message || 'Falha ao exportar pacote de backup.'
+    });
+  }
+});
+
+app.get('/api/backup/snapshots/:id/download', requireAuth, requireBackupPermission, async (req, res) => {
+  try {
+    const exported = await buildPortableZipExport({
+      backupId: req.params.id,
+      passphrase: '',
+      includeMedia: req.query.includeMedia !== 'false'
+    });
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="${exported.fileName}"`);
+    res.setHeader('X-Backup-Id', exported.backupId);
+    res.setHeader('X-Backup-Checksum-Sha256', exported.checksumSha256);
+    res.setHeader('X-Backup-File-Name', exported.fileName);
+    res.send(exported.zipBuffer);
+  } catch (err) {
+    res.status(err?.statusCode || 500).json({
+      success: false,
+      code: err?.code || 'BACKUP_DOWNLOAD_FAILED',
+      error: err?.message || 'Falha ao baixar snapshot de backup.'
+    });
+  }
+});
+
+app.post('/api/backup/local-sync', requireAuth, requireBackupPermission, async (req, res) => {
+  try {
+    const { backupId, folderName, status, errorMessage, fileName, sizeBytes } = req.body || {};
+    const updated = await recordLocalSyncStatus({
+      backupId,
+      folderName,
+      status: status === 'erro' ? 'erro' : 'sucesso',
+      errorMessage,
+      fileName,
+      sizeBytes
+    });
+    res.json({ success: true, ...updated });
+  } catch (err) {
+    res.status(err?.statusCode || 500).json({
+      success: false,
+      error: err?.message || 'Falha ao registrar sincronização local.'
+    });
+  }
+});
+
 app.put('/api/backup/settings', requireAuth, requireBackupPermission, async (req, res) => {
   return runDatabaseTransaction(async ({ getDatabase: txGetDb, getCurrentDbVersion: txGetVersion, saveDatabase: txSaveDb }) => {
     const db = txGetDb();
     const expectedVersion = txGetVersion();
+    const body = req.body || {};
+    const prevSettings = db.backupSettings || {};
     const nextSettings = {
-      ...db.backupSettings,
-      ...(req.body || {})
+      ...prevSettings,
+      ...(body.autoDailyBackup !== undefined ? { autoDailyBackup: Boolean(body.autoDailyBackup) } : {}),
+      ...(body.retainDays !== undefined ? { retainDays: Math.max(1, Math.min(365, Math.round(Number(body.retainDays) || 30))) } : {}),
+      ...(typeof body.backupTime === 'string' && /^\d{2}:\d{2}$/.test(body.backupTime.trim())
+        ? { backupTime: body.backupTime.trim() }
+        : {}),
+      ...(body.autoLocalSyncEnabled !== undefined ? { autoLocalSyncEnabled: Boolean(body.autoLocalSyncEnabled) } : {}),
+      ...(typeof body.localDefaultFolderName === 'string'
+        ? { localDefaultFolderName: body.localDefaultFolderName.trim().slice(0, 120) }
+        : {}),
+      ...(!isSupabaseConfigured() && !process.env.VERCEL && typeof body.backupDirectory === 'string'
+        ? { backupDirectory: body.backupDirectory.trim() }
+        : {})
     };
     const nextDb = {
       ...db,
@@ -4353,13 +4496,52 @@ app.put('/api/backup/settings', requireAuth, requireBackupPermission, async (req
   });
 });
 
-app.post('/api/backup/restore', requireAuth, requireBackupPermission, async (req, res) => {
-  const { backupFilePath } = req.body || {};
-  if (!backupFilePath) {
-    return res.status(400).json({ error: 'Caminho do arquivo de backup é obrigatório' });
+app.post('/api/backup/inspect', requireAuth, requireBackupPermission, async (req, res) => {
+  try {
+    const { source, backupId, fileBase64, fileName, passphrase, backupFilePath } = req.body || {};
+    let fileBuffer = null;
+    if (typeof fileBase64 === 'string' && fileBase64.trim()) {
+      const cleanB64 = fileBase64.includes(',') ? fileBase64.split(',').pop() : fileBase64;
+      fileBuffer = Buffer.from(cleanB64, 'base64');
+    }
+    const summary = await inspectBackupSource({
+      source: source || (backupId ? 'cloud' : (fileBuffer ? 'upload' : 'path')),
+      backupId,
+      fileBuffer,
+      fileName,
+      backupFilePath,
+      passphrase: typeof passphrase === 'string' ? passphrase : ''
+    });
+    res.json(summary);
+  } catch (err) {
+    res.status(err?.statusCode || 400).json({
+      valid: false,
+      code: err?.code || 'INVALID_BACKUP_FILE',
+      error: err?.message || 'Não foi possível validar o arquivo de backup.'
+    });
+  }
+});
+
+app.post('/api/backup/restore', requireAuth, requireBackupPermission, requireAdminPassword, async (req, res) => {
+  const { source, backupId, fileBase64, fileName, passphrase, backupFilePath } = req.body || {};
+  let fileBuffer = null;
+  if (typeof fileBase64 === 'string' && fileBase64.trim()) {
+    const cleanB64 = fileBase64.includes(',') ? fileBase64.split(',').pop() : fileBase64;
+    fileBuffer = Buffer.from(cleanB64, 'base64');
   }
 
-  const result = await restoreBackup(backupFilePath);
+  if (!backupId && !fileBuffer && !backupFilePath) {
+    return res.status(400).json({ error: 'Selecione um snapshot da nuvem ou envie um arquivo de backup válido.' });
+  }
+
+  const result = await restoreBackup({
+    source: source || (backupId ? 'cloud' : (fileBuffer ? 'upload' : 'path')),
+    backupId,
+    fileBuffer,
+    fileName,
+    backupFilePath,
+    passphrase: typeof passphrase === 'string' ? passphrase : ''
+  });
   if (result.success) {
     res.json(result);
   } else {

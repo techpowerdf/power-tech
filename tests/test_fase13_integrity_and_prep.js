@@ -501,18 +501,23 @@ async function main() {
       });
       assert.strictEqual(deniedRestore.status, 403);
 
-      // Backup manual válido
+      // Backup manual válido gera pacote ZIP criptografado
       const bkpRun = await apiRequest(port, 'POST', '/api/backup/run', { token: adminToken, body: {} });
       assert.strictEqual(bkpRun.status, 200);
       assert.strictEqual(bkpRun.json.success, true);
       const backupFile = bkpRun.json.filePath;
       assert.ok(fs.existsSync(backupFile));
+      const zipSig = fs.readFileSync(backupFile).subarray(0, 2).toString('utf8');
+      assert.strictEqual(zipSig, 'PK');
 
-      // Cria backup legado sem propriedades stockMovements / deletedWorkOrdersHistory e restaura com normalização aditiva
-      const rawBackup = JSON.parse(fs.readFileSync(backupFile, 'utf-8'));
+      // Cria backup legado sem propriedades stockMovements / deletedWorkOrdersHistory / InfinitePay e restaura com normalização aditiva
+      const rawBackup = JSON.parse(JSON.stringify(dbModule.getDatabase()));
       delete rawBackup.stockMovements;
       delete rawBackup.deletedWorkOrdersHistory;
+      delete rawBackup.infinitePayImports;
+      delete rawBackup.infinitePayTransactions;
       const legacyBackupPath = path.join(tempDir, 'backups', 'Backup_Legacy_Test.json');
+      fs.mkdirSync(path.dirname(legacyBackupPath), { recursive: true });
       fs.writeFileSync(legacyBackupPath, JSON.stringify(rawBackup, null, 2));
 
       // Duas invocações concorrentes de restoreBackup -> uma conclui (true) e a segunda bloqueia (409 BACKUP_RESTORE_IN_PROGRESS)
@@ -525,9 +530,18 @@ async function main() {
       const blocked = directR1.success ? directR2 : directR1;
       assert.strictEqual(blocked.code, 'BACKUP_RESTORE_IN_PROGRESS');
 
-      // Restauração HTTP normal após término da anterior funciona (200)
+      // Restauração HTTP sem senha administrativa deve ser bloqueada (403 ADMIN_PASSWORD_REQUIRED)
+      const missingPwdRestore = await apiRequest(port, 'POST', '/api/backup/restore', {
+        token: adminToken,
+        body: { backupFilePath: legacyBackupPath },
+      });
+      assert.strictEqual(missingPwdRestore.status, 403);
+      assert.strictEqual(missingPwdRestore.json.code, 'ADMIN_PASSWORD_REQUIRED');
+
+      // Restauração HTTP normal com senha administrativa funciona (200)
       const httpRestore = await apiRequest(port, 'POST', '/api/backup/restore', {
         token: adminToken,
+        adminPassword: 'admin123',
         body: { backupFilePath: legacyBackupPath },
       });
       assert.strictEqual(httpRestore.status, 200);
@@ -536,6 +550,8 @@ async function main() {
       const restoredDb = dbModule.getDatabase();
       assert.ok(Array.isArray(restoredDb.stockMovements));
       assert.ok(Array.isArray(restoredDb.deletedWorkOrdersHistory));
+      assert.ok(Array.isArray(restoredDb.infinitePayImports));
+      assert.ok(Array.isArray(restoredDb.infinitePayTransactions));
       assert.ok(fs.readdirSync(path.join(tempDir, 'backups')).some((f) => f.startsWith('PreRestore_Seguranca_')));
     });
 

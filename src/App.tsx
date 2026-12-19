@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { api, getAuthToken, setAuthToken, setOnUnauthorizedCallback } from './services/api';
 import {
   Customer,
@@ -11,6 +11,7 @@ import {
   FiscalInvoice,
   BackupSettings,
   BackupHistoryItem,
+  CloudBackupStatusSummary,
   StoreSettings,
   ThemeMode,
   FontFamily,
@@ -53,6 +54,14 @@ import {
   saveLocalUserPreferences
 } from './utils/userPreferences';
 import { loadFiscalStartupData } from './utils/fiscalHelpers';
+import {
+  getDefaultDirectoryHandle,
+  getSyncedBackupIds,
+  markBackupIdSynced,
+  queryHandlePermission,
+  recordLocalSaveFailure,
+  writeBlobToDirectoryHandle
+} from './utils/localBackupStorage';
 
 export const App: React.FC = () => {
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
@@ -79,6 +88,8 @@ export const App: React.FC = () => {
   const [backupSettings, setBackupSettings] = useState<BackupSettings | null>(null);
   const [backupHistory, setBackupHistory] = useState<BackupHistoryItem[]>([]);
   const [backupFiles, setBackupFiles] = useState<any[]>([]);
+  const [backupCloudStatus, setBackupCloudStatus] = useState<CloudBackupStatusSummary | null>(null);
+  const autoLocalSyncInFlightRef = useRef<string | null>(null);
   const [storeSettings, setStoreSettings] = useState<StoreSettings | null>(null);
 
   // Print Modal
@@ -335,6 +346,7 @@ export const App: React.FC = () => {
       setBackupSettings(bkpRes.settings);
       setBackupHistory(bkpRes.history);
       setBackupFiles(bkpRes.files);
+      setBackupCloudStatus(bkpRes.cloudStatus || null);
       setStoreSettings(settingsRes);
       const effectivePrefs = resolveEffectiveUserPreferences(effectiveUser, settingsRes);
       applyVisualCustomizations({ ...settingsRes, ...effectivePrefs });
@@ -789,9 +801,84 @@ export const App: React.FC = () => {
     await loadAllData();
   };
 
+  // Cópia local automática quando há sessão aberta, pasta padrão com permissão ativa e snapshot novo não sincronizado
+  useEffect(() => {
+    const latest = backupCloudStatus?.latestValidCloudBackup;
+    if (!currentUser || !hasModulePermission(currentUser, 'backup')) return;
+    if (backupSettings?.autoLocalSyncEnabled === false) return;
+    if (!latest?.id || latest.status !== 'sucesso') return;
+    if (autoLocalSyncInFlightRef.current === latest.id) return;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const handle = await getDefaultDirectoryHandle();
+        if (!handle) return;
+        const perm = await queryHandlePermission(handle);
+        if (perm !== 'granted') return;
+        const syncedIds = await getSyncedBackupIds();
+        if (syncedIds.includes(latest.id) || cancelled) return;
+
+        autoLocalSyncInFlightRef.current = latest.id;
+        const exported = await api.exportBackupZip({ backupId: latest.id, includeMedia: true });
+        if (cancelled) return;
+        await writeBlobToDirectoryHandle(handle, exported.fileName, exported.blob);
+        const folderName = handle.name || 'Pasta Padrão';
+        const savedAt = new Date().toISOString();
+        await markBackupIdSynced(latest.id, {
+          backupId: latest.id,
+          fileName: exported.fileName,
+          folderName,
+          sizeBytes: exported.blob.size,
+          savedAt,
+          status: 'sucesso',
+          method: 'directory_picker'
+        });
+        await api.recordLocalSync({
+          backupId: latest.id,
+          folderName,
+          status: 'sucesso',
+          fileName: exported.fileName,
+          sizeBytes: exported.blob.size
+        });
+        const refreshed = await api.getBackupInfo();
+        if (!cancelled) {
+          setBackupSettings(refreshed.settings);
+          setBackupHistory(refreshed.history);
+          setBackupCloudStatus(refreshed.cloudStatus || null);
+        }
+      } catch (err: any) {
+        const folderName = backupSettings?.localDefaultFolderName || 'Pasta Padrão';
+        await recordLocalSaveFailure({
+          backupId: latest.id,
+          fileName: latest.fileName,
+          folderName,
+          sizeBytes: 0,
+          savedAt: new Date().toISOString(),
+          status: 'erro',
+          error: err?.message || 'Falha ao sincronizar cópia local automática.'
+        }).catch(() => {});
+        await api.recordLocalSync({
+          backupId: latest.id,
+          folderName,
+          status: 'erro',
+          errorMessage: err?.message || 'Falha na cópia local automática.'
+        }).catch(() => {});
+      } finally {
+        if (autoLocalSyncInFlightRef.current === latest.id) {
+          autoLocalSyncInFlightRef.current = null;
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser?.id, backupCloudStatus?.latestValidCloudBackup?.id, backupSettings?.autoLocalSyncEnabled]);
+
   // Handlers para Backup
-  const handleRunBackup = async (customDest?: string) => {
-    const res = await api.runBackupNow(customDest);
+  const handleRunBackup = async (opts?: string | { customDestination?: string; passphrase?: string }) => {
+    const res = await api.runBackupNow(opts);
     await loadAllData();
     return res;
   };
@@ -801,8 +888,20 @@ export const App: React.FC = () => {
     await loadAllData();
   };
 
-  const handleRestoreBackup = async (filePath: string) => {
-    return api.restoreBackup(filePath);
+  const handleRestoreBackup = async (
+    target:
+      | string
+      | {
+          source?: 'cloud' | 'upload' | 'path';
+          backupId?: string;
+          fileBase64?: string;
+          fileName?: string;
+          passphrase?: string;
+          backupFilePath?: string;
+        },
+    adminPassword?: string
+  ) => {
+    return api.restoreBackup(target, adminPassword);
   };
 
   // Handlers para Preferências Individuais do Usuário e Configurações Globais da Loja
@@ -846,7 +945,33 @@ export const App: React.FC = () => {
   const handleQuickBackup = async () => {
     try {
       const res = await api.runBackupNow();
-      alert(`Backup seguro gerado com sucesso!\nArquivo: ${res.fileName}\nTamanho: ${(res.size / 1024).toFixed(1)} KB`);
+      let localNote = '';
+      try {
+        const handle = await getDefaultDirectoryHandle();
+        if (handle && (await queryHandlePermission(handle)) === 'granted' && res.backupId) {
+          const exported = await api.exportBackupZip({ backupId: res.backupId, includeMedia: true });
+          await writeBlobToDirectoryHandle(handle, exported.fileName, exported.blob);
+          const folderName = handle.name || 'Pasta Padrão';
+          await markBackupIdSynced(res.backupId, {
+            backupId: res.backupId,
+            fileName: exported.fileName,
+            folderName,
+            sizeBytes: exported.blob.size,
+            savedAt: new Date().toISOString(),
+            status: 'sucesso',
+            method: 'directory_picker'
+          });
+          await api.recordLocalSync({
+            backupId: res.backupId,
+            folderName,
+            status: 'sucesso',
+            fileName: exported.fileName,
+            sizeBytes: exported.blob.size
+          });
+          localNote = `\nCópia local salva em "${folderName}".`;
+        }
+      } catch {}
+      alert(`Backup seguro gerado na nuvem!\nSnapshot: ${res.fileName}\nTamanho: ${(res.size / 1024).toFixed(1)} KB${localNote}`);
       await loadAllData();
     } catch (err: any) {
       alert(`Falha ao realizar backup: ${err.message}`);
@@ -935,7 +1060,9 @@ export const App: React.FC = () => {
 
   const openOSCount = dashboardData?.metrics?.openOSCount || 0;
   const lowStockCount = dashboardData?.metrics?.lowStockCount || 0;
-  const backupOk = backupSettings?.lastBackupStatus === 'sucesso';
+  const backupOk = backupCloudStatus
+    ? Boolean(backupCloudStatus.hasRecentValidCloudBackup)
+    : false;
   const lastBackupText = backupSettings?.lastBackupAt
     ? new Date(backupSettings.lastBackupAt).toLocaleDateString('pt-BR')
     : 'Pendente';
@@ -1308,6 +1435,8 @@ export const App: React.FC = () => {
               settings={backupSettings}
               history={backupHistory}
               files={backupFiles}
+              cloudStatus={backupCloudStatus}
+              onRefreshBackup={loadAllData}
               onRunBackup={handleRunBackup}
               onUpdateSettings={handleUpdateBackupSettings}
               onRestoreBackup={handleRestoreBackup}

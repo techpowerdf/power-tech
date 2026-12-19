@@ -55,6 +55,14 @@ const SENSITIVE_INHERITED_VARS = [
   'SUPABASE_SECRET_KEY',
   'SUPABASE_PHOTOS_BUCKET',
   'SUPABASE_RECEIPTS_BUCKET',
+  'SUPABASE_BACKUPS_BUCKET',
+  'CRON_SECRET',
+  'BACKUP_ENCRYPTION_KEY',
+  'R2_ACCOUNT_ID',
+  'R2_BUCKET',
+  'R2_ACCESS_KEY_ID',
+  'R2_SECRET_ACCESS_KEY',
+  'R2_ENDPOINT',
   'JWT_SECRET',
   'INITIAL_ADMIN_PASSWORD',
   'DATA_DIR',
@@ -690,6 +698,14 @@ function buildChildAllowlistEnv({
   childEnv.DOCUMENTS_DIR = validated.resolvedDocumentsDir;
   childEnv.SUPABASE_PHOTOS_BUCKET = validated.photosBucket;
   childEnv.SUPABASE_RECEIPTS_BUCKET = validated.receiptsBucket;
+  assignIfNonEmpty('SUPABASE_BACKUPS_BUCKET', parsedHomologEnv.SUPABASE_BACKUPS_BUCKET || 'system-backups');
+  assignIfNonEmpty('CRON_SECRET', parsedHomologEnv.CRON_SECRET);
+  assignIfNonEmpty('BACKUP_ENCRYPTION_KEY', parsedHomologEnv.BACKUP_ENCRYPTION_KEY);
+  assignIfNonEmpty('R2_ACCOUNT_ID', parsedHomologEnv.R2_ACCOUNT_ID);
+  assignIfNonEmpty('R2_BUCKET', parsedHomologEnv.R2_BUCKET);
+  assignIfNonEmpty('R2_ACCESS_KEY_ID', parsedHomologEnv.R2_ACCESS_KEY_ID);
+  assignIfNonEmpty('R2_SECRET_ACCESS_KEY', parsedHomologEnv.R2_SECRET_ACCESS_KEY);
+  assignIfNonEmpty('R2_ENDPOINT', parsedHomologEnv.R2_ENDPOINT);
   childEnv.PGSSLROOTCERT = validated.resolvedPgCaCertPath;
   childEnv.ENABLE_CLOUDFLARE_TUNNEL = validated.enableCloudflareTunnel;
   childEnv.DOTENV_CONFIG_PATH = resolvedEnvPath;

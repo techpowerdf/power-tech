@@ -8,6 +8,12 @@
       "includeFiles": "certs/**"
     }
   },
+  "crons": [
+    {
+      "path": "/api/backup/cron",
+      "schedule": "0 22 * * *"
+    }
+  ],
   "rewrites": [
     {
       "source": "/api/(.*)",

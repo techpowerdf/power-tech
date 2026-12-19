@@ -14,6 +14,8 @@ import {
   FiscalInvoice,
   BackupSettings,
   BackupHistoryItem,
+  CloudBackupStatusSummary,
+  BackupInspectResult,
   StoreSettings,
   AuthUser,
   UserVisualPreferences,
@@ -637,18 +639,104 @@ export const api = {
     settings: BackupSettings;
     history: BackupHistoryItem[];
     files: Array<{ fileName: string; filePath: string; size: number; mtime: string; type: string }>;
+    cloudStatus?: CloudBackupStatusSummary;
   }>('/backup'),
-  runBackupNow: (customDestination?: string) =>
-    fetchJson<{ success: boolean; fileName: string; filePath: string; size: number; message: string }>('/backup/run', {
+  runBackupNow: (customDestinationOrOpts?: string | { customDestination?: string; passphrase?: string }) =>
+    fetchJson<{
+      success: boolean;
+      backupId?: string;
+      fileName: string;
+      filePath: string;
+      size: number;
+      checksumSha256?: string;
+      supabaseStatus?: string;
+      r2Status?: string;
+      mediaTotalFiles?: number;
+      mediaMirroredNewFiles?: number;
+      mediaSyncStatus?: string;
+      historyItem?: BackupHistoryItem;
+      message: string;
+    }>('/backup/run', {
       method: 'POST',
-      body: JSON.stringify({ customDestination })
+      body: JSON.stringify(
+        typeof customDestinationOrOpts === 'string'
+          ? { customDestination: customDestinationOrOpts }
+          : (customDestinationOrOpts || {})
+      )
+    }),
+  exportBackupZip: async (payload?: { backupId?: string; passphrase?: string; includeMedia?: boolean }) => {
+    const token = getAuthToken();
+    const res = await fetch(`${BASE_URL}/backup/export`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      },
+      body: JSON.stringify(payload || {})
+    });
+    if (!res.ok) {
+      if (res.status === 401 && onUnauthorizedCallback) onUnauthorizedCallback();
+      const errData = await res.json().catch(() => ({}));
+      const err: any = new Error(errData.error || 'Falha ao baixar arquivo de backup.');
+      err.status = res.status;
+      err.code = errData.code;
+      throw err;
+    }
+    const blob = await res.blob();
+    const fileName = res.headers.get('X-Backup-File-Name') || `Backup_PowerTech_${Date.now()}.zip`;
+    const backupId = res.headers.get('X-Backup-Id') || payload?.backupId || '';
+    const checksumSha256 = res.headers.get('X-Backup-Checksum-Sha256') || '';
+    return { blob, fileName, backupId, checksumSha256 };
+  },
+  recordLocalSync: (payload: {
+    backupId: string;
+    folderName: string;
+    status: 'sucesso' | 'erro';
+    errorMessage?: string;
+    fileName?: string;
+    sizeBytes?: number;
+  }) =>
+    fetchJson<{ success: boolean; history: BackupHistoryItem[]; settings: BackupSettings }>('/backup/local-sync', {
+      method: 'POST',
+      body: JSON.stringify(payload)
     }),
   updateBackupSettings: (data: Partial<BackupSettings>) =>
     fetchJson<BackupSettings>('/backup/settings', { method: 'PUT', body: JSON.stringify(data) }),
-  restoreBackup: (backupFilePath: string) =>
-    fetchJson<{ success: boolean; message: string }>('/backup/restore', {
+  inspectBackup: (payload: {
+    source?: 'cloud' | 'upload' | 'path';
+    backupId?: string;
+    fileBase64?: string;
+    fileName?: string;
+    passphrase?: string;
+    backupFilePath?: string;
+  }) =>
+    fetchJson<BackupInspectResult>('/backup/inspect', {
       method: 'POST',
-      body: JSON.stringify({ backupFilePath })
+      body: JSON.stringify(payload)
+    }),
+  restoreBackup: (
+    target:
+      | string
+      | {
+          source?: 'cloud' | 'upload' | 'path';
+          backupId?: string;
+          fileBase64?: string;
+          fileName?: string;
+          passphrase?: string;
+          backupFilePath?: string;
+        },
+    adminPassword?: string
+  ) =>
+    fetchJson<{
+      success: boolean;
+      message: string;
+      safetyCopy?: string;
+      checksumSha256?: string;
+      mediaRestoredCount?: number;
+    }>('/backup/restore', {
+      method: 'POST',
+      headers: buildAdminHeader(adminPassword),
+      body: JSON.stringify(typeof target === 'string' ? { source: 'path', backupFilePath: target } : target)
     }),
 
   // Vendedores

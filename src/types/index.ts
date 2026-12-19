@@ -569,20 +569,99 @@ export interface BackupHistoryItem {
   id: string;
   fileName: string;
   filePath: string;
+  storagePath?: string;
   fileSizeBytes: number;
+  plaintextBytes?: number;
   createdAt: string;
-  type: 'automatico' | 'manual';
+  type: 'automatico' | 'manual' | 'pre_restore';
   status: 'sucesso' | 'erro';
+  storageTarget?: 'supabase_cloud' | 'local_disk';
+  supabaseStatus?: 'sucesso' | 'erro' | 'nao_configurado';
+  r2Status?: 'sucesso' | 'erro' | 'nao_configurado';
+  r2Message?: string;
+  localSyncStatus?: 'sucesso' | 'pendente' | 'erro' | 'nao_sincronizado';
+  localSyncedAt?: string;
+  localFolderName?: string;
+  localSyncError?: string;
+  checksumSha256?: string;
+  encryptedSha256?: string;
+  encryptionAlgorithm?: string;
+  appVersion?: string;
+  collectionsCount?: number;
+  mediaTotalFiles?: number;
+  mediaMirroredNewFiles?: number;
+  mediaSyncStatus?: 'complete' | 'partial' | 'none';
+  errorMessage?: string;
 }
 
 export interface BackupSettings {
   autoDailyBackup: boolean;
-  backupTime: string; // Ex: "18:00"
+  backupTime: string; // Ex: "19:00"
   backupDirectory: string;
   lastBackupAt?: string;
   lastBackupStatus?: 'sucesso' | 'erro';
   lastBackupMessage?: string;
+  lastCloudBackupId?: string;
+  autoLocalSyncEnabled?: boolean;
+  localDefaultFolderName?: string;
+  lastLocalSyncAt?: string;
+  lastLocalSyncStatus?: 'sucesso' | 'erro';
+  lastLocalSyncBackupId?: string;
+  lastLocalSyncFolderName?: string;
+  lastLocalSyncFileName?: string;
+  lastLocalSyncSizeBytes?: number;
+  lastLocalSyncMessage?: string;
   retainDays: number; // Ex: 30 dias
+}
+
+export interface CloudBackupStatusSummary {
+  environment: 'production' | 'homologation' | 'local';
+  isServerless: boolean;
+  restoreAllowed: boolean;
+  protectionState: 'protegido' | 'parcial' | 'atencao' | 'erro' | 'desativado' | 'local';
+  protectionLabel: string;
+  supabase: {
+    configured: boolean;
+    bucketName: string;
+    bucketReady: boolean;
+    isPrivate: boolean;
+    error?: string | null;
+  };
+  cron: {
+    enabled: boolean;
+    secretConfigured: boolean;
+    scheduleUtc: string;
+    scheduleLabel: string;
+    nextScheduledRunAt: string | null;
+  };
+  encryption: {
+    algorithm: string;
+    masterKeyConfigured: boolean;
+  };
+  r2: {
+    configured: boolean;
+    status: 'configurado' | 'nao_configurado';
+    bucket?: string | null;
+  };
+  latestValidCloudBackup: BackupHistoryItem | null;
+  hasRecentValidCloudBackup: boolean;
+  inProgress: boolean;
+}
+
+export interface BackupInspectResult {
+  valid: boolean;
+  requiresPassphrase: boolean;
+  code?: string;
+  message?: string;
+  format?: string;
+  keyMode?: string;
+  checksumSha256?: string;
+  backupId?: string | null;
+  createdAt?: string | null;
+  appVersion?: string;
+  environment?: string;
+  collections?: Record<string, number | string>;
+  mediaTotalFiles?: number;
 }
 
 export type ThemeMode = 'escuro' | 'claro' | 'misto';
